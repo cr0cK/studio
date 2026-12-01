@@ -34,6 +34,8 @@ under `design/`, versioned, read by builders and never written by them:
 | `design/tokens/` | Tokens in W3C DTCG format: scales and semantic roles |
 | `design/entities.json` | Business entities and their canonical visuals |
 | `design/kit/` | Component contracts: name, variants, states, slots, tokens |
+| `design/patterns/` | Usage guidelines: when to use each component and pattern, and when not to |
+| `design/layers.json` | The stack of layers: base, sticky, popover, drawer, modal, toast, and their rules |
 | `design/layout/` | App skeleton, navigation, zones |
 | `design/pages/<feature>/` | Pages as data: a JSON tree, one archetype per page |
 
@@ -56,6 +58,63 @@ Layout, kit and entities are project-level, shared by every feature.
 validated by a schema and interpreted by the renderer. A page cannot hold CSS or a free value: the
 schema rejects it. The tree is platform-neutral too (`Stack` is a Flutter `Column`, a SwiftUI
 `VStack`). Only kit components are code, and they may use tokens only, which the linter enforces.
+
+## Patterns: when to use what
+
+A component is defined once and reused everywhere; its contract says what it is, its pattern says
+**when to use it**. Each `design/patterns/<name>.md` has: purpose, use when, do not use when (and
+what to use instead), anatomy, variants, states, behavior (focus, dismissal, keyboard),
+accessibility, its layer, and the pages that use it.
+
+Families of look-alike patterns carry a decision table, so a new use case gets the same answer each
+time. Overlays, for example:
+
+| Need | Pattern |
+|---|---|
+| Confirm or decide, blocking, short | Modal dialog |
+| Create or edit with context kept visible, longer form | Drawer |
+| Choose or act on one element, light | Popover, menu |
+| Report an outcome, no action needed | Toast |
+| A whole task with its own URL | Page |
+
+The art director picks patterns through these tables, and the checks enforce what a machine can:
+one modal at a time, a destructive action confirmed by a dialog, no long form in a modal.
+
+studio ships a seed catalog of industry-standard patterns and decision tables (overlays, feedback,
+navigation, forms, data display, empty states); a project adopts it, then amends it, and each
+amendment is a decision in `DESIGN.md`.
+
+**Layers.** `layers.json` orders the stack (base, sticky, popover, drawer, modal, toast, tooltip)
+with what may open over what, focus trapping, scrim, and the elevation token of each. The renderer
+places overlays by layer, never by a free z-index.
+
+## Output quality
+
+The rendered DOM is meant to be implemented one to one, so it is held to production standards:
+
+- No inline style, no hard-coded value: kit styles reference tokens only (CSS custom properties
+  generated from the DTCG tokens), and the checks reject a literal color, length or z-index.
+- Semantic HTML: landmarks, real buttons and links, labeled fields, headings in order; axe-core runs
+  in the deterministic critic.
+- Stable names: every element carries its component, variant and page node, the same names as in
+  the handoff.
+
+## Handoff: for an agent that knows nothing
+
+`export(feature)` writes a bundle that lets a fresh agent implement the feature in one shot, in any
+stack, and apply the same design to use cases the mockup does not show:
+
+| File | For |
+|---|---|
+| `HANDOFF.md` | The entry point: how to read the bundle, implementation order (tokens, primitives, kit, layout, pages), mapping rules, acceptance |
+| `tokens/` | DTCG source, plus generated CSS, Dart and Swift |
+| `kit/`, `patterns/`, `layers.json`, `entities.json` | What each piece is, and when to use it |
+| `pages/<page>.json` + `.md` | The page tree, and its intent: states, archetype, patterns chosen and why |
+| `flows.json` | The navigation graph between states |
+| `reference/` | Static HTML and screenshots of every state, per theme and width |
+
+Acceptance is visual: the implementation's screenshots must match `reference/` within a perceptual
+threshold. sdp can use it as the acceptance of a UI plan.
 
 ## The first version: system before pages
 
@@ -120,8 +179,8 @@ One neutral web renderer (React + Vite) previews the model for every target, wit
 (device frame, Material/Cupertino-like kit built from tokens). Native apps get tokens (Style
 Dictionary to Dart/Swift), the component contracts and the page trees.
 
-sdp interface, an MCP: `open(feature, spec)`, `status`, `decisions()`, `export(feature)` (a static,
-self-contained HTML for the spec PR).
+sdp interface, an MCP: `open(feature, spec)`, `status`, `decisions()`, `export(feature)` (the
+handoff bundle, whose `reference/` HTML goes in the spec PR).
 
 ## Diagram
 
@@ -143,7 +202,7 @@ self-contained HTML for the spec PR).
 ## Folder map
 
 ```
-packages/core          design model schemas (zod), linter, deterministic checks
+packages/core          design model schemas (zod), linter, deterministic checks, seed patterns
 packages/server        dev server host, SSE, MCP + channel
 packages/cli           studio init / studio up
 packages/renderer-web  React renderer of the page trees, and the kit
