@@ -34,7 +34,7 @@ under `design/`, versioned, read by builders and never written by them:
 | `design/tokens/` | Tokens in W3C DTCG format: scales and semantic roles |
 | `design/entities.json` | Business entities and their canonical visuals |
 | `design/kit/` | Component contracts: name, variants, states, slots, tokens |
-| `design/patterns/` | Usage guidelines: when to use each component and pattern, and when not to |
+| `design/patterns/` | Usage guidelines: when to use each component and pattern, and how it adapts per size class |
 | `design/layers.json` | The stack of layers: base, sticky, popover, drawer, modal, toast, and their rules |
 | `design/layout/` | App skeleton, navigation, zones |
 | `design/pages/<feature>/` | Pages as data: a JSON tree, one archetype per page |
@@ -88,6 +88,35 @@ amendment is a decision in `DESIGN.md`.
 with what may open over what, focus trapping, scrim, and the elevation token of each. The renderer
 places overlays by layer, never by a free z-index.
 
+## Responsive by construction
+
+Every screen is designed for every size from the start, without per-page media queries:
+
+- **Size classes are tokens**: compact (< 600), medium (600-839), expanded (>= 840), the same
+  classes as Android window size classes and close to iOS size classes, so native builders map
+  them directly.
+- **Intrinsic primitives**: `Stack` and `Inline` wrap, `Grid` sets a minimum column width and fits
+  as many as the space allows. Most of a page adapts with no rule at all.
+- **Adaptation lives in the layout, archetypes and patterns, not in pages.** Each declares its
+  variant per size class, once, for every page that uses it:
+
+| At compact | Becomes |
+|---|---|
+| Sidebar navigation | Bottom bar or drawer navigation |
+| List-detail, two panes | One pane, the detail pushed on top |
+| Modal dialog | Full-screen sheet |
+| Drawer | Bottom sheet |
+| Table | List of the entity's `row`, or `card` views |
+| Toolbar with many actions | Primary action plus an overflow menu |
+
+- **Content priority**: a page node may carry `priority`; at compact, secondary content collapses
+  or moves behind a disclosure. It is the only size-related field a page may hold.
+- **Checked at every size**: the critic renders each page at the three classes (375, 768 and 1280
+  px wide) and checks overflow, touch targets, line length and truncation in each.
+- The studio canvas switches size class, or shows the three side by side; the handoff's
+  `reference/` has every state at each class, and each pattern's guideline has an "adaptation"
+  section.
+
 ## Output quality
 
 The rendered DOM is meant to be implemented one to one, so it is held to production standards:
@@ -111,7 +140,7 @@ stack, and apply the same design to use cases the mockup does not show:
 | `kit/`, `patterns/`, `layers.json`, `entities.json` | What each piece is, and when to use it |
 | `pages/<page>.json` + `.md` | The page tree, and its intent: states, archetype, patterns chosen and why |
 | `flows.json` | The navigation graph between states |
-| `reference/` | Static HTML and screenshots of every state, per theme and width |
+| `reference/` | Static HTML and screenshots of every state, per theme and size class |
 
 Acceptance is visual: the implementation's screenshots must match `reference/` within a perceptual
 threshold. sdp can use it as the acceptance of a UI plan.
