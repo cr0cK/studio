@@ -1,0 +1,27 @@
+{
+  "name": "studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A local design tool: a platform-neutral design model, a composition linter, and a live studio.",
+  "packageManager": "pnpm@11.24.0",
+  "engines": {
+    "node": ">=22",
+    "pnpm": ">=11"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @studio/web dev",
+    "build": "tsc -b && pnpm --filter @studio/web build",
+    "lint": "biome check",
+    "format": "biome check --write",
+    "typecheck": "tsc -b",
+    "test": "tsc -b && vitest run",
+    "check": "pnpm lint && pnpm typecheck && pnpm test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@types/node": "^22.19.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

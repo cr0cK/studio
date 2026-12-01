@@ -1,0 +1,37 @@
+# On every push to main, release-please opens or updates a release PR that bumps package.json
+# and CHANGELOG.md from Conventional Commits. Merging it tags vX.Y.Z and publishes a GitHub
+# Release.
+#
+# It acts as a GitHub App, not GITHUB_TOKEN: GitHub holds pull_request workflows on PRs opened by
+# GITHUB_TOKEN for manual approval, while an App's PRs run their checks like anyone else's. The
+# App needs Contents and Pull requests write access; its client ID is the RELEASE_APP_CLIENT_ID
+# variable and its key the RELEASE_APP_PRIVATE_KEY secret.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    name: Release Please
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        id: app-token
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
