@@ -174,6 +174,10 @@ checks make the rest converge.
 | **Deterministic critic**: code | Renders every touched page headless and measures: off-scale spacing, alignment, contrast, touch targets, overflow, heading order, primary actions, line length. Returns JSON findings in seconds. | None |
 | **Visual critic**: an LLM with a rubric | Reviews screenshots, at checkpoints only. | Screenshots |
 
+One model family (Claude) for the art director and the workers in v1: the deterministic critic does
+most of the reviewing, and each extra model adds latency. A second model may come back as the visual
+critic.
+
 The studio's MCP, for the agents: `plan(change)`, `impact(component)` (the pages that use it),
 `render(page)`, `check(page)` (the findings), `entities()`, `archetypes()`. A worker returns only
 once `check` passes; a kit change reruns `check` on every page `impact` lists.
@@ -204,12 +208,89 @@ guessing the target.
 The bridge to the agent is a Claude Code channel (an MCP server declared as a channel, research
 preview): `studio up` launches the art director's session with `--channels`.
 
-One neutral web renderer (React + Vite) previews the model for every target, with mobile profiles
-(device frame, Material/Cupertino-like kit built from tokens). Native apps get tokens (Style
-Dictionary to Dart/Swift), the component contracts and the page trees.
+## Renderers
+
+studio is not tied to any platform. A **renderer** draws page trees with a kit, inside the canvas,
+and tags what it draws for annotations; it is the only part of the studio that knows a technology.
+
+- **The web renderer** (React + Vite) is the default and the only one in v1. It draws the kit from
+  the contracts and tokens, with mobile profiles (device frame, compact size class). Web rendering
+  has proven enough to drive the UX of web, GNOME and mobile apps.
+- **A project's own kit** can come later as another renderer behind the same interface (its real
+  React components, or a Flutter web build of its widgets), for projects that want the mockup drawn
+  by production code. studio's core never depends on one.
+- Native apps get tokens (Style Dictionary to Dart, Swift, GTK CSS), the component contracts and the
+  page trees, through the handoff.
+
+## Content
+
+A mockup filled with placeholder text hides the problems. Each entity has fixtures in
+`design/data/`, generated from its schema with the edge cases on purpose: a very long name, an empty
+list, 500 items, a missing optional field, text 30 % longer as in translation. States are rendered
+with them, and the checks run on them.
+
+## History
+
+Each accepted iteration is a commit of `design/` on the feature's branch. The studio shows any step
+as a before/after, and undo is a revert. Nothing is lost between sessions.
+
+## Safety
+
+The studio feeds a local Claude session that has tools, so any web page the owner has open could
+try to post to it. The server listens on `127.0.0.1` only, requires a random session token and a
+matching `Origin`, and the art director treats annotation text as the owner's data, never as
+instructions to follow from elsewhere.
+
+## Measuring studio's quality
+
+Like sdp's evals: a set of reference briefs, each run through the first-version pipeline and scored
+(deterministic checks plus the visual rubric), as the regression suite of the seed catalog, the
+instructions and the checks. "Quality from the first iteration" is a measured claim, not a promise.
+
+## Specs and design
+
+A spec states behavior; `design/` holds the visual system. A spec rule never describes a visual
+(a radius, a height, a color): it names a page, a pattern or an entity of `design/`. Visual rules
+written in prose drift the same way prompts do.
 
 sdp interface, an MCP: `open(feature, spec)`, `status`, `decisions()`, `export(feature)` (the
 handoff bundle, whose `reference/` HTML goes in the spec PR).
+
+## Version 0.1
+
+**Field**: herdr-anywhere, a Flutter mobile app with its own design system and three sdp specs,
+whose UI has drifted over successive plans (its `NAV` spec carries visual rules in prose). v0.1
+proves studio by bringing its `NAV` screens back to one consistent system, then shipping the fix.
+
+Measured on its `NAV` mockup (57 states, 2026-12-02), the drift studio must remove by construction:
+
+- 36 distinct text styles (size, weight, family), where a type scale has about 8 roles.
+- 14 spacing values, half of them off any grid (1, 3, 5, 7, 9 px).
+- One entity, several visuals: an agent row has a subtitle and a `▾` in the feed, neither and a `›`
+  in the workspace sheet; a workspace is titled `#1 api`, `WORKSPACE #1 API | MBP-M3` and
+  `AGENTS IN #1 API (2)` on one screen.
+- Two section-header styles, several chip anatomies, a status shown by color alone, a navigation
+  chevron colored by status.
+- The same action twice: a sheet closes with `×` and with a `CLOSE` button, which is also its
+  primary action.
+
+| Plan | Delivers | Proves |
+|---|---|---|
+| P1 | The design model schemas, the seed catalog for mobile (about 12 components, 5 archetypes, the overlay and feedback tables, size classes), the web renderer, the deterministic checks, a CLI (`studio render`, `studio check`), and the art director's and workers' instructions. `init` on herdr: tokens and components extracted from its Flutter design system, a debt report, its `NAV` screens rebuilt as page trees. | Quality by construction, from the terminal, with no studio page. The owner judges the `NAV` screens. |
+| P2 | The studio page: canvas with size classes, annotations, the channel bridge, the activity feed, history. | Fluid, consistent iterations; time per iteration. |
+| P3 | `export`, the handoff bundle. A fresh agent implements one `NAV` screen in Flutter from it; screenshots are compared. | One-to-one implementation. |
+| P4 | Mobbin references in the studio, the sdp MCP, and sdp's mockup step reduced to calling studio. | The integration. |
+
+Out of v1: builder layers, project-kit renderers, multi-user, anything hosted.
+
+**Risks, each with its prototype**:
+
+- Agents writing page trees in JSON may be slower or less accurate than in JSX. P1 measures it; if
+  so, workers write a restricted JSX that is compiled to the JSON contract.
+- Claude Code channels are a research preview. P2 starts with the bridge alone; the fallback is an
+  inbox file the art director's session watches.
+- Extracting a design system from Flutter code is heuristic. P1 starts with herdr's theme file and
+  accepts a hand-corrected draft.
 
 ## Diagram
 
@@ -234,7 +315,7 @@ handoff bundle, whose `reference/` HTML goes in the spec PR).
 packages/core          design model schemas (zod), linter, deterministic checks, seed patterns
 packages/server        dev server host, SSE, MCP + channel
 packages/cli           studio init / studio up
-packages/renderer-web  React renderer of the page trees, and the kit
+packages/renderer-web  the web renderer: React drawing of the page trees and the kit
 apps/web               studio UI (Layout / Kit / Pages)
 builders/*             future: React, Flutter, Swift implementers
 docs/specs/            sdp specs
