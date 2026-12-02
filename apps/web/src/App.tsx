@@ -45,6 +45,16 @@ export function banners(snapshot: Snapshot | undefined, connected: boolean): str
 
 type Tree = ModelSnapshot['tree'];
 
+export function featureSelection(
+  tree: Tree | undefined,
+  feature: string | null | undefined,
+  appliedFeature: string | undefined,
+) {
+  if (feature == null || feature === appliedFeature) return;
+  const state = tree?.features.find(({ name }) => name === feature)?.pages[0]?.states[0];
+  if (state) return { feature, item: `state:${state.id}` };
+}
+
 function PanelTree({
   tab,
   tree,
@@ -118,6 +128,7 @@ export function App() {
   const [panel, setPanel] = useState<(typeof PANELS)[number]>('Chat');
   const [choice, setChoice] = useState<string>();
   const [historyCommit, setHistoryCommit] = useState<string>();
+  const [appliedFeature, setAppliedFeature] = useState<string>();
   const [size, setSize] = useState<Size>('1280');
   const [theme, setTheme] = useState<Theme>('light');
   const [extra, setExtra] = useState('');
@@ -274,6 +285,13 @@ export function App() {
   function selectItem(item: string) {
     setTab(item === 'layout' ? 'Layout' : item.startsWith('state:') ? 'Pages' : 'Kit');
     choose(item);
+  }
+
+  // The snapshot can activate a feature before its first page reaches the model.
+  const selection = featureSelection(tree, snapshot?.feature, appliedFeature);
+  if (selection) {
+    setAppliedFeature(selection.feature);
+    selectItem(selection.item);
   }
 
   function openPreview(preview: Preview) {
