@@ -10,10 +10,11 @@ body {
   grid-template-rows: auto auto 1fr;
   height: 100vh;
 }
-header {
+.studio-header {
   display: flex;
   gap: 1rem;
-  align-items: baseline;
+  align-items: center;
+  flex-wrap: wrap;
   padding: 0.5rem 1rem;
   border-bottom: 1px solid #8884;
 }
@@ -26,13 +27,143 @@ header {
   background: #f5c84233;
   border-bottom: 1px solid #f5c842;
 }
-main {
+.studio > main {
   display: grid;
-  grid-template-columns: 1fr 24rem;
+  grid-template-columns: minmax(10rem, 14rem) minmax(0, 1fr) minmax(12rem, 21rem);
   min-height: 0;
 }
-nav {
+button,
+select {
+  font: inherit;
+}
+.drawing-controls,
+.segments {
+  display: flex;
+  align-items: center;
+}
+.drawing-controls {
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-inline: auto;
+}
+.segments {
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+  border: 1px solid #8886;
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+.segments button,
+.drawing-controls select {
+  padding: 0.3rem 0.5rem;
+  font-size: 0.875rem;
+  color: inherit;
+}
+.segments button {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.segments button + button {
+  border-left: 1px solid #8884;
+}
+.segments button[aria-pressed="true"],
+.tree-item[aria-current="true"] {
+  background: #5485d637;
+  font-weight: 600;
+}
+.segments button:focus-visible {
+  outline-offset: -2px;
+}
+.design-tree {
+  border-right: 1px solid #8884;
+  overflow: auto;
+  padding: 0.75rem;
+}
+.design-tree > .segments {
+  width: fit-content;
+}
+.design-tree ul {
+  padding-left: 0.65rem;
+  list-style: none;
+}
+.design-tree > ul {
+  padding-left: 0;
+}
+.design-tree > ul + ul {
+  border-top: 1px solid #8884;
+  padding-top: 0.75rem;
+}
+.feature-name,
+.page-name {
+  font-size: 0.875rem;
+  margin-block: 0.45rem 0.15rem;
+}
+.feature-name {
+  font-weight: 600;
+}
+.tree-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-radius: 0.3rem;
+  padding: 0.35rem 0.5rem;
+  background: transparent;
+  color: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.tree-item:hover,
+.segments button:hover {
+  background-color: #8883;
+}
+.canvas {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #8881;
+}
+.design-errors {
+  overflow: auto;
+  flex-shrink: 0;
+  max-height: 35%;
+}
+.canvas .design-errors ul {
+  margin-block: 0.3rem 0;
+}
+.drawing-region {
+  flex: 1;
+  overflow: auto;
   padding: 1rem;
+}
+.drawings {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  justify-content: center;
+}
+.drawing-label {
+  display: block;
+  margin-bottom: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.drawing-viewport {
+  overflow: hidden;
+  background: Canvas;
+  border-radius: 0.35rem;
+  box-shadow: 0 0 0 1px #8884;
+}
+.drawing-viewport iframe {
+  display: block;
+  border: 0;
+  transform-origin: top left;
+}
+.empty-drawing {
+  margin: auto;
 }
 .chat {
   display: flex;

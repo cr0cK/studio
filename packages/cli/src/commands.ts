@@ -18,13 +18,12 @@ import {
   withoutDerivedSets,
 } from '@studio/core';
 import * as realCritic from '@studio/critic';
+import { readDesignFiles, readFonts } from '@studio/server';
 import type { PublishHooks } from './bundle-dir.js';
 import {
   changedFiles,
   findDesignRoot,
   inGitRepository,
-  readDesignFiles,
-  readFonts,
   readHeadFiles,
   readSeedFiles,
   readSources,

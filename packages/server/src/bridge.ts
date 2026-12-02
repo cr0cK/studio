@@ -1,4 +1,5 @@
 import type { ServerResponse } from 'node:http';
+import type { DesignEvent } from './canvas.js';
 import type { ChatItem, Store, StudioEvent } from './store.js';
 
 export type Mode = 'channel' | 'inbox';
@@ -256,10 +257,21 @@ export class Bridge {
     };
   }
 
-  async attachPage(res: ServerResponse): Promise<void> {
+  async attachPage(
+    res: ServerResponse,
+    initialError?: () => DesignEvent | undefined,
+  ): Promise<void> {
+    const snapshot = await this.snapshot();
+    if (this.closed || res.destroyed) return;
+    writeSse(res, 'snapshot', snapshot);
+    const design = initialError?.();
+    if (design) writeSse(res, 'design', design);
     this.pageStreams.add(res);
     res.on('close', () => this.pageStreams.delete(res));
-    writeSse(res, 'snapshot', await this.snapshot());
+  }
+
+  designChanged(event: DesignEvent): void {
+    for (const res of this.pageStreams) writeSse(res, 'design', event);
   }
 
   private changed(): void {

@@ -12,6 +12,7 @@ import {
 } from '@studio/core';
 import * as realCritic from '@studio/critic';
 import { shellMeasures } from '@studio/renderer-web';
+import { readDesignFiles, readFonts } from '@studio/server';
 import {
   acquireLock,
   type BundleFiles,
@@ -31,8 +32,6 @@ import {
   findDesignRoot,
   ignoredFiles,
   inGitRepository,
-  readDesignFiles,
-  readFonts,
   resolveCommit,
   writeFileReplacing,
 } from './design-dir.js';

@@ -7,6 +7,7 @@ import { loadModel } from '@studio/core';
 import {
   ensureGitignore,
   type RunningStudio,
+  readDesignFiles,
   runInbox,
   runMcp,
   StudioStartError,
@@ -14,7 +15,7 @@ import {
   studioDirOf,
 } from '@studio/server';
 import { cannotRun, EXIT, type Io, locate } from './commands.js';
-import { readDesignFiles, writeFileReplacing } from './design-dir.js';
+import { writeFileReplacing } from './design-dir.js';
 
 const exec = promisify(execFile);
 

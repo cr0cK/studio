@@ -1,5 +1,12 @@
 import { layoutPage, loadModel, type Model, type PageEntry, withStressSet } from '@studio/core';
-import { describeThrown, type KitMap, renderDocument } from '@studio/renderer-web';
+import {
+  describeThrown,
+  entityPage,
+  entitySheetModel,
+  type KitMap,
+  kitSheetPage,
+  renderDocument,
+} from '@studio/renderer-web';
 import { loadKit } from './bundle.js';
 import { installDeterminism } from './determinism.js';
 import type { WorkerRequest, WorkerResponse } from './protocol.js';
@@ -32,6 +39,12 @@ async function handle(message: WorkerRequest): Promise<void> {
     return;
   }
   if (!model) throw new Error('the worker is not initialised');
+  if (message.type === 'reload') {
+    model = loadModel(message.files).model;
+    stress.clear();
+    send({ type: 'reloaded', id: message.id });
+    return;
+  }
   let view = model;
   if (message.fixture) {
     let stressed = stress.get(message.fixture);
@@ -41,10 +54,15 @@ async function handle(message: WorkerRequest): Promise<void> {
     }
     view = stressed;
   }
-  const entry: PageEntry | undefined =
-    message.pageId === '@layout'
-      ? layoutPage(view)
-      : view.pages.find((p) => p.id === message.pageId);
+  const { pageId } = message;
+  let entry: PageEntry | undefined;
+  if (pageId === '@layout') entry = layoutPage(view);
+  else if (pageId.startsWith('@kit:')) entry = kitSheetPage(view, pageId.slice(5));
+  else if (pageId.startsWith('@entity:')) {
+    const name = pageId.slice(8);
+    view = entitySheetModel(view, name);
+    entry = entityPage(view, name);
+  } else entry = view.pages.find((p) => p.id === pageId);
   if (!entry) throw new Error(`no such page: ${message.pageId}`);
   const hrefs = message.hrefs;
   const out = renderDocument({
@@ -55,10 +73,11 @@ async function handle(message: WorkerRequest): Promise<void> {
     theme: message.theme,
     kit,
     fonts,
+    ...(message.fontUrls ? { fontUrls: message.fontUrls } : {}),
     withLayout: message.withLayout,
     ...(message.frame ? { frame: true } : {}),
     ...(message.reference ? { reference: true } : {}),
-    href: (stateId) => hrefs[stateId],
+    href: (stateId) => (Object.hasOwn(hrefs, stateId) ? hrefs[stateId] : undefined),
   });
   send({ type: 'rendered', id: message.id, ...out });
 }

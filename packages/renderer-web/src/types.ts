@@ -29,6 +29,8 @@ export interface RenderInput {
   kit: KitMap;
   /** Font files as base64, by path under `design/fonts/`. */
   fonts?: Record<string, string>;
+  /** Same-origin URLs for an iframe CSP that disallows data URLs for fonts. */
+  fontUrls?: Record<string, string>;
   /** Whether the layout is drawn around the page (stage `layout` and after). */
   withLayout: boolean;
   /** The compact class in a device frame, for pictures for people. */

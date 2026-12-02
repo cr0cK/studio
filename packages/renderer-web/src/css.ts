@@ -140,7 +140,11 @@ function usedFonts(model: Model): Set<string> {
  * `@font-face` rules for the font files of the weights the type roles use; `fonts` maps a path to
  * base64. A weight no role uses is left out, so a document embeds no more than it draws with.
  */
-export function fontFaceCss(model: Model, fonts: Record<string, string>): string {
+export function fontFaceCss(
+  model: Model,
+  fonts: Record<string, string>,
+  urls?: Record<string, string>,
+): string {
   const rules: string[] = [];
   const used = usedFonts(model);
   const seen = new Set<string>();
@@ -159,8 +163,10 @@ export function fontFaceCss(model: Model, fonts: Record<string, string>): string
       // One file for a (family, weight), the first, as the bundle keeps it.
       seen.add(key);
       const ext = path.split('.').pop() ?? '';
+      const url = urls?.[path];
+      const source = url ? JSON.stringify(url) : `data:${MIME[ext] ?? 'font/woff2'};base64,${data}`;
       rules.push(
-        `@font-face {\n  font-family: "${name.replaceAll('"', '')}";\n  font-weight: ${weight(Number(w) || w)};\n  src: url(data:${MIME[ext] ?? 'font/woff2'};base64,${data});\n}`,
+        `@font-face {\n  font-family: "${name.replaceAll('"', '')}";\n  font-weight: ${weight(Number(w) || w)};\n  src: url(${source});\n}`,
       );
     }
   }

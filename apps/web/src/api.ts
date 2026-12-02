@@ -19,6 +19,32 @@ export interface Snapshot {
   chat: ChatItem[];
 }
 
+export interface DesignEvent {
+  version: number;
+  items: string[] | 'all';
+  errors: { file: string; message: string }[];
+}
+
+export interface ModelState {
+  id: string;
+  label: string;
+  viewports: string[];
+}
+
+export interface ModelSnapshot {
+  version: number;
+  product: string | null;
+  stage: string | null;
+  tree: {
+    features: { name: string; pages: { id: string; title: string; states: ModelState[] }[] }[];
+    kit: { name: string; hasExamples: boolean }[];
+    entities: { name: string; label: string }[];
+    hasLayout: boolean;
+  };
+  viewports: Record<string, { width: number; height: number }>;
+  errors: DesignEvent['errors'];
+}
+
 /** The wait before the nth retry of a dropped stream: 1, 2, 4 and 8 s, then every 10 s (LIV §3.8). */
 export function retryDelay(attempt: number): number {
   return [1000, 2000, 4000, 8000][attempt] ?? 10_000;
@@ -49,6 +75,8 @@ export function parseSse(buffer: string): {
 
 export interface StreamHandlers {
   onSnapshot: (snapshot: Snapshot) => void;
+  onOpen?: () => void;
+  onDesign?: (event: DesignEvent) => void;
   onConnection: (connected: boolean) => void;
 }
 
@@ -65,6 +93,7 @@ export function watchStudio(handlers: StreamHandlers, fetcher: typeof fetch = fe
         if (!res.ok || !res.body) throw new Error(`stream answered ${res.status}`);
         const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
         let buffer = '';
+        let opened = false;
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -72,17 +101,33 @@ export function watchStudio(handlers: StreamHandlers, fetcher: typeof fetch = fe
           const parsed = parseSse(buffer);
           buffer = parsed.rest;
           for (const message of parsed.messages) {
-            if (message.event !== 'snapshot') continue;
-            attempt = 0;
-            handlers.onConnection(true);
-            handlers.onSnapshot(JSON.parse(message.data) as Snapshot);
+            if (message.event === 'snapshot') {
+              attempt = 0;
+              if (!opened) {
+                opened = true;
+                handlers.onConnection(true);
+                handlers.onOpen?.();
+              }
+              handlers.onSnapshot(JSON.parse(message.data) as Snapshot);
+            } else if (message.event === 'design') {
+              handlers.onDesign?.(JSON.parse(message.data) as DesignEvent);
+            }
           }
         }
       } catch {
         if (stop.signal.aborted) return;
       }
+      if (stop.signal.aborted) return;
       handlers.onConnection(false);
-      await new Promise((resolve) => setTimeout(resolve, retryDelay(attempt++)));
+      await new Promise<void>((resolve) => {
+        const wake = () => {
+          clearTimeout(timer);
+          stop.signal.removeEventListener('abort', wake);
+          resolve();
+        };
+        const timer = setTimeout(wake, retryDelay(attempt++));
+        stop.signal.addEventListener('abort', wake, { once: true });
+      });
     }
   })();
   return () => stop.abort();
