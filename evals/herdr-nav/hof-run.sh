@@ -84,7 +84,7 @@ chmod 600 "$cfg/.credentials.json" || exit 2
 export CLAUDE_CONFIG_DIR="$cfg"
 export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
 
-cd -- "$repo" || exit 2
+cd -- "$repo/app" || exit 2
 log="$work/run-$attempt.txt"
 transcript="$work/transcript-$attempt.jsonl"
 printf 'started %s model=%s\n' "$(date -Is)" "$model" > "$log" || exit 2
