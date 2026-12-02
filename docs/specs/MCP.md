@@ -35,7 +35,9 @@ mockup is [`mockups/MCP.html`](mockups/MCP.html).
 
 - The tool returns at once with the set's id; the server then downloads each `imageUrl`:
   `https` only; the host and every redirect's host (at most 3 redirects) must resolve to public
-  addresses (no loopback, private, link-local or unique-local address); at most 10 s and 5 MB,
+  addresses (no loopback, private, link-local or unique-local address), and each connection is
+  made to the address that was checked (the request's `lookup` returns it), with TLS verified for
+  the original host name; at most 10 s and 5 MB,
   counted while streaming; the bytes must start as PNG, JPEG or WebP. An item whose download fails
   keeps its error and no image.
 - Once every download has ended, the server writes `design/.studio/references/<set>/set.json`
@@ -66,7 +68,8 @@ mockup is [`mockups/MCP.html`](mockups/MCP.html).
   `design/.studio/agent.log`), and returns once the server listens and the art director's
   `hello` has returned, or after 60 s with an error and everything stopped. It prints the URL.
   `session.json` also records `{ mode: "detached", pgid }`.
-- **The art director** runs as a headless Claude Code session, in the product repo, with the
+- **The art director** runs as a headless Claude Code session, whose first message is
+  `/studio:direct detached`, in the product repo, with the
   studio plugin, the user's settings and MCP servers (Mobbin included) as an interactive session
   would load them, `--mcp-config design/.studio/mcp.json`, and an `--allowedTools` list: the
   studio tools, the Mobbin tools, `Read`, `Edit` and `Write`, `Bash(studio *)`, `Bash(git
@@ -78,6 +81,9 @@ mockup is [`mockups/MCP.html`](mockups/MCP.html).
   taken from the first run's output; events are kept in `events.jsonl` with their id, and the art
   director `ack`s each, so a restart resumes after the last acknowledged one.
 - In a detached studio, chat replies and questions come only through the studio MCP tools.
+  `hello` returns `{ mode: "detached" }`: events come as user messages, with no channel nor
+  inbox. The art director never waits inside a turn: after `ask`, `checkpoint`, `ready` or
+  `failed` it ends its turn, and the next event starts the next one.
 - **Stopping**: `studio down` reads `session.json`, checks its pid is a live `studio` process
   (as the LIV lock does), and sends SIGTERM to its process group, then SIGKILL after 10 s; it
   removes the lock. With no studio running it exits 0 with "no studio running". A foreground
@@ -92,7 +98,7 @@ mockup is [`mockups/MCP.html`](mockups/MCP.html).
 - `studio mcp --sdp` is an MCP server on stdio for sdp's sessions, run in the product repo. It
   writes only MCP messages on stdout. Its inputs and outputs are zod 4 schemas; each result is a
   JSON object in `structuredContent`; each error is a result with `isError: true` and `{ code,
-  message, findings? }`, `code` being `not-initialized`, `invalid-model`, `unknown-feature`,
+  message, findings? }`, `code` being `no-commit`, `invalid-model`, `unknown-feature`,
   `busy`, `invalid-path`, `check-failed`, or `studio-failed`.
 
 | Tool | Input | Does |
@@ -102,13 +108,19 @@ mockup is [`mockups/MCP.html`](mockups/MCP.html).
 | `decisions` | `{ feature?, all? }` | §3.3 |
 | `export` | `{ feature, out? }` | §3.4 |
 
-- `feature` is kebab-case. `spec` and `out` are paths inside the product repo after `realpath`;
-  otherwise `invalid-path`. The tools write nothing outside `design/` and the export destination.
+- `feature` is kebab-case. `spec` and `out` are paths inside the product repo after `realpath`
+  of their nearest existing ancestor; otherwise `invalid-path`. The tools write nothing outside
+  `design/`, the export destination and its two staging siblings (HOF §1).
 
 ### 3.1 `open`
 
-- With no `design/`, it runs `studio init` first. With a `design/` that fails its schema, it
-  returns `invalid-model` with the findings and writes nothing.
+- In a repository with no commit it returns `no-commit` and writes nothing. With no `design/`, it
+  runs `studio init`, then commits `design/` alone as `design: init`, which is the first
+  iteration's baseline. With a `design/` that fails its schema, it returns `invalid-model` with
+  the findings and writes nothing.
+- When a studio runs for the repo without a running art director (`--no-agent`, or its session
+  ended), it returns `studio-failed` with "studio runs without an art director: stop it and
+  call open again"; it never restarts one itself.
 - It creates `design/pages/<feature>/` when missing, starts a detached studio when none runs, and
   sends the art director the event `{ kind: "open", feature, spec }`. It returns `{ url,
   feature, active, queuedBehind }`.
@@ -148,7 +160,8 @@ mockup is [`mockups/MCP.html`](mockups/MCP.html).
 - Refused with `busy` while an iteration is between `planned` and `refusing`, and with
   `check-failed` and its findings when `design/` has uncommitted changes, so a bundle always
   matches a commit.
-- Runs HOF's export into `out`, by default HOF's, under HOF's destination rules, and returns
+- Runs HOF's export with `--commit` set to `HEAD`, into `out`, by default HOF's, under HOF's
+  destination rules, and returns
   `{ bundle, head, references: [paths of reference HTML and PNG] }`, or the findings that refused
   it.
 - `docs/sdp.md` in this repository is the contract for sdp: the tools, their schemas, their
@@ -178,7 +191,9 @@ mockup is [`mockups/MCP.html`](mockups/MCP.html).
 ### MCP-P1: References
 
 - **Scope**: §1, the `references` tool, the panel, the art director's instructions on Mobbin.
-- **Acceptance**: unit tests of the item mapping from recorded Mobbin payloads (screens, flows,
+- **Acceptance**: the downloader takes an injectable resolver, so tests reach a local server
+  after a public address check, and a test asserts the connection goes to the checked address;
+  unit tests of the item mapping from recorded Mobbin payloads (screens, flows,
   sections, empty); the downloader refuses `http`, a redirect to `127.0.0.1` and to a private
   address, more than 5 MB, a timeout, and bytes that are not an image, each tested against a
   local test server; an interrupted set is removed at start; a set survives a restart, with a
@@ -195,20 +210,20 @@ mockup is [`mockups/MCP.html`](mockups/MCP.html).
   so.
 - **Scope**: §2, the restore of a `ready` iteration (§6).
 - **Acceptance**: `--detach` returns with the URL while the server and the session run after the
-  calling shell exits; a chat message gets an answer from a stub session, then an `ask`, its
-  answer, a `ready` and an `Accept`, also across a restart of the session with the `--resume`
-  transport; `studio down` leaves no process; `down` with a stale `session.json` and with a
-  foreground studio; the idle stop with a short timeout, during `working` (it waits) and at
-  `ready` (it stops, and the next start restores it).
+  calling shell exits; a chat message gets an answer from a stub session, then an `ask`, its answer,
+  a `ready` and an `Accept`, also across a restart of the session with the `--resume` transport; one
+  real Claude Code session, resumed, processes an owner's answer; `studio down` leaves no process;
+  `down` with a stale `session.json` and with a foreground studio; the idle stop with a short
+  timeout, during `working` (it waits) and at `ready` (it stops, and the next start restores it).
 
 ### MCP-P3: The sdp interface
 
 - **Scope**: §3, `docs/sdp.md`.
-- **Acceptance**: an end-to-end test drives `studio mcp --sdp` through an MCP client, on a test
-  repo without `design/` and a two-screen spec: `open` (which initializes), `status` until an
-  iteration is `ready` (stub art director), the owner's `Accept` posted by the test, `decisions`
-  with and without `feature`, `export` returning its references; `open` on a malformed model; a
-  queued switch of feature while an iteration is `ready`; `export` refused while busy and with
-  uncommitted changes; every error code; `invalid-path` for a `spec` and an `out` outside the
-  repo, through a symlink; nothing written outside `design/` and the destination; nothing but MCP
-  messages on stdout.
+- **Acceptance**: an end-to-end test drives `studio mcp --sdp` through an MCP client, on a test repo
+  without `design/` and a two-screen spec: `open` (which initializes), `status` until an iteration
+  is `ready` (stub art director), the owner's `Accept` posted by the test, `decisions` with and
+  without `feature`, `export` returning its references; `open` on a malformed model, in a repository
+  with no commit, and with a studio running without an art director; a queued switch of feature
+  while an iteration is `ready`; `export` refused while busy and with uncommitted changes; every
+  error code; `invalid-path` for a `spec` and an `out` outside the repo, through a symlink; nothing
+  written outside `design/` and the destination; nothing but MCP messages on stdout.
