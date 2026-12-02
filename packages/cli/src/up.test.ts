@@ -300,6 +300,7 @@ describe('studio up: the art director session (LIV §1)', () => {
           'Edit(design/**)',
           'Write(design/**)',
         ],
+        deny: ['Edit(design/.studio/**)', 'Write(design/.studio/**)', 'Read(design/.studio/**)'],
       },
     });
     run.stop();

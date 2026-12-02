@@ -117,6 +117,7 @@ const SETTINGS = `${JSON.stringify(
         'Edit(design/**)',
         'Write(design/**)',
       ],
+      deny: ['Edit(design/.studio/**)', 'Write(design/.studio/**)', 'Read(design/.studio/**)'],
     },
   },
   null,
