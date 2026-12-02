@@ -1,6 +1,6 @@
 ---
 code: HOF
-status: draft
+status: active
 version: v0.3
 created: 2026-12-02
 tracking: "#6"
@@ -19,25 +19,36 @@ lists what it changes from the architecture.
 
 - `studio export <feature> [--out <dir>] [--commit <sha>]` writes the bundle of one feature (a
   directory of `design/pages/`) into `<dir>`, by default `design/.export/<feature>/`.
+- It needs `stage: pages` (FND §2.8); at an earlier stage it exits 2 with the stage.
 - Without `--commit` it reads the working tree, and adds `/.export/` to `design/.gitignore`
   when missing. With `--commit` it extracts `design/` at that commit into a temporary directory
   and checks, renders and exports from it alone, writing nothing into `design/` but the
-  destination.
+  destination; an unknown commit exits 2. The temporary directory is removed on exit, on error
+  and on SIGINT.
 - **Destination**: `<dir>`, resolved with `realpath` on its nearest existing ancestor, must not
-  contain, nor be inside, `design/` (other than `design/.export/`), and must be missing, empty, or
-  a previous bundle, recognized by its `bundle.json`. Otherwise export exits 2 and writes nothing.
+  contain, nor be inside, `design/` (other than a directory under `design/.export/`), and must be
+  missing, empty, or a previous bundle of the same feature, recognized by its `bundle.json`, that
+  holds no file the export would not write. Otherwise export exits 2 and writes nothing.
+- **Lock**: export creates `<dir>.lock` exclusively, holding its pid, and removes it at the end;
+  a lock naming a live process exits 2, a stale one is replaced.
 - **Gate**: it runs the full `studio check` on the feature's pages and the shared files. With
   any error it exits 1 and prints the findings; when the check cannot run it exits 2; an unknown
-  feature exits 2. In each case nothing is written.
+  feature exits 2. In each case nothing is written. An extra viewport whose name does not match
+  `[a-z0-9-]+` exits 2, since it names files.
 - **Atomic**: the bundle is built in a sibling directory `<dir>.tmp-<pid>`. To publish it, the
   previous bundle is renamed to `<dir>.old-<pid>`, the new one renamed to `<dir>`, then the old
   one removed. A failure before the second rename renames the old bundle back. An export that
-  finds `<dir>` missing and a `<dir>.old-*` left by an interrupted run renames it back first. The
-  two siblings are the only paths written outside `<dir>`.
-- **Inputs**: `bundle.json` records `{ feature, studio version, head, dirty }` (`head` is `--commit`
-  when given, and `dirty` then false). For the same inputs and the same studio version, every file
-  but the PNGs is byte-identical: no timestamp is written, and the render worker's clock is fixed at
-  2026-01-01T12:00:00Z, time zone UTC.
+  finds `<dir>` missing and a `<dir>.old-*` left by an interrupted run renames it back first; it
+  removes a `<dir>.tmp-*` or `<dir>.old-*` whose pid is not alive once `<dir>` exists. The lock
+  and the two siblings are the only paths written outside `<dir>`.
+- **Inputs**: `bundle.json` is `{ format: 1, feature, studioVersion, head, dirty }`: `head` is
+  `HEAD`, or `--commit` when given, or `null` in a repository with no commit; `dirty` is whether
+  `design/` differed from `head` before export wrote anything, `false` with `--commit`.
+- **Determinism**: for the same inputs and the same studio version, every file but the PNGs is
+  byte-identical. No timestamp is written; every list is sorted (states by id, files by path,
+  edges by `from`, `via`, `kind`); the render worker runs with `TZ=UTC`, and before it loads the
+  kit it replaces `Date` with a clock fixed at 2026-01-01T12:00:00Z and `Math.random` with a
+  generator seeded with 1.
 - Kit code runs as FND §3 and LIV §2 say: trusted product code, in the render worker. A kit
   component that throws or suspends during export is a `render` error, so export fails.
 
@@ -47,27 +58,29 @@ lists what it changes from the architecture.
 |---|---|
 | `HANDOFF.md` | The entry point (§3) |
 | `bundle.json` | §1 |
-| `model.json` | `studio.json`'s `model`, `product`, `minTarget`, `viewports` |
-| `tokens/source/` | The DTCG files, as in `design/tokens/` |
+| `model.json` | `studio.json`'s `model`, `product`, `locale`, `minTarget`, `viewports`, `copy` |
+| `tokens/source/` | The DTCG files, as in `design/tokens/`, their `fontFiles` paths rewritten to `tokens/fonts/` |
 | `tokens/tokens.css`, `tokens/tokens.dart`, `tokens/Tokens.swift` | Generated (§4) |
-| `tokens/fonts/` | The font files of the type tokens, with the license files found next to them (§6) |
-| `icons/` | The icons the bundle's nodes use |
+| `tokens/fonts/` | The font files the type roles use, with the files next to them whose name starts with `LICENSE` or `OFL` |
+| `icons/` | The icons the bundle's nodes and navigation use |
 | `kit/<Name>.json`, `kit/web/` | The contracts of the components in the closure (below), and their web implementations, as a reference |
 | `patterns/` | The patterns whose `component` is in the closure, and every family file |
 | `archetypes/`, `layers.json`, `entities.json`, `layout/` | The feature's archetypes, all layers, its entities, the layout whole |
-| `data/` | Every fixture set the feature's states name, for its entities |
+| `data/` | For each entity of the bundle, `typical` and every set the feature's states name |
 | `pages/<page>.json`, `pages/<page>.md` | Each page tree, and its intent (§3) |
 | `flows.json` | The navigation graph (§5) |
 | `reference/` | Every state drawn (§6) |
 | `DESIGN.md` | The decisions, as in `design/` |
 
 - **The closure** of a feature: every node of its pages' trees, states and overlays, and of the
-  layout; for each node that is a component, its contract, and the components of its `adapt.as`,
-  recursively; for each `Entity`, `Collection` or entity reference, the entity, its icon, its four
-  views and their nodes, recursively; for each kit implementation, the files under
-  `kit/web/` it imports. Slot `accepts` lists are not followed: in the bundle they are narrowed to
-  the names the bundle holds. The bundle holds no reference to a component, entity, icon or
-  fixture outside it, except action targets outside the feature, which `flows.json` lists.
+  layout, with the layout's navigation icons; for each node that is a component, its contract,
+  and the components of its `adapt.as` and `adapt.overflow.into`, recursively; for each
+  `Entity`, `Collection`, `groupBy` or `ref` target, the entity, its icon, its four views and
+  their nodes, recursively; for each kit implementation, the files under `kit/web/` it imports.
+- Slot `accepts` lists are not followed: in the bundle's copies of the contracts they are
+  narrowed to the names the bundle holds, and `HANDOFF.md` says so. The bundle holds no
+  reference to a component, entity, icon or fixture outside it, except action targets outside
+  the feature, which `flows.json` lists.
 
 ## 3. `HANDOFF.md` and the page intents
 
@@ -75,53 +88,72 @@ lists what it changes from the architecture.
   - how to read the bundle, file by file;
   - the implementation order: tokens, primitives, kit, layout, pages;
   - the mapping of each primitive to Flutter, SwiftUI and the web: `Stack` (`Column`,
-    `VStack`, flex column), `Inline` (`Wrap`; a wrapping `Layout` in SwiftUI, whose contract
-    the file gives: children placed left to right, wrapping when the next one does not fit,
-    with the gap on both axes; flex row with wrap), `Grid` (columns of at least `minColumn`),
-    `Section` (a heading at its depth), `Text` (its type role), `Icon` (the SVG of `icons/`, sized
-    by its type role or component), `Entity` and `Collection` (the entity's view), and the
-    layout's `Slot` (where each page goes); and of each layer of `layers.json`;
+    `VStack`, flex column), `Inline` (`Wrap`, or `Row` when `wrap` is false; a wrapping `Layout`
+    in SwiftUI, whose contract the file gives: children placed left to right, wrapping when the
+    next one does not fit, with the gap on both axes; flex row), `Grid` (columns of at least
+    `minColumn`, as many as fit, of equal width), `Section` (a heading at its depth), `Text` (its
+    type role), `Icon` (the SVG of `icons/`, sized by its type role or component), `Entity` and
+    `Collection` (the entity's view), and the layout's `Slot` (where each page goes); and of each
+    layer of `layers.json`;
+  - the measures studio's renderer gives primitives and archetypes (paddings, gaps, heading type
+    roles, the "More" disclosure, pane widths), per size class, generated from the renderer's own
+    constants; where it and a reference differ, the reference HTML is right;
   - the naming rule: a widget or component of the implementation keeps the component, variant
     and node names of the bundle;
   - the size classes, the extra viewports, and how the layout, archetypes and components adapt
     (FND §2.7);
   - the state values: a fixture set name, `<set>/<id>`, `loading`, `error`;
-  - the acceptance: how to capture screenshots (§6) and run `studio compare` (§7).
+  - the acceptance: how to capture screenshots on each platform (§6) and run `studio compare`
+    (§7);
   - the list of pages and their states, each linked to its `pages/<page>.md` and its references.
 - `pages/<page>.md` holds the page's title, route and archetype, its `intent` (summary, and each
   pattern with why it was chosen), its data bindings, a table of its states (id, label, data,
-  flags, overlay), the components it uses, and every decision of `DESIGN.md` that is not struck
+  flags, overlays), the components it uses, and every decision of `DESIGN.md` that is not struck
   through and names the page, one of its states, or one of its components.
 
 ## 4. Tokens for each platform
 
 - Generated by studio's own code, through FND's token resolver; no external tool.
+- **Names**: a token path without its first segment (`color`, `space`, `size`, `radius`,
+  `elevation`, `type`) becomes lower camel case, each `.` or `-` starting a new word
+  (`color.on-surface` is `onSurface`, `size.icon.md` is `iconMd`); a name that starts with a
+  digit gets the segment's initial (`space.4` is `s4`, `radius.2` is `r2`, `elevation.1` is
+  `e1`); a Dart or Swift keyword gets a final `_`. Two paths that give the same name in one class
+  are a `token-name` error, and export fails.
+- **Values**: a color is read from `components` and `alpha` (FND §2.3), each channel scaled to
+  0-255 and rounded half up. A shadow may be one layer or a list; an `inset` shadow, or a color
+  outside sRGB, is a `token-unsupported` error. A shadow whose color is an alias of a color role
+  takes that role in each theme. A `fontFamily` that is a list uses its first family. A
+  `fontWeight` is a multiple of 100 from 100 to 900, otherwise `token-unsupported`.
 - `tokens.css`: the custom properties of FND §2.3, the light theme on `:root`, the dark one on
-  `[data-theme="dark"]`.
-- `tokens.dart`: a `StudioColors` class with one `Color` field per role (sRGB ARGB, alpha kept)
-  and two `static const` instances, `light` and `dark`; `StudioSpace` and `StudioRadius` with one
-  `static const double` per step (logical pixels); `StudioElevation` with one
-  `static const List<BoxShadow>` per step; `StudioType` with one `static const TextStyle` per type
-  role: `fontFamily`, `fontSize`, `fontWeight`, `height` = the DTCG `lineHeight` multiplier as
-  it is, `letterSpacing` in logical pixels.
+  `[data-theme="dark"]`; colors as `rgb(R G B / A)`.
+- `tokens.dart`: a `StudioColors` class with one `Color` field per role (`Color.fromARGB`) and two
+  `static const` instances, `light` and `dark`; `StudioSpace`, `StudioSize` and `StudioRadius`
+  with one `static const double` per token (logical pixels); `StudioElevation` with one
+  `List<BoxShadow>` field per step and `light` and `dark` instances; `StudioType` with one
+  `static const TextStyle` per type role: `fontFamily`, `fontSize`, `fontWeight` (`w100` to
+  `w900`), `height` = the DTCG `lineHeight` multiplier as it is, `leadingDistribution:
+  TextLeadingDistribution.even` (the half-leading of CSS), `letterSpacing` in logical pixels.
 - `Tokens.swift`: plain value types that compile without SwiftUI: `struct StudioRGBA { r, g, b,
-  a: Double }`, `struct StudioColors` with one field per role and `static let light`, `dark`;
-  `enum StudioSpace`, `StudioRadius` with `static let` `Double` values; `struct StudioShadow`
-  and `enum StudioElevation`; `struct StudioTextStyle { family, size, weight, lineSpacing,
-  tracking }` with `lineSpacing` = (`lineHeight` − 1) × `fontSize` and `tracking` =
-  `letterSpacing`, and `enum StudioType`. A `#if canImport(SwiftUI)` block adds `Color` and
-  `Font` accessors.
-- Names: a token path becomes lower camel case, each `.` or `-` starting a new word
-  (`color.on-surface` is `onSurface`, `space.4` is `s4`). Two paths that give the same name are
-  a `token-name` error, and export fails.
+  a: Double }` (0 to 1), `struct StudioColors` with one field per role and `static let light`,
+  `dark`; `enum StudioSpace`, `StudioSize`, `StudioRadius` with `static let` `Double` values;
+  `struct StudioShadow { x, y, blur, spread: Double; color: StudioRGBA }` and `struct
+  StudioElevation` with `[StudioShadow]` fields and `light`, `dark`; `struct StudioTextStyle {
+  family: String; size, weight, lineHeight, tracking: Double }`, `lineHeight` the multiplier and
+  `tracking` = `letterSpacing`, and `enum StudioType`. `HANDOFF.md` says that SwiftUI's
+  `lineSpacing` is `lineHeight × size` minus the font's own line height. A `#if
+  canImport(SwiftUI)` block adds `Color` and `Font` accessors.
 
 ## 5. `flows.json`
 
 - `{ "states": [<STATE ids>], "edges": [{ "from", "to", "via", "kind" }] }`, built per state,
-  after its `when` conditions: one edge per action drawn in that state (page, overlay or
-  layout), with `from` the state, `to` its target state or `null`, `via` the node path, with
-  `#<record id>` for a node drawn per record, and `kind` the action's kind; and one edge of kind
-  `confirm` per `confirm`.
+  after its `when` conditions, over the composed trees of the three size classes and its extra
+  viewports, duplicates removed: one edge per action drawn (page, overlay or layout), with `from`
+  the state, `to` its target state or `null`, `via` the node path (inside an entity view drawn
+  per record, the path of the `Entity` or `Collection` node, then `#<record id>`, then the path
+  inside the view), and `kind` the action's kind; one edge of kind `confirm` per `confirm`, to the
+  confirm state; and one edge of kind `navigate` per entry of the layout's navigation, `via`
+  `layout.navigation.<index>`.
 - A target outside the feature is kept, written `<page>#<STATE>`.
 
 ## 6. References
@@ -132,14 +164,22 @@ lists what it changes from the architecture.
   the list of every reference `{ state, theme, viewport, width, height }`.
 - **Capture**: the viewport only, scrolled to the top, with no device frame: 375 × 812,
   768 × 1024, 1280 × 800, or the extra viewport's size; device scale factor 2; the fixtures each
-  state names; animations, transitions and the caret off; locale `en`; the clock of §1.
-- **Self-contained**: each HTML file embeds its CSS, its icons and its fonts (as data URLs), and
-  loads nothing from the network. A font file a type token names (`$extensions.studio.fontFiles`,
-  weight to path) that is missing fails the export with an `asset` error.
-- The render checks of FND §4.2 also run on each reference, at its size; an error fails the
-  export.
+  state names; animations, transitions and the caret off; the product's `locale` (Chromium's
+  locale, and `lang`); the clock of §1.
+- **Self-contained**: each HTML file embeds its CSS, its icons and the font files of the weights
+  it uses (as data URLs), and loads nothing from the network. A family a type role uses with no
+  `fontFiles`, or a file it names that is missing, fails the export with an `asset` error.
+- **Checks**: the render checks of FND §4.2 also run on each reference, at its size and scale
+  factor 1: geometry on the light references, `axe` on the light ones and the dark `1280`. An
+  error fails the export, with the findings in FND's format.
 - A width, in the bundle, is in logical pixels: CSS px on the web, logical pixels in Flutter,
-  points in SwiftUI. `HANDOFF.md` repeats the capture conditions, for each platform.
+  points in SwiftUI. `HANDOFF.md` repeats the capture conditions for each platform.
+- **Flutter capture**, which `HANDOFF.md` gives: a widget test wraps the page in a
+  `RepaintBoundary`, sets `tester.view.physicalSize` to the logical size × 2 and
+  `tester.view.devicePixelRatio` to 2 (reset with `addTearDown`), loads the bundled fonts with
+  `FontLoader` before pumping (or the test font is drawn), then, inside `tester.runAsync`, calls
+  `toImage(pixelRatio: 2)` and `toByteData(format: ImageByteFormat.png)` and writes the shot; it
+  asserts the image's physical size.
 
 ## 7. `studio compare`
 
@@ -148,20 +188,23 @@ lists what it changes from the architecture.
 - The selection is the references of `manifest.json` that match the filters. An empty selection,
   an unknown state, theme or viewport, or a reference file missing from the bundle exits 2.
 - Each selected reference is compared with `<shots>/<STATE>.<theme>.<viewport id>.png`. A missing
-  shot fails as "missing". A shot of another size fails as "size".
-- The comparison is pixelmatch with `threshold` 0.1, anti-aliased pixels ignored; a shot passes
-  when at most `--max-diff` percent of its pixels differ, 2 by default (§10 prototype). Each
-  comparison writes `<shots>/compare/<name>.diff.png`. A shot not selected is ignored.
-- It prints one line per selected reference (name, differing ratio, pass or fail) and a total,
-  or with `--json` `{ results: [{ state, theme, viewport, ratio, outcome }], passed, failed }`;
-  it exits 0 when every selected reference passes, 1 otherwise.
+  shot has the outcome `missing`; a shot of another size, `size`.
+- Both images are flattened over opaque white first. The comparison is pixelmatch with
+  `threshold` 0.1, anti-aliased pixels ignored; a shot passes when at most `--max-diff` percent
+  of its pixels differ, 2 by default (HOF-P2's prototype may change the default). A failed
+  comparison writes `<shots>/compare/<STATE>.<theme>.<viewport id>.diff.png`. A shot not
+  selected is ignored.
+- It prints one line per selected reference (name, percent differing, outcome) and a total, or
+  with `--json` `{ results: [{ state, theme, viewport, ratio, outcome }], passed, failed }`,
+  `ratio` a percent, `null` when the images were not compared, `outcome` one of `pass`, `fail`,
+  `missing`, `size`; it exits 0 when every selected reference passes, 1 otherwise.
 
 ## 8. Out of scope
 
 - Builders, and any generated implementation code other than tokens.
 - GTK CSS and other token outputs.
 - Changing the design model, and exporting several features at once.
-- Checking the generated Swift against SwiftUI's own types (no macOS machine).
+- Checking the generated Swift with a compiler (no Swift toolchain here): golden files only.
 - How sdp uses the bundle (`MCP`).
 
 ## 9. Changes from the architecture
@@ -173,6 +216,8 @@ lists what it changes from the architecture.
 
 - HOF-P1 starts once FND-P3 is merged (it needs the full `studio check`), HOF-P2 once FND-P3 is
   merged, HOF-P3 once FND-P6 is merged, on the herdr model commit its report names.
+- HOF-P1 adds Flutter to the CI (`subosito/flutter-action`, Flutter 3.50) and its `flutter
+  analyze` check to the project settings.
 
 ## Plans
 
@@ -181,53 +226,56 @@ lists what it changes from the architecture.
 - **Scope**: §1 to §5, `HANDOFF.md` without its acceptance section until HOF-P2.
 - **Restrictions**: no `reference/` (HOF-P2); `HANDOFF.md` says "references: not produced yet".
 - **Acceptance**: export of FND's demo model gives the files of §2; closure tests with a
-  component used only in an overlay, one reached only through `adapt.as`, a nested entity view,
-  and an unused component (absent); a state using `long` exports that set; two exports are
-  byte-identical; export refuses a check error, a check that cannot run, an unknown feature, and
-  each forbidden destination, leaving a previous bundle intact; a failure injected between the two
-  renames, and an interrupted run, leave the previous bundle in place; `--commit` exports a commit
-  while the working tree differs, and leaves `design/` untouched; golden-file tests for the three
-  token files, with an alpha color, a shadow and a name collision; `tokens.dart` passes
-  `flutter analyze` inside a small Flutter package under `packages/core/test/flutter-smoke/` that
-  uses each class, and `Tokens.swift` passes `swiftc -typecheck` when those tools are present; a
-  test skipped for a missing tool says so, and the PR records both results from a machine that
-  has them.
+  component used only in an overlay, one reached only through `adapt.as`, one through
+  `overflow`, a navigation icon, a nested entity view, a `groupBy` target, and an unused
+  component (absent); a state using `long` exports that set; two exports are byte-identical;
+  export refuses a stage before `pages`, a check error, a check that cannot run, an unknown
+  feature, a bad viewport name, each forbidden destination and a live lock, leaving a previous
+  bundle intact; a failure injected between the two renames, and an interrupted run, leave the
+  previous bundle in place; `--commit` exports a commit while the working tree differs, and
+  leaves `design/` untouched; golden-file tests for the three token files, with an alpha color,
+  a layered shadow, a shadow aliasing a role, a keyword name and a name collision; `tokens.dart`
+  passes `flutter analyze` in a small Flutter package that uses each class, generated into a
+  temporary directory by a test in `packages/cli`, in CI; the test is skipped with a message when
+  `flutter` is missing.
 
 ### HOF-P2: References and `compare`
 
-- **Prototype, first**: a test page with text in two type roles, an icon, a list of 5 rows and a
-  dialog, drawn by the FND renderer and, by hand, as a Flutter widget test captured as §6 and
-  HOF-P3 say. Pass when the faithful pair differs by at most 2 %, and each of three regressions
-  (a row missing, a color role swapped, the list shifted by 8 px) differs by more. When it fails
-  but the faithful pair is strictly below every regression, the default `--max-diff` is set
-  halfway between them. When it is not, the comparison becomes tiled: 16 × 16 px tiles, a tile
-  differs when more than 25 % of its pixels differ, and `--max-diff` counts tiles; the prototype
-  runs again with it. When the tiled comparison does not separate them either, the plan is
-  blocked. The PR records every measurement.
+- **Prototype, first**: a test page with text in two type roles, an icon, a list of 20 rows with
+  a status chip each, and a dialog, drawn by the FND renderer and, by hand, as a Flutter widget
+  test captured as §6 says. Measured: the faithful pair, and three regressions (a row missing, a
+  color role swapped, the list shifted by 8 px). Pass when the faithful pair differs by at most
+  2 % and each regression by more. Otherwise, when the faithful pair is below every regression by
+  at least 0.5 point, the default `--max-diff` becomes the midpoint between the faithful pair and
+  the smallest regression. Otherwise the comparison becomes tiled (16 × 16 px tiles, a tile
+  differs when more than 25 % of its pixels differ, `ratio` and `--max-diff` count the percent
+  of tiles), and the prototype runs again with the same rules; when that does not separate them
+  either, the plan is blocked. The PR and `evals/hof-prototype.md` record every measurement.
 - **Scope**: §6, §7, the acceptance section of `HANDOFF.md`.
 - **Acceptance**: references produced for the demo model with the sizes of §6; an HTML file
   loads with the network disabled and its fonts applied; a state whose render check fails only
   at 768 fails the export; `compare` of the references with themselves passes at 0 %; the three
-  regressions fail; a missing shot, a size mismatch, an empty selection and a missing reference
-  each give their outcome and exit code; `--json` output matches §7.
+  regressions fail; a missing shot, a size mismatch, a transparent shot, an empty selection and a
+  missing reference each give their outcome and exit code; `--json` output matches §7.
 - **Notes**: `pixelmatch` and `pngjs`; the capture reuses FND's Chromium pool.
 
 ### HOF-P3: A fresh agent implements one herdr page
 
-- **Scope**: export herdr's feature holding `/feed`. A fresh headless Claude Code session, with no
-  plugin, no MCP server (`--strict-mcp-config` with an empty configuration) and no user or project
-  settings, gets the bundle, herdr's repository at the commit FND-P6's report names, and the
-  instruction "implement the page of `FEED-BY-WS` and its states as `HANDOFF.md` says, in a new
-  directory `app/lib/src/studio_eval/`, using only the Flutter SDK, herdr's dependencies and the
-  bundle; do not use herdr's existing widgets". It implements it in Flutter on a branch of
-  herdr-anywhere, with widget tests that capture `FEED-BY-WS`, `FEED-SHELLS`, `FEED-SYNC-ERR` and
-  `NAV-HOME-EMPTY` at the `375` viewport in both themes, as §6 says.
-- `evals/herdr-nav/hof-report.md` records the bundle's `bundle.json`, the Claude Code version
-  and model, the agent's time and turns, the Flutter branch's commit, and the `compare` output.
+- **Scope**: export herdr's feature holding the page whose route is `/feed`, at the herdr commit
+  FND-P6's report names. The agent works in a copy of herdr's repository at that commit, with
+  `design/` removed, and the bundle next to it. It is a fresh headless Claude Code session:
+  `claude -p --strict-mcp-config --mcp-config '{"mcpServers":{}}' --setting-sources ""
+  --allowedTools "Read,Write,Edit,Glob,Grep,Bash(flutter:*),Bash(dart:*),Bash(studio compare:*)"`,
+  with `studio` on its `PATH`, stopped after 90 minutes, at most 2 attempts. Its
+  instruction: "implement the page of `FEED-BY-WS` as `HANDOFF.md` says, with its states
+  `FEED-BY-WS`, `FEED-SHELLS`, `FEED-SYNC-ERR` and `NAV-HOME-EMPTY`, in a new directory
+  `app/lib/src/studio_eval/`, using only the Flutter SDK, herdr's dependencies and the bundle;
+  do not use herdr's existing widgets; capture the four states at the `375` viewport in both
+  themes and run `studio compare` until it passes". It works on a branch of herdr-anywhere.
+- `evals/herdr-nav/hof-report.md` records the bundle's `bundle.json`, the export's time, the
+  Claude Code version and model, the agent's time and turns, the Flutter branch's commit, and
+  the `compare` output.
 - **Acceptance**: `studio compare --states FEED-BY-WS,FEED-SHELLS,FEED-SYNC-ERR,NAV-HOME-EMPTY
-  --viewports 375` passes for the 8 shots. The Flutter branch is a measurement: it is not merged
-  into herdr. Defects of the bundle found by the run are fixed in this plan's PR.
-- **Notes**: capture by wrapping the page in a `RepaintBoundary`, setting the test view to the
-  logical size and a device pixel ratio of 2, `toImage(pixelRatio: 2)`, then
-  `toByteData(format: ImageByteFormat.png)` written to the shot's path; assert the physical size.
-  Load the bundled fonts with `FontLoader` before pumping, or the test font is drawn.
+  --viewports 375` passes for the 8 shots, run by this plan on the agent's shots. The Flutter
+  branch is a measurement: it is not merged into herdr. Defects of the bundle found by the run
+  are fixed in this plan's PR, and the run counts as one of the two attempts.
