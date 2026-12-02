@@ -27,4 +27,4 @@ delivery is recorded as stamps in its tracking issue.
 tracking issue. -->
 
 - `FND` (2026-12-02): the design model, its schemas, seed catalog, web renderer, critic and CLI, the
-  agents' instructions, and herdr-anywhere's `NAV` rebuilt; tracking issue to come.
+  agents' instructions, and herdr-anywhere's `NAV` rebuilt; #3.
