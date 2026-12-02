@@ -1,4 +1,4 @@
-import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** The ports `studio up` tries, in order (LIV §1). */
@@ -28,7 +28,6 @@ export function writeSession(studioDir: string, session: Session): void {
   const temp = `${path}.${process.pid}.tmp`;
   rmSync(temp, { force: true }); // a link planted at the name is removed, never written through
   writeFileSync(temp, `${JSON.stringify(session)}\n`, { mode: 0o600, flag: 'wx' });
-  chmodSync(temp, 0o600);
   renameSync(temp, path);
 }
 

@@ -127,7 +127,7 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
   const tracked = await git(o.root, ['ls-files', '-z', '--', 'design/.studio']);
   if (tracked !== undefined && tracked !== '') {
     throw new StudioStartError(
-      'design/.studio/ is tracked by git, so its events could come from the repository: run git rm -r --cached design/.studio, then studio up again',
+      'design/.studio/ is tracked by git, so its events could come from the repository: run git rm -r -f design/.studio (the files go too), then studio up again',
     );
   }
   mkdirSync(studioDir, { recursive: true });
