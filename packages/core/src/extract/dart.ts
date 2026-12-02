@@ -1,0 +1,865 @@
+import { alphaBlend, fromArgb32, opacityToAlpha, type Rgba, toHex } from './color.js';
+import { DartSyntaxError, type Token, tokenizeDart } from './dart-tokens.js';
+import type { ItemCollector, ItemDraft } from './inventory.js';
+
+type Value = { k: 'num'; v: number } | { k: 'str'; v: string } | { k: 'color'; c: Rgba } | null;
+
+interface Seg {
+  name: string;
+  /** Token range inside the parentheses, when the segment is a call. */
+  args?: [start: number, end: number] | undefined;
+}
+
+interface Chain {
+  segs: Seg[];
+  /** Index of the first token after the chain. */
+  end: number;
+}
+
+interface Arg {
+  name?: string;
+  /** The expression's token range. */
+  start: number;
+  end: number;
+}
+
+interface Member {
+  className?: string | undefined;
+  /** `Class.name` for a factory or named constructor, else the name. */
+  qname: string;
+  name: string;
+  mods: string[];
+  kind: 'field' | 'func';
+  /** Token range of the whole member. */
+  start: number;
+  end: number;
+  init?: [number, number];
+  params?: [number, number];
+  /** Local variables of a function: the name's initializer. */
+  locals: Map<string, [number, number]>;
+}
+
+interface ClassInfo {
+  name: string;
+  superName?: string | undefined;
+  line: number;
+  members: Member[];
+}
+
+interface SourceFile {
+  path: string;
+  src: string;
+  tokens: Token[];
+  /** For an opening bracket, the index of its closing one. */
+  pair: Int32Array;
+  members: Member[];
+  classes: ClassInfo[];
+}
+
+interface ConstEntry {
+  file: SourceFile;
+  member: Member;
+  key: string;
+  state: 'new' | 'running' | 'done';
+  value: Value;
+}
+
+const MODIFIERS = new Set(['abstract', 'base', 'final', 'sealed', 'interface']);
+const CONTAINERS = new Set(['class', 'mixin', 'extension', 'enum']);
+const WIDGETS = new Set(['StatelessWidget', 'StatefulWidget']);
+const FONT_KEYS = ['fontSize', 'fontWeight', 'fontFamily', 'height', 'letterSpacing'];
+const FAMILY_NAME = /font|family/i;
+const WEIGHTS: Record<string, number> = {
+  w100: 100,
+  w200: 200,
+  w300: 300,
+  w400: 400,
+  w500: 500,
+  w600: 600,
+  w700: 700,
+  w800: 800,
+  w900: 900,
+  normal: 400,
+  bold: 700,
+};
+
+/** Where the scanner's work is gathered: every file's structure first, so constants resolve across files. */
+export class DartScanner {
+  private readonly files: SourceFile[] = [];
+  private readonly consts = new Map<string, ConstEntry>();
+  private readonly themeClasses = new Set<string>();
+  readonly skipped: { file: string; reason: string }[] = [];
+
+  /** Reads a file's structure; a file that does not parse is skipped. */
+  add(path: string, src: string): void {
+    try {
+      const tokens = tokenizeDart(src);
+      const file: SourceFile = {
+        path,
+        src,
+        tokens,
+        pair: pairBrackets(tokens),
+        members: [],
+        classes: [],
+      };
+      this.scanMembers(file, 0, tokens.length, undefined);
+      this.files.push(file);
+    } catch (error) {
+      if (!(error instanceof DartSyntaxError)) throw error;
+      this.skipped.push({ file: path, reason: `not parsable as Dart: ${error.message}` });
+    }
+  }
+
+  /** Lists the items of every file added. */
+  collect(into: ItemCollector): void {
+    for (const file of this.files) {
+      for (const cls of file.classes) {
+        if (cls.superName === 'ThemeExtension' || cls.name.endsWith('Tokens')) {
+          this.themeClasses.add(cls.name);
+        }
+      }
+    }
+    for (const file of this.files) this.registerConsts(file);
+    for (const file of this.files) this.scanFile(file, into);
+  }
+
+  // ---------------------------------------------------------------- structure
+
+  private scanMembers(f: SourceFile, start: number, end: number, className?: string): void {
+    const { tokens: t, pair } = f;
+    let i = start;
+    while (i < end) {
+      const first = t[i] as Token;
+      if (first.text === '@') {
+        i++;
+        while (i < end && (t[i] as Token).type === 'ident') {
+          i++;
+          if ((t[i] as Token)?.text === '.') i++;
+          else break;
+        }
+        if ((t[i] as Token)?.text === '(') i = (pair[i] as number) + 1;
+        continue;
+      }
+      // A container: class, mixin, extension, enum, after its modifiers.
+      let k = i;
+      while (
+        k < end &&
+        MODIFIERS.has((t[k] as Token).text) &&
+        (t[k + 1] as Token)?.type === 'ident'
+      )
+        k++;
+      if ((t[k] as Token).text === 'mixin' && (t[k + 1] as Token)?.text === 'class') k++;
+      const keyword = t[k] as Token;
+      if (CONTAINERS.has(keyword.text) && (t[k + 1] as Token)?.type === 'ident') {
+        i = this.scanContainer(f, k, end);
+        continue;
+      }
+      i = this.scanMember(f, i, end, className);
+    }
+  }
+
+  private scanContainer(f: SourceFile, k: number, limit: number): number {
+    const { tokens: t, pair } = f;
+    const name = (t[k + 1] as Token).text;
+    let j = k + 2;
+    let angle = 0;
+    let superName: string | undefined;
+    while (j < limit && (t[j] as Token).text !== '{' && (t[j] as Token).text !== ';') {
+      const tok = t[j] as Token;
+      if (tok.text === '<') angle++;
+      else if (tok.text === '>') angle--;
+      else if (tok.text === '(' || tok.text === '[') {
+        j = (pair[j] as number) + 1;
+        continue;
+      } else if (tok.text === 'extends' && angle === 0 && superName === undefined) {
+        let n = j + 1;
+        let last = (t[n] as Token).text;
+        while ((t[n + 1] as Token)?.text === '.' && (t[n + 2] as Token)?.type === 'ident') {
+          n += 2;
+          last = (t[n] as Token).text;
+        }
+        superName = last;
+      }
+      j++;
+    }
+    if (j >= limit || (t[j] as Token).text === ';') return j + 1;
+    const close = pair[j] as number;
+    const info: ClassInfo = { name, superName, line: (t[k] as Token).line, members: [] };
+    f.classes.push(info);
+    const before = f.members.length;
+    this.scanMembers(f, j + 1, close, name);
+    info.members = f.members.slice(before);
+    return close + 1;
+  }
+
+  private scanMember(f: SourceFile, i: number, limit: number, className?: string): number {
+    const { tokens: t, pair } = f;
+    const make = (
+      partial: Partial<Member> & { name: string; end: number; kind: Member['kind'] },
+    ) => {
+      const member: Member = {
+        className,
+        qname: partial.name,
+        mods: [],
+        start: i,
+        locals: new Map(),
+        ...partial,
+      };
+      f.members.push(member);
+      return member;
+    };
+    const untilSemicolon = (from: number): number => {
+      let j = from;
+      while (j < limit && (t[j] as Token).text !== ';') {
+        j = ['(', '[', '{'].includes((t[j] as Token).text) ? (pair[j] as number) + 1 : j + 1;
+      }
+      return j;
+    };
+    const mods = (nameIdx: number) =>
+      t
+        .slice(i, nameIdx)
+        .filter((x) => x.type === 'ident')
+        .map((x) => x.text);
+    let j = i;
+    while (j < limit) {
+      const tok = t[j] as Token;
+      const prev = t[j - 1] as Token | undefined;
+      if (tok.text === '(' && j > i) {
+        const name = (prev as Token).text;
+        const dotted = (t[j - 2] as Token)?.text === '.' && j - 3 >= i;
+        const qname = dotted ? `${(t[j - 3] as Token).text}.${name}` : name;
+        const close = pair[j] as number;
+        let k = close + 1;
+        let end = limit;
+        let bodyStart = k;
+        while (k < limit) {
+          const x = t[k] as Token;
+          if (x.text === '=>') {
+            end = untilSemicolon(k + 1) + 1;
+            bodyStart = k + 1;
+            break;
+          }
+          if (x.text === '{') {
+            end = (pair[k] as number) + 1;
+            bodyStart = k + 1;
+            break;
+          }
+          if (x.text === ';') {
+            end = k + 1;
+            break;
+          }
+          k = ['(', '['].includes(x.text) ? (pair[k] as number) + 1 : k + 1;
+        }
+        const member = make({
+          name,
+          qname,
+          kind: 'func',
+          mods: mods(dotted ? j - 3 : j - 1),
+          params: [j + 1, close],
+          end,
+        });
+        collectLocals(f, member, bodyStart, end);
+        return end;
+      }
+      if (tok.text === '=') {
+        const end = untilSemicolon(j + 1);
+        make({
+          name: (prev as Token).text,
+          kind: 'field',
+          mods: mods(j - 1),
+          init: [j + 1, end],
+          end: end + 1,
+        });
+        return end + 1;
+      }
+      if (tok.text === '=>') {
+        const end = untilSemicolon(j + 1) + 1;
+        make({ name: (prev as Token).text, kind: 'func', mods: mods(j - 1), end });
+        return end;
+      }
+      if (tok.text === '{') {
+        const end = (pair[j] as number) + 1;
+        const member = make({ name: (prev as Token).text, kind: 'func', mods: mods(j - 1), end });
+        collectLocals(f, member, j + 1, end);
+        return end;
+      }
+      if (tok.text === ';') return j + 1;
+      j = tok.text === '[' ? (pair[j] as number) + 1 : j + 1;
+    }
+    return limit;
+  }
+
+  // ---------------------------------------------------------------- values
+
+  private constEntry(key: string): ConstEntry | undefined {
+    return this.consts.get(key);
+  }
+
+  private registerConsts(file: SourceFile): void {
+    for (const member of file.members) {
+      if (member.kind !== 'field' || !member.init) continue;
+      const constant = member.mods.includes('const') || member.mods.includes('final');
+      if (!constant || (member.className !== undefined && !member.mods.includes('static')))
+        continue;
+      const key = member.className ? `${member.className}.${member.name}` : member.name;
+      if (!this.consts.has(key)) {
+        this.consts.set(key, { file, member, key, state: 'new', value: null });
+      }
+    }
+  }
+
+  private memberAt(f: SourceFile, index: number): Member | undefined {
+    let found: Member | undefined;
+    for (const m of f.members) {
+      if (m.start <= index && index < m.end && (!found || m.start >= found.start)) found = m;
+    }
+    return found;
+  }
+
+  private resolveConst(entry: ConstEntry): Value {
+    if (entry.state === 'done') return entry.value;
+    if (entry.state === 'running') return null;
+    entry.state = 'running';
+    const [s, e] = entry.member.init as [number, number];
+    entry.value = this.evalRange(entry.file, s, e, entry.member);
+    entry.state = 'done';
+    return entry.value;
+  }
+
+  private lookup(f: SourceFile, names: string[], scope: Member | undefined): Value {
+    if (names.length === 1) {
+      const name = names[0] as string;
+      const local = scope?.locals.get(name);
+      if (local) {
+        // A local resolves within its own function, only once: no loop through itself.
+        const key = `${f.path}#${scope?.start}#${name}`;
+        if (this.localsRunning.has(key)) return null;
+        this.localsRunning.add(key);
+        try {
+          return this.evalRange(f, local[0], local[1], scope);
+        } finally {
+          this.localsRunning.delete(key);
+        }
+      }
+      const entry =
+        (scope?.className && this.constEntry(`${scope.className}.${name}`)) ||
+        this.constEntry(name);
+      return entry ? this.resolveConst(entry) : null;
+    }
+    if (names.length === 2) {
+      const entry = this.constEntry(names.join('.'));
+      return entry ? this.resolveConst(entry) : null;
+    }
+    return null;
+  }
+
+  private readonly localsRunning = new Set<string>();
+
+  private parseChain(f: SourceFile, i: number): Chain | undefined {
+    const { tokens: t, pair } = f;
+    if ((t[i] as Token | undefined)?.type !== 'ident') return undefined;
+    const segs: Seg[] = [];
+    for (;;) {
+      const name = (t[i] as Token).text;
+      let j = i + 1;
+      if ((t[j] as Token)?.text === '<' && /^[A-Z]/.test(name)) {
+        let depth = 0;
+        let n = j;
+        while (n < t.length && n - j < 40) {
+          const x = t[n] as Token;
+          if (x.text === '<') depth++;
+          else if (x.text === '>') depth--;
+          else if (x.type !== 'ident' && x.text !== ',' && x.text !== '?' && x.text !== '.') break;
+          if (depth === 0) break;
+          n++;
+        }
+        const after = t[n + 1] as Token | undefined;
+        if (depth === 0 && (after?.text === '(' || after?.text === '.')) j = n + 1;
+      }
+      let args: Seg['args'];
+      if ((t[j] as Token)?.text === '(') {
+        args = [j + 1, pair[j] as number];
+        j = (pair[j] as number) + 1;
+      }
+      segs.push({ name, args });
+      const dot = t[j] as Token | undefined;
+      if ((dot?.text === '.' || dot?.text === '?.') && (t[j + 1] as Token)?.type === 'ident') {
+        i = j + 1;
+        continue;
+      }
+      return { segs, end: j };
+    }
+  }
+
+  private splitArgs(f: SourceFile, [start, end]: [number, number]): Arg[] {
+    const { tokens: t, pair } = f;
+    const args: Arg[] = [];
+    let i = start;
+    while (i < end) {
+      const from = i;
+      while (i < end && (t[i] as Token).text !== ',') {
+        i = ['(', '[', '{'].includes((t[i] as Token).text) ? (pair[i] as number) + 1 : i + 1;
+      }
+      if (i > from) {
+        const named = (t[from] as Token).type === 'ident' && (t[from + 1] as Token)?.text === ':';
+        args.push(
+          named
+            ? { name: (t[from] as Token).text, start: from + 2, end: i }
+            : { start: from, end: i },
+        );
+      }
+      i++;
+    }
+    return args;
+  }
+
+  /** Evaluates an expression's tokens; `null` when anything in it is out of reach. */
+  private evalRange(f: SourceFile, start: number, end: number, scope: Member | undefined): Value {
+    const { tokens: t } = f;
+    let pos = start;
+    const peek = () => (pos < end ? (t[pos] as Token) : undefined);
+    const primary = (): Value | undefined => {
+      const tok = peek();
+      if (!tok) return undefined;
+      if (tok.type === 'number') {
+        pos++;
+        return { k: 'num', v: tok.value as number };
+      }
+      if (tok.type === 'string') {
+        pos++;
+        return typeof tok.value === 'string' ? { k: 'str', v: tok.value } : null;
+      }
+      if (tok.text === '(') {
+        const close = f.pair[pos] as number;
+        const inner = this.evalRange(f, pos + 1, close, scope);
+        pos = close + 1;
+        return inner;
+      }
+      if (tok.type === 'ident') {
+        const chain = this.parseChain(f, pos);
+        if (!chain || chain.end > end) return undefined;
+        pos = chain.end;
+        return this.evalChain(f, chain.segs, scope);
+      }
+      return undefined;
+    };
+    const unary = (): Value | undefined => {
+      const tok = peek();
+      if (tok && (tok.text === '-' || tok.text === '+')) {
+        pos++;
+        const v = unary();
+        if (v === undefined) return undefined;
+        return v?.k === 'num' ? { k: 'num', v: tok.text === '-' ? -v.v : v.v } : null;
+      }
+      return primary();
+    };
+    const binary = (ops: string[], next: () => Value | undefined): Value | undefined => {
+      let left = next();
+      while (left !== undefined && peek() && ops.includes((peek() as Token).text)) {
+        const op = (peek() as Token).text;
+        pos++;
+        const right = next();
+        if (right === undefined) return undefined;
+        if (left?.k === 'num' && right?.k === 'num') {
+          const [a, b] = [left.v, right.v];
+          const v =
+            op === '+'
+              ? a + b
+              : op === '-'
+                ? a - b
+                : op === '*'
+                  ? a * b
+                  : op === '/'
+                    ? a / b
+                    : op === '%'
+                      ? a % b
+                      : Math.trunc(a / b);
+          left = Number.isFinite(v) ? { k: 'num', v } : null;
+        } else left = null;
+      }
+      return left;
+    };
+    const mul = () => binary(['*', '/', '~/', '%'], unary);
+    const add = () => binary(['+', '-'], mul);
+    const value = add();
+    return value === undefined || pos !== end ? null : value;
+  }
+
+  private evalChain(f: SourceFile, segs: Seg[], scope: Member | undefined): Value {
+    const last = segs[segs.length - 1] as Seg;
+    const names = segs.map((s) => s.name);
+    const callInside = segs.slice(0, -1).some((s) => s.args);
+    if (last.args) {
+      const args = this.splitArgs(f, last.args);
+      const num = (a: Arg | undefined): number | undefined => {
+        if (!a) return undefined;
+        const v = this.evalRange(f, a.start, a.end, scope);
+        return v?.k === 'num' ? v.v : undefined;
+      };
+      if (segs.length > 1 && (last.name === 'withValues' || last.name === 'withOpacity')) {
+        const receiver = this.evalChain(f, segs.slice(0, -1), scope);
+        if (receiver?.k !== 'color') return null;
+        const x = num(last.name === 'withOpacity' ? args[0] : args.find((a) => a.name === 'alpha'));
+        return x === undefined ? null : { k: 'color', c: { ...receiver.c, a: opacityToAlpha(x) } };
+      }
+      if (callInside) return null;
+      const channel = (n: number | undefined) =>
+        n === undefined ? undefined : Math.trunc(n) & 255;
+      switch (names.join('.')) {
+        case 'Color': {
+          const v = num(args[0]);
+          return args.length === 1 && v !== undefined ? { k: 'color', c: fromArgb32(v) } : null;
+        }
+        case 'Color.fromARGB': {
+          const [a, r, g, b] = args.map((x) => channel(num(x)));
+          return [a, r, g, b].some((x) => x === undefined) || args.length !== 4
+            ? null
+            : { k: 'color', c: { a: a as number, r: r as number, g: g as number, b: b as number } };
+        }
+        case 'Color.fromRGBO': {
+          const [r, g, b] = args.slice(0, 3).map((x) => channel(num(x)));
+          const o = num(args[3]);
+          return [r, g, b, o].some((x) => x === undefined) || args.length !== 4
+            ? null
+            : {
+                k: 'color',
+                c: {
+                  r: r as number,
+                  g: g as number,
+                  b: b as number,
+                  a: opacityToAlpha(o as number),
+                },
+              };
+        }
+        case 'Color.alphaBlend': {
+          const [fg, bg] = args.slice(0, 2).map((x) => this.evalRange(f, x.start, x.end, scope));
+          return args.length === 2 && fg?.k === 'color' && bg?.k === 'color'
+            ? { k: 'color', c: alphaBlend(fg.c, bg.c) }
+            : null;
+        }
+        default:
+          return null;
+      }
+    }
+    if (callInside) return null;
+    if (names[0] === 'Colors' && names.length === 2) {
+      if (names[1] === 'white') return { k: 'color', c: { r: 255, g: 255, b: 255, a: 255 } };
+      if (names[1] === 'black') return { k: 'color', c: { r: 0, g: 0, b: 0, a: 255 } };
+      if (names[1] === 'transparent') return { k: 'color', c: { r: 0, g: 0, b: 0, a: 0 } };
+      return null;
+    }
+    if (names[0] === 'FontWeight' && names.length === 2) {
+      const w = WEIGHTS[names[1] as string];
+      return w === undefined ? null : { k: 'num', v: w };
+    }
+    return this.lookup(f, names, scope);
+  }
+
+  /** Whether an expression is one of the color forms the scanner lists. */
+  private isColorChain(segs: Seg[]): boolean {
+    const last = segs[segs.length - 1] as Seg;
+    if (
+      last.args &&
+      segs.length > 1 &&
+      (last.name === 'withValues' || last.name === 'withOpacity')
+    ) {
+      return true;
+    }
+    if (segs.length === 1) return segs[0]?.name === 'Color' && segs[0].args !== undefined;
+    if (segs.length === 2 && segs[0]?.name === 'Color') {
+      return last.args !== undefined && ['fromARGB', 'fromRGBO', 'alphaBlend'].includes(last.name);
+    }
+    return segs.length === 2 && segs[0]?.name === 'Colors' && last.args === undefined;
+  }
+
+  // ---------------------------------------------------------------- items
+
+  private text(f: SourceFile, start: number, end: number): string {
+    if (end <= start) return '';
+    const from = (f.tokens[start] as Token).start;
+    const to = (f.tokens[end - 1] as Token).end;
+    return f.src
+      .slice(from, to)
+      .replace(/\s+/g, ' ')
+      .replace(/([([{]) /g, '$1')
+      .replace(/,? ([)\]}])/g, '$1');
+  }
+
+  private scanFile(f: SourceFile, out: ItemCollector): void {
+    const at = (i: number) => `${f.path}:${(f.tokens[i] as Token).line}`;
+    const skip = new Uint8Array(f.tokens.length);
+    const markSkip = (s: number, e: number) => skip.fill(1, s, e);
+    // Declarations: constants, then components.
+    for (const m of f.members) {
+      if (m.kind !== 'field' || !m.init) continue;
+      const constant = m.mods.includes('const') || m.mods.includes('final');
+      if (!constant || (m.className !== undefined && !m.mods.includes('static'))) continue;
+      const [s, e] = m.init;
+      const name = m.className ? `${m.className}.${m.name}` : m.name;
+      const chain = this.parseChain(f, s);
+      const isColor = chain !== undefined && chain.end === e && this.isColorChain(chain.segs);
+      const v = this.resolveConst(this.consts.get(name) as ConstEntry);
+      // Only the first declaration of a name is the one that resolves.
+      if (this.consts.get(name)?.member !== m) continue;
+      const raw = this.text(f, s, e);
+      if (v?.k === 'color' || isColor) {
+        out.add({ kind: 'color', raw, value: v?.k === 'color' ? toHex(v.c) : null, name }, at(s));
+        markSkip(s, e);
+      } else if (v?.k === 'num' && !m.name.startsWith('_')) {
+        out.add({ kind: 'length', raw, value: v.v, unit: 'px', name }, at(s));
+      } else if (v?.k === 'str' && FAMILY_NAME.test(name) && !m.name.startsWith('_')) {
+        out.add({ kind: 'text-style', raw, value: null, fontFamily: v.v, name }, at(s));
+      }
+    }
+    for (const cls of f.classes) {
+      if (!cls.superName || !WIDGETS.has(cls.superName)) continue;
+      const ctor = cls.members.find((m) => m.qname === cls.name && m.params);
+      const params = ctor ? this.paramNames(f, ctor.params as [number, number]) : [];
+      out.add(
+        {
+          kind: 'component',
+          raw: `class ${cls.name} extends ${cls.superName}`,
+          value: null,
+          name: cls.name,
+          params,
+        },
+        `${f.path}:${cls.line}`,
+      );
+    }
+    // Uses: a linear scan, in source order.
+    const t = f.tokens;
+    for (let i = 0; i < t.length; i++) {
+      if (skip[i]) continue;
+      const tok = t[i] as Token;
+      if (tok.type !== 'ident') continue;
+      const prev = t[i - 1];
+      if (prev && (prev.text === '.' || prev.text === '?.' || prev.text === '..')) continue;
+      const chain = this.parseChain(f, i);
+      if (!chain) continue;
+      const scope = this.memberAt(f, i);
+      if (this.isColorChain(chain.segs)) {
+        const v = this.evalChain(f, chain.segs, scope);
+        out.add(
+          {
+            kind: 'color',
+            raw: this.text(f, i, chain.end),
+            value: v?.k === 'color' ? toHex(v.c) : null,
+          },
+          at(i),
+        );
+        i = chain.end - 1;
+        continue;
+      }
+      this.useChain(f, chain, i, scope, out, markSkip);
+    }
+  }
+
+  private useChain(
+    f: SourceFile,
+    chain: Chain,
+    i: number,
+    scope: Member | undefined,
+    out: ItemCollector,
+    markSkip: (s: number, e: number) => void,
+  ): void {
+    const { segs } = chain;
+    const root = segs[0] as Seg;
+    const second = segs[1];
+    const at = (idx: number) => `${f.path}:${(f.tokens[idx] as Token).line}`;
+    const number = (a: Arg): Value => this.evalRange(f, a.start, a.end, scope);
+    const length = (a: Arg, kind: 'length' | 'radius') => {
+      if (this.text(f, a.start, a.end).startsWith('double.')) return; // infinity: not a value
+      const v = number(a);
+      out.add(
+        {
+          kind,
+          raw: this.text(f, a.start, a.end),
+          value: v?.k === 'num' ? v.v : null,
+          unit: 'px',
+        },
+        at(a.start),
+      );
+    };
+    if (root.args && segs.length === 1 && this.themeClasses.has(root.name)) {
+      const m = scope;
+      const base = m
+        ? m.className && !m.qname.startsWith(`${m.className}.`)
+          ? `${m.className}.${m.qname}`
+          : m.qname
+        : root.name;
+      for (const arg of this.splitArgs(f, root.args)) {
+        if (!arg.name) continue;
+        const exprChain = this.parseChain(f, arg.start);
+        const isColor =
+          exprChain !== undefined && exprChain.end === arg.end && this.isColorChain(exprChain.segs);
+        const v = this.evalRange(f, arg.start, arg.end, scope);
+        if (v?.k !== 'color' && !isColor) continue;
+        out.add(
+          {
+            kind: 'color',
+            raw: this.text(f, arg.start, arg.end),
+            value: v?.k === 'color' ? toHex(v.c) : null,
+            name: `${base}.${arg.name}`,
+          },
+          at(arg.start),
+        );
+        markSkip(arg.start, arg.end);
+      }
+      return;
+    }
+    if (root.name === 'EdgeInsets' || root.name === 'EdgeInsetsDirectional') {
+      if (second?.args && !second.name.startsWith('_')) {
+        const args = this.splitArgs(f, second.args);
+        if (['all', 'symmetric', 'only', 'fromLTRB'].includes(second.name)) {
+          for (const arg of args) length(arg, 'length');
+        }
+      }
+      return;
+    }
+    if (root.name === 'SizedBox' && root.args && segs.length === 1) {
+      for (const arg of this.splitArgs(f, root.args)) {
+        if (arg.name === 'width' || arg.name === 'height') length(arg, 'length');
+      }
+      return;
+    }
+    if (
+      (root.name === 'Radius' || root.name === 'BorderRadius') &&
+      second?.name === 'circular' &&
+      second.args
+    ) {
+      const [arg] = this.splitArgs(f, second.args);
+      if (arg) length(arg, 'radius');
+      return;
+    }
+    // A text style: `TextStyle(...)`, or any `.copyWith(...)` that sets a font property.
+    const style = segs.find(
+      (s, idx) => s.args && (s.name === 'TextStyle' || (idx > 0 && s.name === 'copyWith')),
+    );
+    if (style?.args) {
+      const args = this.splitArgs(f, style.args);
+      if (args.some((a) => a.name && FONT_KEYS.includes(a.name))) {
+        this.textStyle(f, chain, i, args, scope, out);
+      }
+    }
+  }
+
+  private textStyle(
+    f: SourceFile,
+    chain: Chain,
+    i: number,
+    args: Arg[],
+    scope: Member | undefined,
+    out: ItemCollector,
+  ): void {
+    const draft: ItemDraft = { kind: 'text-style', raw: this.text(f, i, chain.end), value: null };
+    const unresolved: Record<string, string> = {};
+    for (const arg of args) {
+      if (!arg.name || !FONT_KEYS.includes(arg.name)) continue;
+      const v = this.evalRange(f, arg.start, arg.end, scope);
+      const raw = this.text(f, arg.start, arg.end);
+      if (arg.name === 'fontFamily') {
+        if (v?.k === 'str') draft.fontFamily = v.v;
+        else unresolved.fontFamily = raw;
+      } else if (v?.k === 'num') {
+        if (arg.name === 'fontSize') draft.value = v.v;
+        else if (arg.name === 'fontWeight') draft.fontWeight = v.v;
+        else if (arg.name === 'height') draft.height = v.v;
+        else draft.letterSpacing = v.v;
+      } else unresolved[arg.name] = raw;
+    }
+    if (draft.value !== null) draft.unit = 'px';
+    if (Object.keys(unresolved).length > 0) draft.unresolved = unresolved;
+    out.add(draft, `${f.path}:${(f.tokens[i] as Token).line}`);
+  }
+
+  /** A constructor's parameter names, `key` left out. */
+  private paramNames(f: SourceFile, [start, end]: [number, number]): string[] {
+    const { tokens: t, pair } = f;
+    const names: string[] = [];
+    let i = start;
+    let groupEnd = -1;
+    let chunk: number[] = [];
+    const flush = () => {
+      const eq = chunk.findIndex((x) => (t[x] as Token).text === '=');
+      const part = eq < 0 ? chunk : chunk.slice(0, eq);
+      let name: string | undefined;
+      for (let n = 0; n < part.length; n++) {
+        const tok = t[part[n] as number] as Token;
+        if (
+          (tok.text === 'this' || tok.text === 'super') &&
+          (t[(part[n] as number) + 1] as Token)?.text === '.'
+        ) {
+          name = (t[(part[n] as number) + 2] as Token).text;
+          break;
+        }
+      }
+      if (name === undefined) {
+        for (const x of part) {
+          const tok = t[x] as Token;
+          if (tok.type === 'ident' && tok.text !== 'required') name = tok.text;
+        }
+      }
+      if (name && name !== 'key') names.push(name);
+      chunk = [];
+    };
+    while (i < end) {
+      const tok = t[i] as Token;
+      const prev = t[i - 1] as Token | undefined;
+      if ((tok.text === '{' || tok.text === '[') && (i === start || prev?.text === ',')) {
+        groupEnd = pair[i] as number;
+        i++;
+        continue;
+      }
+      if (i === groupEnd) {
+        i++;
+        continue;
+      }
+      if (tok.text === ',') {
+        flush();
+        i++;
+        continue;
+      }
+      if (['(', '[', '{'].includes(tok.text)) {
+        // A nested bracket: its content is not a parameter name; keep the opener's neighbors only.
+        i = (pair[i] as number) + 1;
+        continue;
+      }
+      chunk.push(i);
+      i++;
+    }
+    flush();
+    return names;
+  }
+}
+
+function pairBrackets(tokens: Token[]): Int32Array {
+  const pair = new Int32Array(tokens.length).fill(-1);
+  const stack: number[] = [];
+  tokens.forEach((tok, i) => {
+    if (tok.type !== 'punct') return;
+    if (tok.text === '(' || tok.text === '[' || tok.text === '{') stack.push(i);
+    else if (tok.text === ')' || tok.text === ']' || tok.text === '}') {
+      const open = stack.pop() as number;
+      pair[open] = i;
+    }
+  });
+  return pair;
+}
+
+/** `const x = ...;` and `Type x = ...;` inside a function body, for names that resolve locally. */
+function collectLocals(f: SourceFile, member: Member, start: number, end: number): void {
+  const { tokens: t, pair } = f;
+  for (let i = start; i < end; i++) {
+    const tok = t[i] as Token;
+    if (tok.text !== '=' || (t[i - 1] as Token | undefined)?.type !== 'ident') continue;
+    const before = t[i - 2] as Token | undefined;
+    if (!before || !(before.type === 'ident' || before.text === '>' || before.text === '?'))
+      continue;
+    let j = i + 1;
+    while (j < end && (t[j] as Token).text !== ';' && (t[j] as Token).text !== ',') {
+      j = ['(', '[', '{'].includes((t[j] as Token).text) ? (pair[j] as number) + 1 : j + 1;
+    }
+    const name = (t[i - 1] as Token).text;
+    if (!member.locals.has(name)) member.locals.set(name, [i + 1, j]);
+  }
+}

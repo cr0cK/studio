@@ -10,8 +10,10 @@ import {
   loadModel,
   type Model,
   type PageEntry,
+  renderDebt,
   renderFixtureFile,
   renderIA,
+  scanSources,
   stageAtLeast,
   withoutDerivedSets,
 } from '@studio/core';
@@ -25,6 +27,7 @@ import {
   readFonts,
   readHeadFiles,
   readSeedFiles,
+  readSources,
   writeFileReplacing,
 } from './design-dir.js';
 
@@ -336,20 +339,43 @@ export function runIa(args: string[], io: Io): number {
   return EXIT.ok;
 }
 
-/** `studio init`: writes `design/` from the seed catalog, at `stage: ia`. */
+/** The scan of §6 over the given paths, as the files of `design/extract/`, and its summary. */
+function extractFiles(
+  paths: string[],
+  cwd: string,
+  base: string,
+  skipDir: string,
+): { files: Record<string, string>; summary: string; skipped: string[] } {
+  const { files: sources, unread } = readSources(paths, cwd, base, skipDir);
+  const inventory = scanSources(sources);
+  inventory.skipped.push(...unread);
+  inventory.skipped.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+  const count = Object.keys(sources).length;
+  return {
+    files: {
+      'design/extract/inventory.json': `${JSON.stringify(inventory, null, 2)}\n`,
+      'design/extract/debt.md': renderDebt(inventory),
+    },
+    summary: `extracted ${inventory.items.length} items from ${count} file${count === 1 ? '' : 's'} into design/extract/ (${inventory.skipped.length} skipped)\n`,
+    skipped: inventory.skipped.map((s) => `skipped ${s.file}: ${s.reason}\n`),
+  };
+}
+
+/** `studio init [--extract <path>...]`: writes `design/` from the seed catalog, at `stage: ia`. */
 export function runInit(args: string[], io: Io): number {
-  const [arg] = args;
-  if (arg !== undefined) {
-    if (arg === '--extract' || arg.startsWith('--extract=')) {
-      return cannotRun(
-        io,
-        'init --extract arrives with the extraction plan; run studio init alone',
-      );
-    }
-    return cannotRun(
-      io,
-      arg.startsWith('-') ? `unknown option ${arg}` : `unexpected argument ${arg}`,
-    );
+  const extract: string[] = [];
+  let extracting = false;
+  for (const arg of args) {
+    if (arg === '--extract') extracting = true;
+    else if (arg.startsWith('--extract=')) {
+      extracting = true;
+      extract.push(arg.slice('--extract='.length));
+    } else if (arg.startsWith('-')) return cannotRun(io, `unknown option ${arg}`);
+    else if (extracting) extract.push(arg);
+    else return cannotRun(io, `unexpected argument ${arg}`);
+  }
+  if (extracting && (extract.length === 0 || extract.includes(''))) {
+    return cannotRun(io, '--extract takes the paths to scan');
   }
   const dir = resolve(io.cwd);
   if (!inGitRepository(dir)) return cannotRun(io, 'not a git repository');
@@ -365,12 +391,21 @@ export function runInit(args: string[], io: Io): number {
   }
   const parent = findDesignRoot(dir);
   if (parent !== undefined) return exists(`${join(relative(dir, parent), 'design')}/`);
-  // Read the seed before creating design/: a failure here leaves nothing behind.
+  // Read the seed and the sources before creating design/: a failure here leaves nothing behind.
   let files: Record<string, string>;
   try {
     files = initFiles(readSeedFiles(io.seedDir), basename(dir) || 'Product');
   } catch (error) {
     return cannotRun(io, `cannot read the seed catalog: ${(error as Error).message}`);
+  }
+  let scan: ReturnType<typeof extractFiles> | undefined;
+  if (extracting) {
+    try {
+      scan = extractFiles(extract, dir, dir, target);
+    } catch (error) {
+      return cannotRun(io, (error as Error).message);
+    }
+    files = { ...files, ...scan.files };
   }
   try {
     mkdirSync(target);
@@ -390,7 +425,42 @@ export function runInit(args: string[], io: Io): number {
     rmSync(target, { recursive: true, force: true });
     throw error;
   }
-  io.stdout(`wrote design/ (${Object.keys(files).length} files, stage ia)\n`);
+  const written = Object.keys(files).length - (scan ? Object.keys(scan.files).length : 0);
+  io.stdout(`wrote design/ (${written} files, stage ia)\n`);
+  if (scan) {
+    for (const line of scan.skipped) io.stdout(line);
+    io.stdout(scan.summary);
+  }
+  return EXIT.ok;
+}
+
+/** `studio extract <path>...`: scans again; writes only `design/extract/` (FND §5, §6). */
+export function runExtract(args: string[], io: Io): number {
+  const bad = args.find((a) => a.startsWith('-'));
+  if (bad !== undefined) return cannotRun(io, `unknown option ${bad}`);
+  if (args.length === 0) return cannotRun(io, 'extract takes the paths to scan');
+  const where = locate(io);
+  if ('error' in where) return cannotRun(io, where.error);
+  const dir = join(where.root, 'design', 'extract');
+  // A link at design/extract would send the writes out of the model.
+  try {
+    if (!lstatSync(dir).isDirectory())
+      return cannotRun(io, 'design/extract exists and is not a directory');
+  } catch {
+    // none yet
+  }
+  let scan: ReturnType<typeof extractFiles>;
+  try {
+    scan = extractFiles(args, resolve(io.cwd), where.root, join(where.root, 'design'));
+  } catch (error) {
+    return cannotRun(io, (error as Error).message);
+  }
+  mkdirSync(dir, { recursive: true });
+  for (const [path, text] of Object.entries(scan.files)) {
+    writeFileReplacing(join(where.root, path), text);
+  }
+  for (const line of scan.skipped) io.stdout(line);
+  io.stdout(scan.summary);
   return EXIT.ok;
 }
 

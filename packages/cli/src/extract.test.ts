@@ -1,0 +1,335 @@
+import { execFileSync } from 'node:child_process';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { type Inventory, inventorySchema, renderDebt } from '@studio/core';
+import { afterEach, describe, expect, test } from 'vitest';
+import { type Critic, main } from './index.js';
+
+const TREE = fileURLToPath(new URL('../../core/fixtures/extract', import.meta.url));
+const HERDR = fileURLToPath(
+  new URL('../../../evals/herdr-nav/input/design_system', import.meta.url),
+);
+const made: string[] = [];
+
+afterEach(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const NO_BROWSER: Critic = {
+  runRenderChecks: async () => [],
+  renderPictures: async () => ({ written: [], findings: [] }),
+};
+
+async function run(cwd: string, ...argv: string[]) {
+  let out = '';
+  let err = '';
+  const code = await main(argv, {
+    cwd,
+    critic: NO_BROWSER,
+    stdout: (t) => {
+      out += t;
+    },
+    stderr: (t) => {
+      err += t;
+    },
+  });
+  return { code, out, err };
+}
+
+/** A git repository holding a copy of the test tree under `app/`. */
+function product(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'studio-extract-'));
+  made.push(dir);
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  cpSync(TREE, join(dir, 'app'), { recursive: true });
+  return dir;
+}
+
+function tree(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (current: string) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) out[relative(dir, full)] = readFileSync(full, 'utf8');
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+const inventoryOf = (dir: string): Inventory =>
+  inventorySchema.parse(
+    JSON.parse(readFileSync(join(dir, 'design/extract/inventory.json'), 'utf8')),
+  );
+
+describe('studio init --extract', () => {
+  test('writes the model and the extraction of the paths, locations relative to the repository', async () => {
+    const dir = product();
+    const result = await run(dir, 'init', '--extract', 'app');
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('skipped app/lib/broken.dart: not parsable as Dart');
+    expect(result.out).toMatch(
+      /extracted \d+ items from 6 files into design\/extract\/ \(3 skipped\)/,
+    );
+    const inventory = inventoryOf(dir);
+    expect(inventory.items.find((i) => i.name === 'AppTokens.dark.bg')).toMatchObject({
+      value: '#090d12ff',
+      locations: ['app/lib/theme.dart:26'],
+    });
+    expect(inventory.skipped.map((s) => s.file)).toEqual([
+      'app/lib/broken.dart',
+      'app/lib/unterminated.dart',
+      'app/web/broken.css',
+    ]);
+    expect(readFileSync(join(dir, 'design/extract/debt.md'), 'utf8')).toBe(renderDebt(inventory));
+    // The model around it is the seed's, and checks clean with the extraction in it.
+    expect(existsSync(join(dir, 'design/studio.json'))).toBe(true);
+    expect((await run(dir, 'check')).code).toBe(0);
+  });
+
+  test('takes several paths, a file, and --extract=<path>', async () => {
+    const dir = product();
+    const result = await run(dir, 'init', '--extract', 'app/lib/theme.dart', 'app/web/tokens.css');
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('from 2 files');
+    const other = product();
+    expect((await run(other, 'init', '--extract=app/web')).code).toBe(0);
+    expect(inventoryOf(other).skipped.map((s) => s.file)).toEqual(['app/web/broken.css']);
+  });
+
+  test('a missing path exits 2 and writes nothing', async () => {
+    const dir = product();
+    const result = await run(dir, 'init', '--extract', 'app', 'nowhere');
+    expect(result.code).toBe(2);
+    expect(result.err).toContain('no such path: nowhere');
+    expect(existsSync(join(dir, 'design'))).toBe(false);
+  });
+
+  test('still refuses an existing design/, and scans nothing', async () => {
+    const dir = product();
+    mkdirSync(join(dir, 'design'));
+    const result = await run(dir, 'init', '--extract', 'app');
+    expect(result.code).toBe(2);
+    expect(readdirSync(join(dir, 'design'))).toEqual([]);
+  });
+
+  test('scanning the repository root reads neither .git, node_modules, build, nor a link', async () => {
+    const dir = product();
+    const bait = 'const x = Color(0xFF123456);\n';
+    for (const sub of ['node_modules/p', 'build', 'app/.dart_tool', 'app/lib/build']) {
+      mkdirSync(join(dir, sub), { recursive: true });
+      writeFileSync(join(dir, sub, 'x.dart'), bait);
+    }
+    writeFileSync(join(dir, 'app/lib/m.g.dart'), bait);
+    writeFileSync(join(dir, 'app/lib/m.freezed.dart'), bait);
+    mkdirSync(join(dir, 'outside'));
+    writeFileSync(join(dir, 'outside/o.dart'), 'const y = Color(0xFF765432);\n');
+    symlinkSync(join(dir, 'outside'), join(dir, 'app/lib/link'));
+    expect((await run(dir, 'init', '--extract', '.')).code).toBe(0);
+    const values = inventoryOf(dir).items.map((i) => i.value);
+    expect(values).not.toContain('#123456ff');
+    // `outside/` is read as a directory of its own; the link under app/lib is not followed again.
+    expect(inventoryOf(dir).items.filter((i) => i.value === '#765432ff')).toHaveLength(1);
+  });
+});
+
+describe('studio extract', () => {
+  async function modelled(): Promise<string> {
+    const dir = product();
+    expect((await run(dir, 'init')).code).toBe(0);
+    return dir;
+  }
+
+  test('writes only design/extract/', async () => {
+    const dir = await modelled();
+    const before = tree(join(dir, 'design'));
+    const result = await run(dir, 'extract', 'app');
+    expect(result.code).toBe(0);
+    const after = tree(join(dir, 'design'));
+    const changed = Object.keys(after).filter((f) => before[f] !== after[f]);
+    expect(changed.sort()).toEqual(['extract/debt.md', 'extract/inventory.json']);
+    expect(Object.keys(before).every((f) => f in after)).toBe(true);
+  });
+
+  test('runs again over a changed source, replacing both files', async () => {
+    const dir = await modelled();
+    expect((await run(dir, 'extract', 'app')).code).toBe(0);
+    const first = tree(join(dir, 'design/extract'));
+    writeFileSync(join(dir, 'app/lib/theme.dart'), 'const c = Color(0xFF010203);\n');
+    expect((await run(dir, 'extract', 'app/lib/theme.dart')).code).toBe(0);
+    const second = tree(join(dir, 'design/extract'));
+    expect(second['inventory.json']).not.toBe(first['inventory.json']);
+    expect(inventoryOf(dir).items.map((i) => i.value)).toEqual(['#010203ff']);
+    // The same scan twice is byte for byte the same.
+    expect((await run(dir, 'extract', 'app/lib/theme.dart')).code).toBe(0);
+    expect(tree(join(dir, 'design/extract'))).toEqual(second);
+  });
+
+  test('from a subdirectory, locations stay relative to the repository', async () => {
+    const dir = await modelled();
+    expect((await run(join(dir, 'app'), 'extract', 'lib')).code).toBe(0);
+    expect(inventoryOf(dir).items.some((i) => i.locations.includes('app/lib/theme.dart:26'))).toBe(
+      true,
+    );
+  });
+
+  test('does not read the model back into itself', async () => {
+    const dir = await modelled();
+    expect((await run(dir, 'extract', '.')).code).toBe(0);
+    expect(
+      inventoryOf(dir).items.every((i) => i.locations.every((l) => !l.startsWith('design/'))),
+    ).toBe(true);
+  });
+
+  test('exits 2 without a model, without a path, with an option, or on a missing path', async () => {
+    const bare = product();
+    expect((await run(bare, 'extract', 'app')).err).toContain('no design/ found; run studio init');
+    const dir = await modelled();
+    expect((await run(dir, 'extract')).code).toBe(2);
+    expect((await run(dir, 'extract', '--nope', 'app')).code).toBe(2);
+    expect((await run(dir, 'extract', 'nowhere')).code).toBe(2);
+    expect(existsSync(join(dir, 'design/extract'))).toBe(false);
+  });
+
+  test('names a file it was given that is not Dart or CSS', async () => {
+    const dir = await modelled();
+    writeFileSync(join(dir, 'app/readme.md'), '# x\n');
+    const result = await run(dir, 'extract', 'app/readme.md', 'app/lib/theme.dart');
+    expect(result.code).toBe(0);
+    expect(inventoryOf(dir).skipped).toEqual([
+      { file: 'app/readme.md', reason: 'not a Dart or CSS file' },
+    ]);
+  });
+
+  test('never writes through a link at design/extract', async () => {
+    const dir = await modelled();
+    const elsewhere = join(dir, 'elsewhere');
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, join(dir, 'design/extract'));
+    const result = await run(dir, 'extract', 'app');
+    expect(result.code).toBe(2);
+    expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
+  test('a path outside the repository keeps its own name', async () => {
+    const dir = await modelled();
+    const result = await run(dir, 'extract', dirname(TREE));
+    expect(result.code).toBe(0);
+    expect(
+      inventoryOf(dir).items.some((i) =>
+        i.locations.some((l) => l.startsWith('fixtures/extract/lib/')),
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("herdr-anywhere's design system", () => {
+  async function scanHerdr(): Promise<Inventory> {
+    const dir = mkdtempSync(join(tmpdir(), 'studio-herdr-'));
+    made.push(dir);
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    cpSync(HERDR, join(dir, 'design_system'), { recursive: true });
+    expect((await run(dir, 'init', '--extract', 'design_system')).code).toBe(0);
+    return inventoryOf(dir);
+  }
+
+  test("the inventory holds HerdrSpacing's constants, the two font families and both themes", async () => {
+    const inventory = await scanHerdr();
+    expect(inventory.skipped).toEqual([]);
+    const named = (name: string) => inventory.items.find((i) => i.name === name);
+    const spacing = [2, 4, 6, 8, 10, 12, 14, 16, 20];
+    for (const n of spacing) {
+      expect(named(`HerdrSpacing.space${n}`), `space${n}`).toMatchObject({
+        kind: 'length',
+        value: n,
+        locations: [expect.stringMatching(/herdr_theme\.dart:\d+$/)],
+      });
+    }
+    expect(named('HerdrTypography.uiFamily')).toMatchObject({ fontFamily: 'Inter' });
+    expect(named('HerdrTypography.monoFamily')).toMatchObject({ fontFamily: 'JetBrains Mono' });
+    const dark = {
+      bg: '#090d12ff',
+      surface: '#0f151dff',
+      surfaceElevated: '#161f2bff',
+      fg: '#e6edf3ff',
+      muted: '#9fb0c3ff',
+      border: '#243040ff',
+      borderStrong: '#3a4f66ff',
+      accent: '#14b8a6ff',
+      accentFg: '#042f2eff',
+      accBg: '#14b8a61c',
+      ok: '#22c55eff',
+      okBg: '#22c55e1c',
+      warn: '#f59e0bff',
+      warnBg: '#f59e0b1c',
+      danger: '#f87171ff',
+      dangerFg: '#140505ff',
+      dangerBg: '#f052521f',
+      neutralBg: '#64748b20',
+      selBg: '#14b8a620',
+    };
+    const light = {
+      bg: '#f2f4f7ff',
+      surface: '#ffffffff',
+      surfaceElevated: '#f6f8faff',
+      fg: '#111827ff',
+      muted: '#4b5563ff',
+      border: '#cbd5e1ff',
+      borderStrong: '#94a3b8ff',
+      accent: '#115e59ff',
+      accentFg: '#ffffffff',
+      accBg: '#0f766e16',
+      ok: '#14532dff',
+      okBg: '#16a34a18',
+      warn: '#92400eff',
+      warnBg: '#d9770618',
+      danger: '#b91c1cff',
+      dangerFg: '#ffffffff',
+      dangerBg: '#dc262618',
+      neutralBg: '#64748b18',
+      selBg: '#0f766e16',
+    };
+    for (const [theme, colors] of [
+      ['dark', dark],
+      ['light', light],
+    ] as const) {
+      const found = Object.fromEntries(
+        inventory.items
+          .filter((i) => i.name?.startsWith(`HerdrThemeTokens.${theme}.`))
+          .map((i) => [(i.name as string).split('.').pop(), i.value]),
+      );
+      expect(found).toEqual(colors);
+    }
+  });
+
+  test('lists the 42 widget classes and reads the debt of the real files', async () => {
+    const inventory = await scanHerdr();
+    const components = inventory.items.filter((i) => i.kind === 'component');
+    expect(components).toHaveLength(42);
+    expect(components.find((c) => c.name === 'HerdrChip')?.params).toContain('label');
+    // `Color.alphaBlend(selBg, surface)` names instance fields: listed, not resolved.
+    expect(
+      inventory.items.find((i) => i.raw === 'Color.alphaBlend(selBg, surface)')?.value,
+    ).toBeNull();
+    // The off-grid spacings the NAV rebuild has to remove are in the report.
+    const md = readFileSyncSafe(inventory);
+    expect(md).toContain('| 6px |');
+  });
+});
+
+function readFileSyncSafe(inventory: Inventory): string {
+  return renderDebt(inventory);
+}

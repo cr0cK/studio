@@ -1,6 +1,7 @@
 import {
   type Io,
   runCheck,
+  runExtract,
   runFixtures,
   runIa,
   runImpact,
@@ -16,7 +17,9 @@ export { EXIT, formatFinding } from './commands.js';
 export const HELP = `studio <command>
 
 Commands:
-  init                         Write design/ from the seed catalog, at stage ia
+  init [--extract <path>...]   Write design/ from the seed catalog, at stage ia; with
+                               --extract, also scan the paths (Dart, CSS) into design/extract/
+  extract <path>...            Scan the paths again; writes only design/extract/
   fixtures                     Rewrite the derived fixture sets of every entity
   check [<page>...] [--changed] [--quick] [--json]
                                Run the model checks and the render checks of design/
@@ -35,6 +38,8 @@ export async function main(argv: string[], io: Io): Promise<number> {
   switch (command) {
     case 'init':
       return runInit(args, io);
+    case 'extract':
+      return runExtract(args, io);
     case 'fixtures':
       return runFixtures(args, io);
     case 'check':

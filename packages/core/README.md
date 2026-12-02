@@ -11,6 +11,8 @@ The design model: zod schemas for every file of `design/`, the token resolver, t
   paths to contents: the closure (`closureOf`), `flows.json` (`buildFlows`), the tokens for CSS, Dart and Swift
   (`generateTokenFiles`), `HANDOFF.md` and the page intents. No file system: `studio export` writes it.
 - `initFiles(seed, product)`: the files `studio init` writes, from the seed catalog.
+- `scanSources(files)`, `renderDebt(inventory)`: the scanner of FND §6.1 (Dart and CSS, regex and a light
+  tokenizer, no analyzer) and the debt report of §6.2; `ciede2000` is its color distance.
 
 `seed/` is the seed catalog (16 kit components, icons, 5 archetypes, patterns, layers, a layout, placeholder
 tokens) that `studio init` copies into `design/`. Its JSON, SVG and Markdown are written as `studio` writes them,

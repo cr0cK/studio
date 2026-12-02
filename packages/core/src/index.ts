@@ -9,6 +9,14 @@ export {
   layerOf,
   walkComposed,
 } from './compose.js';
+export { ciede2000, colorDistance, toLab } from './extract/color.js';
+export { computeDebt, type Debt, renderDebt } from './extract/debt.js';
+export {
+  type Inventory,
+  type InventoryItem,
+  inventorySchema,
+} from './extract/inventory.js';
+export { IGNORED_DIRS, isScanned, scanSources } from './extract/scan.js';
 export { type Finding, findingSchema } from './finding.js';
 export {
   DERIVED_SET_NAMES,

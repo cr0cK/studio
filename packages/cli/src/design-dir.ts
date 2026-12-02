@@ -10,10 +10,12 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { IGNORED_DIRS } from '@studio/core';
 
 const TEXT = /\.(json|md|tsx?|css|svg)$/;
 const SKIPPED_DIRS = new Set(['.render', '.export', 'extract', 'node_modules']);
@@ -320,4 +322,77 @@ export function ignoredFiles(root: string): string[] | undefined {
   } catch {
     return undefined;
   }
+}
+
+export interface Sources {
+  /** Source files by display path, `/`-separated. */
+  files: Record<string, string>;
+  /** Files named or found that could not be read. */
+  unread: { file: string; reason: string }[];
+}
+
+/**
+ * The Dart and CSS files under the given paths, taken from `cwd` (FND §6.1), by path relative to
+ * `base`, the directory holding `design/`, so a location does not depend on where the command runs; a path
+ * outside `base` keeps its own name as the first segment. Symbolic links met while walking are not
+ * followed, the directories the scanner ignores and `.git` are not entered, and `skipDir` (the
+ * design model itself) is not read back. Throws when a path does not exist.
+ */
+export function readSources(
+  inputs: string[],
+  cwd: string,
+  base: string,
+  skipDir?: string,
+): Sources {
+  const files: Record<string, string> = {};
+  const unread: Sources['unread'] = [];
+  const ignored = new Set([...IGNORED_DIRS, '.git']);
+  const skipped = skipDir === undefined ? undefined : resolve(skipDir);
+  const posix = (path: string) => path.split(sep).join('/');
+  for (const input of inputs) {
+    const root = resolve(cwd, input);
+    // The input itself may be a link: the user named it.
+    let stat: import('node:fs').Stats;
+    try {
+      stat = statSync(root);
+    } catch {
+      throw new Error(`no such path: ${input}`);
+    }
+    const inside = !relative(resolve(base), root).startsWith('..');
+    const display = (full: string) => {
+      const rel = posix(relative(inside ? resolve(base) : dirname(root), full));
+      return rel === '' ? basename(full) : rel;
+    };
+    const read = (full: string) => {
+      try {
+        files[display(full)] = readFileSync(full, 'utf8');
+      } catch (error) {
+        unread.push({ file: display(full), reason: `cannot read: ${(error as Error).message}` });
+      }
+    };
+    if (stat.isFile()) {
+      if (/\.(dart|css)$/.test(root)) read(root);
+      else unread.push({ file: display(root), reason: 'not a Dart or CSS file' });
+      continue;
+    }
+    const walk = (dir: string) => {
+      let entries: import('node:fs').Dirent[];
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch (error) {
+        unread.push({ file: display(dir), reason: `cannot read: ${(error as Error).message}` });
+        return;
+      }
+      for (const entry of entries.sort((a, b) =>
+        a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+      )) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (!ignored.has(entry.name) && full !== skipped) walk(full);
+        } else if (entry.isFile() && /\.(dart|css)$/.test(entry.name)) read(full);
+      }
+    };
+    walk(root);
+  }
+  return { files, unread };
 }
