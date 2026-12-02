@@ -52,6 +52,7 @@ the sdp interface are `MCP`. §10 lists what FND changes or defers from the arch
 | `design/data/<entity>.json` | The fixtures of each entity |
 | `design/kit/<Name>.json` | A component contract |
 | `design/kit/web/<Name>.tsx`, `.css` | Its web implementation |
+| `design/icons/<name>.svg` | The kit's icon set: one SVG per icon, `viewBox` 0 0 24 24, drawn with `currentColor` |
 | `design/archetypes/<name>.json` | An archetype |
 | `design/patterns/<name>.md` | A usage guideline, or a family's decision table |
 | `design/layers.json` | The layer stack |
@@ -86,7 +87,9 @@ the sdp interface are `MCP`. §10 lists what FND changes or defers from the arch
 - Format: DTCG 2025.10 (designtokens.org/tr/2025.10). Supported `$type`s: `color` (sRGB, written
   as hex `#rrggbb` or `#rrggbbaa`), `dimension` (`{ value, unit: "px" }`), `fontFamily`,
   `fontWeight`, `number`, `typography`, `shadow`. Aliases (`"{color.primary}"`) are resolved
-  before any check; a cycle or a missing target is a `schema` finding.
+  before any check; a cycle, a missing target, or an alias to a token of another `$type` is a
+  `schema` finding. A group's `$type` is inherited by its tokens. One resolver in
+  `packages/core` serves every reader of tokens.
 - Files: `color.light.json`, `color.dark.json`, `space.json`, `type.json`, `radius.json`,
   `elevation.json`, `size-class.json`. No other token file is read.
 - **Color**: semantic roles only, in pairs: each surface role `color.<role>` has its text role
@@ -107,12 +110,13 @@ the sdp interface are `MCP`. §10 lists what FND changes or defers from the arch
 - The renderer turns tokens into CSS custom properties: `--<path, dots as dashes>`; a typography
   token becomes `--type-<role>-font-family`, `-font-size`, `-font-weight`, `-line-height`,
   `-letter-spacing`; a shadow becomes one `box-shadow` value. Kit code reads tokens only through
-  these properties; studio's checks and renderer are the only code that reads token files.
+  these properties; studio's own code (checks, renderer, and generators such as HOF's) is the
+  only code that reads token files.
 
 ### 2.4 Entities and fixtures
 
 - `entities.json` maps each entity type to `{ label, icon, hue, fields, views, provenance }`.
-  - `icon` is an icon name of the kit's icon set; `hue` is a color role.
+  - `icon` is an icon of `design/icons/`; `hue` is a color role.
   - `fields` maps a field name to `{ type: "string" | "number" | "boolean" | "date" | "enum",
     values? (enum), optional?, key?, unique?, ref? }`. Every entity has an `id` field, `string`,
     `unique`. `key: true` marks a field used to join or group (a workspace id on an agent);
@@ -210,7 +214,9 @@ the sdp interface are `MCP`. §10 lists what FND changes or defers from the arch
 
 ### 2.7 Pages and states
 
-- A page is `{ id, archetype, title, route, data, tree, states, provenance }`.
+- A page is `{ id, archetype, title, route, data, tree, states, intent?, provenance }`.
+  - `intent` is `{ summary, patterns: [{ pattern, why }] }`: what the page is for, and why each
+    pattern it uses was chosen, written by the page worker.
   - `route` is a path (`/keys/:id`); query and fragment are not part of a route.
   - `data` maps a binding name to `{ entity, cardinality: "one" | "many", local? }`; `local:
     true` marks data the product holds on the device, which is never loading nor in error.
