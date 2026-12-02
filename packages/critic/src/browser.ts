@@ -8,6 +8,14 @@ export const INSTALL_HINT = 'run: pnpm --filter @studio/critic exec playwright i
 /** At most this many pages are open at a time (FND §4.3). */
 export const POOL_SIZE = 4;
 
+/** Recycle a page after this many renders to release renderer memory. */
+export const RECYCLE_AFTER = 8;
+
+interface PooledPage {
+  page: Page;
+  uses: number;
+}
+
 /** A signal waits this long for a Chromium that is still starting, then exits anyway. */
 const LAUNCH_GRACE_MS = 10_000;
 
@@ -60,6 +68,8 @@ export async function openBrowser(
     handleSIGINT: false,
     handleSIGTERM: false,
     handleSIGHUP: false,
+    // Keep Chromium in the caller's cgroup by disabling its systemd user bus connection.
+    env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: '/dev/null' },
   });
   // A launch that fails is reported below; a close that races it must not leave it unhandled.
   launching.catch(() => undefined);
@@ -73,44 +83,71 @@ export async function openBrowser(
       `cannot start Chromium (${(error as Error).message.split('\n')[0]}); ${INSTALL_HINT}`,
     );
   }
-  let context: BrowserContext | undefined;
-  const idle: Page[] = [];
-  const waiting: ((page: Page) => void)[] = [];
-  let created = 0;
+  let context: Promise<BrowserContext> | undefined;
+  const idle: PooledPage[] = [];
+  const waiting: (() => void)[] = [];
+  let openOrOpening = 0;
 
-  const acquire = async (): Promise<Page> => {
-    const free = idle.pop();
-    if (free) return free;
-    if (created < POOL_SIZE) {
-      created++;
+  browser.once('disconnected', () => {
+    for (const wake of waiting.splice(0)) wake();
+  });
+
+  const acquire = async (): Promise<PooledPage> => {
+    while (!closed && browser.isConnected()) {
+      const free = idle.pop();
+      if (free) return free;
+      if (openOrOpening === POOL_SIZE) {
+        await new Promise<void>((resolve) => waiting.push(resolve));
+        continue;
+      }
+
+      openOrOpening++;
       try {
-        context ??= await browser.newContext({
-          deviceScaleFactor: options.deviceScaleFactor ?? 1,
-          reducedMotion: 'reduce',
-          ...(options.locale !== undefined ? { locale: options.locale } : {}),
+        context ??= browser
+          .newContext({
+            deviceScaleFactor: options.deviceScaleFactor ?? 1,
+            reducedMotion: 'reduce',
+            ...(options.locale !== undefined ? { locale: options.locale } : {}),
+          })
+          .catch((error: unknown) => {
+            context = undefined;
+            throw error;
+          });
+        const page = await (await context).newPage();
+        if (page.isClosed()) throw new Error('the page closed during acquisition');
+        const pooled = { page, uses: 0 };
+        page.once('close', () => {
+          const index = idle.indexOf(pooled);
+          if (index !== -1) idle.splice(index, 1);
+          openOrOpening--;
+          waiting.shift()?.();
         });
-        return await context.newPage();
+        return pooled;
       } catch (error) {
-        created--;
+        openOrOpening--;
+        waiting.shift()?.();
         throw error;
       }
     }
-    return new Promise((resolve) => waiting.push(resolve));
-  };
-  const release = (page: Page) => {
-    const next = waiting.shift();
-    if (next) next(page);
-    else idle.push(page);
+    throw new Error('the browser is closed');
   };
 
   return {
     async withPage(fn) {
-      if (closed) throw new Error('the browser is closed');
-      const page = await acquire();
+      const pooled = await acquire();
+      const { page } = pooled;
       try {
         return await fn(page);
       } finally {
-        release(page);
+        pooled.uses++;
+        if (pooled.uses >= RECYCLE_AFTER && !page.isClosed()) {
+          await page.close().catch(() => undefined);
+        }
+        // If close failed and the page is still open, offer it again and retry on release.
+        if (!page.isClosed()) {
+          idle.push(pooled);
+          waiting.shift()?.();
+        }
       }
     },
     close,
