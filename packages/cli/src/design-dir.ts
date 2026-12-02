@@ -333,8 +333,8 @@ export interface Sources {
 
 /**
  * The Dart and CSS files under the given paths, taken from `cwd` (FND §6.1), by path relative to
- * `base`, the directory holding `design/`, so a location does not depend on where the command runs; a path
- * outside `base` keeps its own name as the first segment. Symbolic links met while walking are not
+ * `base`, the directory holding `design/`, so a location does not depend on where the command runs;
+ * a path outside `base` is shown whole. Symbolic links met while walking are not
  * followed, the directories the scanner ignores and `.git` are not entered, and `skipDir` (the
  * design model itself) is not read back. Throws when a path does not exist.
  */
@@ -359,10 +359,19 @@ export function readSources(
       throw new Error(`no such path: ${input}`);
     }
     const inside = !relative(resolve(base), root).startsWith('..');
+    // Outside the repository a path is shown whole: two inputs cannot share a name.
     const display = (full: string) => {
-      const rel = posix(relative(inside ? resolve(base) : dirname(root), full));
+      if (!inside) return posix(full);
+      const rel = posix(relative(resolve(base), full));
       return rel === '' ? basename(full) : rel;
     };
+    if (skipped !== undefined && (root === skipped || root.startsWith(`${skipped}${sep}`))) {
+      unread.push({
+        file: display(root),
+        reason: 'inside design/, which is the model, not a source',
+      });
+      continue;
+    }
     const read = (full: string) => {
       try {
         files[display(full)] = readFileSync(full, 'utf8');

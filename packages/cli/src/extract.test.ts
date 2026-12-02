@@ -11,9 +11,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type Inventory, inventorySchema, renderDebt } from '@studio/core';
+import { type Inventory, inventorySchema, renderDebt, scanSources } from '@studio/core';
 import { afterEach, describe, expect, test } from 'vitest';
 import { type Critic, main } from './index.js';
 
@@ -223,16 +223,92 @@ describe('studio extract', () => {
     expect(result.code).toBe(2);
     expect(readdirSync(elsewhere)).toEqual([]);
   });
+});
 
-  test('a path outside the repository keeps its own name', async () => {
+describe('the sources it is given', () => {
+  async function modelled(): Promise<string> {
+    const dir = product();
+    expect((await run(dir, 'init')).code).toBe(0);
+    return dir;
+  }
+
+  test('two paths outside the repository with the same file name are both read', async () => {
     const dir = await modelled();
-    const result = await run(dir, 'extract', dirname(TREE));
-    expect(result.code).toBe(0);
+    const outside = mkdtempSync(join(tmpdir(), 'studio-outside-'));
+    made.push(outside);
+    mkdirSync(join(outside, 'one'));
+    mkdirSync(join(outside, 'two'));
+    writeFileSync(join(outside, 'one/colors.dart'), 'const a = Color(0xFF010203);\n');
+    writeFileSync(join(outside, 'two/colors.dart'), 'const b = Color(0xFF030201);\n');
     expect(
-      inventoryOf(dir).items.some((i) =>
-        i.locations.some((l) => l.startsWith('fixtures/extract/lib/')),
-      ),
+      (
+        await run(
+          dir,
+          'extract',
+          join(outside, 'one/colors.dart'),
+          join(outside, 'two/colors.dart'),
+        )
+      ).code,
+    ).toBe(0);
+    const items = inventoryOf(dir).items;
+    expect(items.map((i) => [i.value, i.locations[0]])).toEqual([
+      ['#010203ff', `${join(outside, 'one/colors.dart')}:1`],
+      ['#030201ff', `${join(outside, 'two/colors.dart')}:1`],
+    ]);
+  });
+
+  test('a path that sits under a build directory is read when it is named', async () => {
+    const dir = await modelled();
+    const outside = mkdtempSync(join(tmpdir(), 'studio-outside-'));
+    made.push(outside);
+    mkdirSync(join(outside, 'build/nested'), { recursive: true });
+    writeFileSync(join(outside, 'build/nested/colors.dart'), 'const a = Color(0xFF010203);\n');
+    expect((await run(dir, 'extract', join(outside, 'build/nested'))).code).toBe(0);
+    expect(inventoryOf(dir).items).toHaveLength(1);
+  });
+
+  test('a file of the model itself, named, is not read back', async () => {
+    const dir = await modelled();
+    const result = await run(dir, 'extract', 'design/kit/web/Button.css', 'app/web/tokens.css');
+    expect(result.code).toBe(0);
+    expect(inventoryOf(dir).skipped).toEqual([
+      {
+        file: 'design/kit/web/Button.css',
+        reason: 'inside design/, which is the model, not a source',
+      },
+    ]);
+    expect(
+      inventoryOf(dir).items.every((i) => i.locations.every((l) => l.startsWith('app/'))),
     ).toBe(true);
+  });
+
+  test('a target that is a directory exits 2 before anything is replaced', async () => {
+    const dir = await modelled();
+    expect((await run(dir, 'extract', 'app')).code).toBe(0);
+    const before = tree(join(dir, 'design/extract'));
+    rmSync(join(dir, 'design/extract/debt.md'));
+    mkdirSync(join(dir, 'design/extract/debt.md'));
+    writeFileSync(join(dir, 'app/lib/theme.dart'), 'const c = Color(0xFF010203);\n');
+    const result = await run(dir, 'extract', 'app');
+    expect(result.code).toBe(2);
+    expect(result.err).toContain('design/extract/debt.md exists and is not a file');
+    expect(readFileSync(join(dir, 'design/extract/inventory.json'), 'utf8')).toBe(
+      before['inventory.json'],
+    );
+  });
+
+  test('no cut of a real file throws: the scan lists it or reads it', () => {
+    const files: Record<string, string> = {};
+    for (const name of readdirSync(HERDR)) files[name] = readFileSync(join(HERDR, name), 'utf8');
+    let scans = 0;
+    for (const [name, text] of Object.entries(files)) {
+      for (let cut = 1; cut < text.length; cut += Math.ceil(text.length / 60)) {
+        const inventory = scanSources({ ...files, [name]: text.slice(0, cut) });
+        inventorySchema.parse(inventory);
+        scans++;
+      }
+    }
+    expect(scans).toBeGreaterThan(500);
   });
 });
 

@@ -32,20 +32,22 @@ export function opacityToAlpha(opacity: number): number {
 }
 
 /**
- * Flutter's `Color.alphaBlend(foreground, background)`: the foreground over the background, with
- * the same integer arithmetic.
+ * Flutter's `Color.alphaBlend(foreground, background)` (3.27 and later): the foreground over the
+ * background in floating point, each channel rounded when the color is read back as 8 bits.
  */
 export function alphaBlend(fg: Rgba, bg: Rgba): Rgba {
-  const alpha = fg.a;
+  const alpha = fg.a / 255;
   if (alpha === 0) return bg;
-  if (bg.a === 255) {
-    const mix = (f: number, b: number) => Math.trunc((alpha * f + (255 - alpha) * b) / 255);
+  const invAlpha = 1 - alpha;
+  const backAlpha = bg.a / 255;
+  if (backAlpha === 1) {
+    const mix = (f: number, b: number) => Math.round(alpha * f + invAlpha * b);
     return { a: 255, r: mix(fg.r, bg.r), g: mix(fg.g, bg.g), b: mix(fg.b, bg.b) };
   }
-  const backAlpha = Math.trunc((bg.a * (255 - alpha)) / 255);
-  const outAlpha = alpha + backAlpha;
-  const mix = (f: number, b: number) => Math.trunc((alpha * f + backAlpha * b) / outAlpha);
-  return { a: outAlpha, r: mix(fg.r, bg.r), g: mix(fg.g, bg.g), b: mix(fg.b, bg.b) };
+  const back = backAlpha * invAlpha;
+  const out = alpha + back;
+  const mix = (f: number, b: number) => Math.round((f * alpha + b * back) / out);
+  return { a: Math.round(out * 255), r: mix(fg.r, bg.r), g: mix(fg.g, bg.g), b: mix(fg.b, bg.b) };
 }
 
 export interface Lab {

@@ -347,7 +347,8 @@ function extractFiles(
   skipDir: string,
 ): { files: Record<string, string>; summary: string; skipped: string[] } {
   const { files: sources, unread } = readSources(paths, cwd, base, skipDir);
-  const inventory = scanSources(sources);
+  // The walk has left the ignored directories out; an input named on purpose is read whatever its path.
+  const inventory = scanSources(sources, { filterDirs: false });
   inventory.skipped.push(...unread);
   inventory.skipped.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
   const count = Object.keys(sources).length;
@@ -442,22 +443,31 @@ export function runExtract(args: string[], io: Io): number {
   const where = locate(io);
   if ('error' in where) return cannotRun(io, where.error);
   const dir = join(where.root, 'design', 'extract');
-  // A link at design/extract would send the writes out of the model.
-  try {
-    if (!lstatSync(dir).isDirectory())
-      return cannotRun(io, 'design/extract exists and is not a directory');
-  } catch {
-    // none yet
-  }
   let scan: ReturnType<typeof extractFiles>;
   try {
     scan = extractFiles(args, resolve(io.cwd), where.root, join(where.root, 'design'));
   } catch (error) {
     return cannotRun(io, (error as Error).message);
   }
-  mkdirSync(dir, { recursive: true });
-  for (const [path, text] of Object.entries(scan.files)) {
-    writeFileReplacing(join(where.root, path), text);
+  // Checked after the scan, just before the writes: a link at design/extract would send them out of
+  // the model, and a directory at a target would fail the second write after the first went through.
+  try {
+    mkdirSync(dir, { recursive: true });
+    if (!lstatSync(dir).isDirectory()) return cannotRun(io, 'design/extract is not a directory');
+    for (const path of Object.keys(scan.files)) {
+      try {
+        if (!lstatSync(join(where.root, path)).isFile()) {
+          return cannotRun(io, `${path} exists and is not a file`);
+        }
+      } catch {
+        // none yet
+      }
+    }
+    for (const [path, text] of Object.entries(scan.files)) {
+      writeFileReplacing(join(where.root, path), text);
+    }
+  } catch (error) {
+    return cannotRun(io, `cannot write design/extract: ${(error as Error).message}`);
   }
   for (const line of scan.skipped) io.stdout(line);
   io.stdout(scan.summary);

@@ -59,4 +59,11 @@ export class ItemCollector {
       this.items.push(item);
     }
   }
+
+  /** Adds another collector's items, locations included. */
+  merge(other: ItemCollector): void {
+    for (const { locations, ...draft } of other.items) {
+      for (const location of locations) this.add(draft, location);
+    }
+  }
 }

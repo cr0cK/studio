@@ -77,3 +77,12 @@ class NotAWidget {
   const NotAWidget(this.a);
   final int a;
 }
+
+class LabelOnly extends StatelessWidget {
+  const LabelOnly({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => const SizedBox();
+}

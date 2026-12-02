@@ -61,10 +61,11 @@ describe('CIEDE2000', () => {
     expect(ciede2000(a, b)).toBeCloseTo(expected, 3);
   });
 
-  test('Flutter alphaBlend keeps its integer arithmetic', () => {
+  test('Flutter alphaBlend rounds each channel after blending in floating point', () => {
+    // Floating point, each channel rounded: 15.55 is 16 (a truncation would give 15).
     expect(alphaBlend(fromHex('#14b8a61c') as never, fromHex('#0f151dff') as never)).toEqual({
-      r: 15,
-      g: 38,
+      r: 16,
+      g: 39,
       b: 44,
       a: 255,
     });
@@ -72,8 +73,8 @@ describe('CIEDE2000', () => {
     expect(alphaBlend({ r: 255, g: 0, b: 0, a: 128 }, { r: 0, g: 0, b: 255, a: 128 })).toEqual({
       r: 170,
       g: 0,
-      b: 84,
-      a: 191,
+      b: 85,
+      a: 192,
     });
   });
 });
@@ -95,7 +96,7 @@ describe('the scanner on the test tree', () => {
     expect(find({ raw: 'Color(0xFF14B8A6).withValues(alpha: 0.5)' }).value).toBe('#14b8a680');
     expect(find({ raw: 'Color(0xFF0F151D).withOpacity(0.25)' }).value).toBe('#0f151d40');
     expect(find({ raw: 'Color.alphaBlend(Color(0x1C14B8A6), Color(0xFF0F151D))' }).value).toBe(
-      '#0f262cff',
+      '#10272cff',
     );
   });
 
@@ -188,6 +189,7 @@ describe('the scanner on the test tree', () => {
       ['SecondaryButton', ['label', 'onPressed', 'icon']],
       ['IconOnlyButton', ['onPressed', 'icon']],
       ['Counter', ['start', 'step', 'tags']],
+      ['LabelOnly', ['label']],
     ]);
     expect(components[0]?.locations).toEqual(['lib/widgets.dart:12']);
   });
@@ -359,6 +361,109 @@ describe('Dart reading', () => {
   });
 });
 
+describe('files that are cut short or odd', () => {
+  const scan = (files: Record<string, string>) => scanSources(files);
+
+  test('a file that ends in the middle of a declaration is skipped, the others are read', () => {
+    const result = scan({
+      'a.dart': 'class Incomplete extends',
+      'b.dart': 'class Cut extends StatelessWidget {\n  const Cut({this.a,\n',
+      'c.dart': 'const ok = Color(0xFF010203);\n',
+    });
+    // `a.dart` has balanced brackets: it reads as a file with nothing in it, and does not throw.
+    expect(result.skipped.map((s) => s.file)).toEqual(['b.dart']);
+    expect(result.items.map((i) => i.value)).toEqual(['#010203ff']);
+  });
+
+  test('a theme-tokens instance built by a named constructor is listed with its name', () => {
+    const items = scan({
+      'a.dart':
+        'class T extends ThemeExtension<T> {\n  T.named({this.bg});\n  static const night = T.named(bg: Color(0xFF030201));\n}\n',
+    }).items;
+    expect(items.find((i) => i.name === 'T.night.bg')).toMatchObject({ value: '#030201ff' });
+  });
+
+  test('a widget with only a named constructor, or a generic parameter, keeps its parameters', () => {
+    const items = scan({
+      'a.dart':
+        'class Chip extends StatelessWidget {\n  const Chip.named(this.caption, {this.size = 1});\n}\nclass Bag extends StatelessWidget {\n  const Bag({Map<String, int> values = const {}, required this.title});\n}\n',
+    }).items.filter((i) => i.kind === 'component');
+    expect(items.map((i) => [i.name, i.params])).toEqual([
+      ['Chip', ['caption', 'size']],
+      ['Bag', ['values', 'title']],
+    ]);
+  });
+
+  test('a constant resolves in the file that imports it, whatever the other declarations', () => {
+    const result = scan({
+      'a.dart': 'abstract final class Scale {\n  static const double pad = 4;\n}\n',
+      'lib/b.dart': 'abstract final class Scale {\n  static const double pad = 12;\n}\n',
+      'lib/c.dart': "import 'b.dart';\nfinal a = EdgeInsets.all(Scale.pad);\n",
+      'lib/d.dart':
+        "import 'package:app/b.dart' as palette;\nfinal a = EdgeInsets.all(palette.Scale.pad);\n",
+    });
+    expect(result.items.filter((i) => i.raw === 'Scale.pad').map((i) => i.value)).toEqual([12]);
+    expect(result.items.filter((i) => i.raw === 'palette.Scale.pad').map((i) => i.value)).toEqual([
+      12,
+    ]);
+    // Both declarations are listed.
+    expect(result.items.filter((i) => i.name === 'Scale.pad').map((i) => i.value)).toEqual([4, 12]);
+  });
+
+  test('a local that is assigned again is not a value', () => {
+    const items = scan({
+      'a.dart':
+        'Color f(bool dark) {\n  var base = Colors.white;\n  if (dark) base = Colors.black;\n  return base.withOpacity(0.5);\n}\nColor g() {\n  final c = Colors.white;\n  return c.withOpacity(0.5);\n}\n',
+    }).items.filter((i) => i.raw.includes('withOpacity'));
+    expect(items.map((i) => i.value)).toEqual([null, '#ffffff80']);
+  });
+
+  test('a copyWith overrides what the style before it set', () => {
+    const items = scan({
+      'a.dart':
+        'final a = TextStyle(fontSize: 12, fontWeight: FontWeight.w500).copyWith(fontSize: 18);\nfinal b = base.copyWith(fontWeight: FontWeight.w700);\n',
+    }).items;
+    expect(items[0]).toMatchObject({ value: 18, fontWeight: 500 });
+    expect(items[1]).toMatchObject({ value: null, fontWeight: 700 });
+    const debt = computeDebt({ items, skipped: [] });
+    // A style that sets a weight and no size is a style of an inherited size.
+    expect(debt.textStyles.map((s) => [s.size, s.sizeNote, s.weight])).toEqual([
+      [18, null, 500],
+      [null, 'inherited', 700],
+    ]);
+  });
+
+  test('Dart digit separators are read', () => {
+    expect(
+      scan({
+        'a.dart': 'final c = Color(0xFF_11_22_33);\nfinal d = EdgeInsets.all(1_000);\n',
+      }).items.map((i) => i.value),
+    ).toEqual(['#112233ff', 1000]);
+  });
+
+  test('CSS: named colors, any case, more units, sizes and the font shorthand', () => {
+    const items = scan({
+      'a.css':
+        '.x { color: red; background: RGB(255 0 0); padding: 6vw; width: 23px; font: bold 14px/1.2 "Inter", sans-serif; }\n',
+    }).items;
+    const by = (kind: string) => items.filter((i) => i.kind === kind).map((i) => [i.raw, i.value]);
+    expect(by('color')).toEqual([
+      ['red', null],
+      ['RGB(255 0 0)', '#ff0000ff'],
+    ]);
+    expect(items.filter((i) => i.kind === 'length').map((i) => [i.raw, i.value, i.unit])).toEqual([
+      ['6vw', 6, 'vw'],
+      ['23px', 23, 'px'],
+    ]);
+    expect(items.find((i) => i.kind === 'text-style')).toMatchObject({
+      value: 14,
+      fontWeight: 700,
+      fontFamily: 'Inter',
+      height: 1.2,
+    });
+  });
+});
+
 describe('the debt report', () => {
   const debt = computeDebt(inventory);
 
@@ -405,11 +510,34 @@ describe('the debt report', () => {
     );
   });
 
+  test('keeps a chain of near colors in one group', () => {
+    const color = (value: string): InventoryItem => ({
+      kind: 'color',
+      raw: value,
+      value,
+      locations: ['a.css:1'],
+    });
+    // 80 and 8a are near, 8a and 94 are near, 80 and 94 are not: all three are one group.
+    const items = ['#00000080', '#0000008a', '#00000094'].map(color);
+    expect(computeDebt({ items, skipped: [] }).colorGroups).toEqual([
+      {
+        colors: [
+          { value: '#00000080', uses: 1 },
+          { value: '#0000008a', uses: 1 },
+          { value: '#00000094', uses: 1 },
+        ],
+      },
+    ]);
+  });
+
   test('finds the redundant components', () => {
     expect(debt.sameParams).toEqual([['PrimaryButton', 'SecondaryButton']]);
+    // One shared parameter is a subset too.
     expect(debt.subsets).toEqual([
       { inner: 'IconOnlyButton', outer: 'PrimaryButton' },
       { inner: 'IconOnlyButton', outer: 'SecondaryButton' },
+      { inner: 'LabelOnly', outer: 'PrimaryButton' },
+      { inner: 'LabelOnly', outer: 'SecondaryButton' },
     ]);
   });
 
@@ -430,6 +558,7 @@ describe('the debt report', () => {
     expect(md).toContain('`#14b8a6ff`');
     expect(md).toContain('- same parameters: `PrimaryButton`, `SecondaryButton`');
     expect(md).toContain('`IconOnlyButton` is a subset of `PrimaryButton`');
+    expect(md).toContain('`LabelOnly` is a subset of `SecondaryButton`');
     expect(md.endsWith('\n')).toBe(true);
   });
 

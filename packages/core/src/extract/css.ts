@@ -9,6 +9,12 @@ const RADIUS_PROPS = /^border(?:-[a-z]+){0,2}-radius$/;
 const COLOR_KEYWORD_PROPS =
   /color|background|border|outline|shadow|fill|stroke|caret|accent|column-rule/;
 const FONT_NAME = /font|family/i;
+const SIZE_PROPS =
+  /^(?:min-|max-)?(?:width|height)$|^(?:top|right|bottom|left|inset(?:-[a-z]+)*)$|^(?:border|outline)(?:-[a-z]+)*-width$/;
+const UNITS = 'px|rem|em|%|vw|vh|vmin|vmax|pt|ch|ex|cm|mm|in';
+/** The color keywords besides white, black and transparent; their value is not read (null). */
+const NAMED_COLORS =
+  'aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|blanchedalmond|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|darkblue|darkcyan|darkgoldenrod|darkgray|darkgreen|darkgrey|darkkhaki|darkmagenta|darkolivegreen|darkorange|darkorchid|darkred|darksalmon|darkseagreen|darkslateblue|darkslategray|darkslategrey|darkturquoise|darkviolet|deeppink|deepskyblue|dimgray|dimgrey|dodgerblue|firebrick|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|gold|goldenrod|gray|green|greenyellow|grey|honeydew|hotpink|indianred|indigo|ivory|khaki|lavender|lavenderblush|lawngreen|lemonchiffon|lightblue|lightcoral|lightcyan|lightgoldenrodyellow|lightgray|lightgreen|lightgrey|lightpink|lightsalmon|lightseagreen|lightskyblue|lightslategray|lightslategrey|lightsteelblue|lightyellow|lime|limegreen|linen|magenta|maroon|mediumaquamarine|mediumblue|mediumorchid|mediumpurple|mediumseagreen|mediumslateblue|mediumspringgreen|mediumturquoise|mediumvioletred|midnightblue|mintcream|mistyrose|moccasin|navajowhite|navy|oldlace|olive|olivedrab|orange|orangered|orchid|palegoldenrod|palegreen|paleturquoise|palevioletred|papayawhip|peachpuff|peru|pink|plum|powderblue|purple|rebeccapurple|red|rosybrown|royalblue|saddlebrown|salmon|sandybrown|seagreen|seashell|sienna|silver|skyblue|slateblue|slategray|slategrey|snow|springgreen|steelblue|tan|teal|thistle|tomato|turquoise|violet|wheat|whitesmoke|yellow|yellowgreen';
 
 /** The source with its comments blanked (newlines kept), so offsets and lines stay. */
 function stripComments(src: string): string {
@@ -162,9 +168,10 @@ function cssColor(text: string): string | null {
     if (h.length === 6) h += 'ff';
     return h.length === 8 ? `#${h.toLowerCase()}` : null;
   }
-  if (text === 'transparent') return '#00000000';
-  if (text === 'white') return '#ffffffff';
-  if (text === 'black') return '#000000ff';
+  const keyword = text.toLowerCase();
+  if (keyword === 'transparent') return '#00000000';
+  if (keyword === 'white') return '#ffffffff';
+  if (keyword === 'black') return '#000000ff';
   m = /^(rgba?|hsla?)\(([^()]*)\)$/i.exec(text);
   if (!m) return null;
   const fn = (m[1] as string).toLowerCase();
@@ -192,8 +199,10 @@ function cssColor(text: string): string | null {
   return toHex(color);
 }
 
-const COLOR_TOKEN =
-  /#[0-9a-fA-F]+(?![\w-])|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color-mix|color)\(|(?<![\w#.-])(?:transparent|white|black)(?![\w-])/g;
+const COLOR_TOKEN = new RegExp(
+  `#[0-9a-f]+(?![\\w-])|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color-mix|color)\\(|(?<![\\w#.-])(?:transparent|white|black|${NAMED_COLORS})(?![\\w-])`,
+  'gi',
+);
 
 /** The colors written in a value: `[raw, #rrggbbaa or null]`. */
 function colorsIn(value: string, keywords: boolean): [string, string | null][] {
@@ -215,7 +224,7 @@ function colorsIn(value: string, keywords: boolean): [string, string | null][] {
   return found;
 }
 
-const LENGTH = /(?<![\w.#-])(-?(?:\d+\.?\d*|\.\d+))(px|rem|em|%)?(?![\w%.-])/g;
+const LENGTH = new RegExp(`(?<![\\w.#-])(-?(?:\\d+\\.?\\d*|\\.\\d+))(${UNITS})?(?![\\w%.-])`, 'gi');
 
 /** The lengths written in a value; unitless numbers count only when they are 0. */
 function lengthsIn(value: string): { raw: string; value: number; unit: string }[] {
@@ -224,7 +233,7 @@ function lengthsIn(value: string): { raw: string; value: number; unit: string }[
   for (let m = LENGTH.exec(value); m; m = LENGTH.exec(value)) {
     const n = Number(m[1]);
     if (!m[2] && n !== 0) continue;
-    found.push({ raw: m[0], value: n, unit: m[2] ?? 'px' });
+    found.push({ raw: m[0], value: n, unit: (m[2] ?? 'px').toLowerCase() });
   }
   return found;
 }
@@ -294,11 +303,12 @@ export function scanCss(path: string, src: string, out: ItemCollector): void {
       for (const [raw, hex] of colorsIn(value, COLOR_KEYWORD_PROPS.test(d.prop))) {
         add({ kind: 'color', raw, value: hex }, d.line);
       }
-      const kind = SPACING_PROPS.test(d.prop)
-        ? 'length'
-        : RADIUS_PROPS.test(d.prop)
-          ? 'radius'
-          : undefined;
+      const kind =
+        SPACING_PROPS.test(d.prop) || SIZE_PROPS.test(d.prop)
+          ? 'length'
+          : RADIUS_PROPS.test(d.prop)
+            ? 'radius'
+            : undefined;
       if (kind) {
         if (hasFunction) add({ kind, raw: d.value, value: null }, d.line);
         else
@@ -306,6 +316,7 @@ export function scanCss(path: string, src: string, out: ItemCollector): void {
             add({ kind, raw: l.raw, value: l.value, unit: l.unit }, d.line);
       }
       if (/^font-(?:size|weight|family)$|^line-height$|^letter-spacing$/.test(d.prop)) font.push(d);
+      else if (d.prop === 'font') font.push(...fontShorthand(d));
     }
     if (font.some((d) => /^font-(?:size|weight|family)$/.test(d.prop))) textStyle(font, add);
   });
@@ -344,4 +355,24 @@ function textStyle(font: Decl[], add: (draft: ItemDraft, line: number) => void):
   }
   if (Object.keys(unresolved).length > 0) draft.unresolved = unresolved;
   add(draft, (font[0] as Decl).line);
+}
+
+/** The longhand declarations a `font` shorthand sets; none when it is not `[weight] size[/height] family`. */
+function fontShorthand(d: Decl): Decl[] {
+  const value = textOnly(d.value);
+  if (/\b(?:var|calc|min|max|clamp)\(/i.test(value)) return [{ ...d, prop: 'font-size' }];
+  const size = new RegExp(`(?<=^|\\s)(-?\\d*\\.?\\d+(?:${UNITS}))(?:/(\\S+))?(?=\\s)`, 'i').exec(
+    d.value,
+  );
+  if (!size) return [];
+  const out: Decl[] = [{ ...d, prop: 'font-size', value: size[1] as string }];
+  const weight = d.value
+    .slice(0, size.index)
+    .split(/\s+/)
+    .find((w) => /^(?:\d{3}|bold|bolder|lighter)$/i.test(w));
+  if (weight) out.push({ ...d, prop: 'font-weight', value: weight });
+  if (size[2]) out.push({ ...d, prop: 'line-height', value: size[2] });
+  const family = d.value.slice(size.index + size[0].length).trim();
+  if (family) out.push({ ...d, prop: 'font-family', value: family });
+  return out;
 }

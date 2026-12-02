@@ -3,6 +3,8 @@ import type { Inventory, InventoryItem } from './inventory.js';
 
 export interface TextStyleUse {
   size: number | null;
+  /** Why there is no size: the style sets none (it inherits one), or the expression is not a literal. */
+  sizeNote: 'inherited' | 'unresolved' | null;
   unit: string;
   weight: number | null;
   family: string | null;
@@ -51,12 +53,22 @@ function textStyles(items: InventoryItem[]): TextStyleUse[] {
     if (item.kind !== 'text-style' || item.name !== undefined) continue;
     const size = item.value as number | null;
     const unresolvedSize = item.unresolved?.fontSize !== undefined;
-    // A style that sets no size inherits one: nothing to count.
-    if (size === null && !unresolvedSize) continue;
+    // A style that sets none of size, weight and family (only a height, say) is no new style.
+    if (size === null && !unresolvedSize && item.fontWeight === undefined && !item.fontFamily) {
+      continue;
+    }
+    const sizeNote = size !== null ? null : unresolvedSize ? 'unresolved' : 'inherited';
     const unit = item.unit ?? 'px';
-    const key = JSON.stringify([size, unit, item.fontWeight ?? null, item.fontFamily ?? null]);
+    const key = JSON.stringify([
+      size,
+      sizeNote,
+      unit,
+      item.fontWeight ?? null,
+      item.fontFamily ?? null,
+    ]);
     const known = byKey.get(key) ?? {
       size,
+      sizeNote,
       unit,
       weight: item.fontWeight ?? null,
       family: item.fontFamily ?? null,
@@ -100,25 +112,28 @@ function colorGroups(items: InventoryItem[]): ColorGroup[] {
     if (item.kind !== 'color' || typeof item.value !== 'string') continue;
     uses.set(item.value, (uses.get(item.value) ?? 0) + item.locations.length);
   }
-  // Most used first: each color joins the first group whose lead it is near, so a chain of
-  // slowly drifting colors does not become one group.
-  const values = [...uses.keys()].sort(
-    (a, b) => (uses.get(b) as number) - (uses.get(a) as number) || a.localeCompare(b),
-  );
-  const groups: string[][] = [];
-  for (const value of values) {
-    const color = fromHex(value) as Rgba;
-    const group = groups.find((g) => {
-      const lead = fromHex(g[0] as string) as Rgba;
-      return (
-        Math.abs(lead.a - color.a) / 255 <= ALPHA_WITHIN &&
-        colorDistance(lead, color) < DISTANCE_BELOW
-      );
-    });
-    if (group) group.push(value);
-    else groups.push([value]);
+  // Two colors that are near each other are in one group, and so are those near either of them.
+  const values = [...uses.keys()].sort();
+  const colors = values.map((v) => fromHex(v) as Rgba);
+  const parent = values.map((_, i) => i);
+  const find = (i: number): number => {
+    let root = i;
+    while (parent[root] !== root) root = parent[root] as number;
+    parent[i] = root;
+    return root;
+  };
+  for (let i = 0; i < values.length; i++) {
+    for (let j = i + 1; j < values.length; j++) {
+      const [a, b] = [colors[i] as Rgba, colors[j] as Rgba];
+      if (Math.abs(a.a - b.a) / 255 > ALPHA_WITHIN) continue;
+      if (colorDistance(a, b) < DISTANCE_BELOW) parent[find(j)] = find(i);
+    }
   }
-  return groups
+  const groups = new Map<number, string[]>();
+  values.forEach((v, i) => {
+    groups.set(find(i), [...(groups.get(find(i)) ?? []), v]);
+  });
+  return [...groups.values()]
     .filter((g) => g.length > 1)
     .map((g) => ({ colors: g.map((value) => ({ value, uses: uses.get(value) as number })) }));
 }
@@ -136,8 +151,6 @@ function components(items: InventoryItem[]): Pick<Debt, 'sameParams' | 'subsets'
   const sameParams = [...bySet.values()].filter((g) => g.length > 1);
   const subsets: Debt['subsets'] = [];
   for (const inner of all) {
-    // One shared parameter is not redundancy: a subset needs at least two.
-    if (inner.params.size < 2) continue;
     for (const outer of all) {
       if (
         outer.params.size > inner.params.size &&
@@ -196,7 +209,7 @@ export function renderDebt(inventory: Inventory): string {
     lines.push('| size | weight | family | uses | first at |', '|---|---|---|---|---|');
     for (const s of debt.textStyles) {
       lines.push(
-        `| ${s.size === null ? '?' : `${s.size}${s.unit === 'px' ? '' : s.unit}`} | ${s.weight ?? '-'} | ${s.family ?? '-'} | ${s.uses} | ${s.locations[0]} |`,
+        `| ${s.size === null ? (s.sizeNote === 'inherited' ? 'inherited' : '?') : `${s.size}${s.unit === 'px' ? '' : s.unit}`} | ${s.weight ?? '-'} | ${s.family ?? '-'} | ${s.uses} | ${s.locations[0]} |`,
       );
     }
     lines.push('');
@@ -216,7 +229,10 @@ export function renderDebt(inventory: Inventory): string {
     lines.push('');
   }
   lines.push(`## Near-duplicate colors: ${debt.colorGroups.length} groups`, '');
-  lines.push(`Alpha within ${ALPHA_WITHIN} and CIEDE2000 below ${DISTANCE_BELOW}.`, '');
+  lines.push(
+    `Alpha within ${ALPHA_WITHIN} and CIEDE2000 below ${DISTANCE_BELOW}; a color near either of two others joins their group.`,
+    '',
+  );
   debt.colorGroups.forEach((g, n) => {
     lines.push(`${n + 1}. ${g.colors.map((c) => `${code(c.value)} (${c.uses})`).join(', ')}`);
   });

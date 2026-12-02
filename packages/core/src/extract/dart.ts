@@ -1,6 +1,6 @@
 import { alphaBlend, fromArgb32, opacityToAlpha, type Rgba, toHex } from './color.js';
 import { DartSyntaxError, type Token, tokenizeDart } from './dart-tokens.js';
-import type { ItemCollector, ItemDraft } from './inventory.js';
+import { ItemCollector, type ItemDraft } from './inventory.js';
 
 type Value = { k: 'num'; v: number } | { k: 'str'; v: string } | { k: 'color'; c: Rgba } | null;
 
@@ -54,6 +54,9 @@ interface SourceFile {
   pair: Int32Array;
   members: Member[];
   classes: ClassInfo[];
+  /** The URIs it imports or exports, and the prefixes it gives them. */
+  imports: string[];
+  prefixes: Set<string>;
 }
 
 interface ConstEntry {
@@ -86,7 +89,7 @@ const WEIGHTS: Record<string, number> = {
 /** Where the scanner's work is gathered: every file's structure first, so constants resolve across files. */
 export class DartScanner {
   private readonly files: SourceFile[] = [];
-  private readonly consts = new Map<string, ConstEntry>();
+  private readonly consts = new Map<string, ConstEntry[]>();
   private readonly themeClasses = new Set<string>();
   readonly skipped: { file: string; reason: string }[] = [];
 
@@ -101,12 +104,16 @@ export class DartScanner {
         pair: pairBrackets(tokens),
         members: [],
         classes: [],
+        imports: [],
+        prefixes: new Set(),
       };
+      readImports(file);
       this.scanMembers(file, 0, tokens.length, undefined);
       this.files.push(file);
     } catch (error) {
-      if (!(error instanceof DartSyntaxError)) throw error;
-      this.skipped.push({ file: path, reason: `not parsable as Dart: ${error.message}` });
+      // A file cut short can break the structure reader in ways the tokenizer did not see.
+      const reason = error instanceof DartSyntaxError ? error.message : 'unexpected structure';
+      this.skipped.push({ file: path, reason: `not parsable as Dart: ${reason}` });
     }
   }
 
@@ -120,7 +127,20 @@ export class DartScanner {
       }
     }
     for (const file of this.files) this.registerConsts(file);
-    for (const file of this.files) this.scanFile(file, into);
+    for (const file of this.files) {
+      // A file's items join the others only once it has been read whole.
+      const own = new ItemCollector();
+      try {
+        this.scanFile(file, own);
+      } catch {
+        this.skipped.push({
+          file: file.path,
+          reason: 'not parsable as Dart: unexpected structure',
+        });
+        continue;
+      }
+      into.merge(own);
+    }
   }
 
   // ---------------------------------------------------------------- structure
@@ -173,12 +193,14 @@ export class DartScanner {
         continue;
       } else if (tok.text === 'extends' && angle === 0 && superName === undefined) {
         let n = j + 1;
-        let last = (t[n] as Token).text;
-        while ((t[n + 1] as Token)?.text === '.' && (t[n + 2] as Token)?.type === 'ident') {
-          n += 2;
-          last = (t[n] as Token).text;
+        if ((t[n] as Token | undefined)?.type === 'ident') {
+          let last = (t[n] as Token).text;
+          while ((t[n + 1] as Token)?.text === '.' && (t[n + 2] as Token)?.type === 'ident') {
+            n += 2;
+            last = (t[n] as Token).text;
+          }
+          superName = last;
         }
-        superName = last;
       }
       j++;
     }
@@ -291,8 +313,15 @@ export class DartScanner {
 
   // ---------------------------------------------------------------- values
 
-  private constEntry(key: string): ConstEntry | undefined {
-    return this.consts.get(key);
+  /** The constant a name stands for, in the file that reads it: its own, an imported one, any. */
+  private constEntry(f: SourceFile, key: string): ConstEntry | undefined {
+    const entries = this.consts.get(key);
+    if (!entries) return undefined;
+    return (
+      entries.find((e) => e.file === f) ??
+      entries.find((e) => f.imports.some((uri) => importMatches(f.path, uri, e.file.path))) ??
+      (entries[0] as ConstEntry)
+    );
   }
 
   private registerConsts(file: SourceFile): void {
@@ -302,9 +331,8 @@ export class DartScanner {
       if (!constant || (member.className !== undefined && !member.mods.includes('static')))
         continue;
       const key = member.className ? `${member.className}.${member.name}` : member.name;
-      if (!this.consts.has(key)) {
-        this.consts.set(key, { file, member, key, state: 'new', value: null });
-      }
+      const entry: ConstEntry = { file, member, key, state: 'new', value: null };
+      this.consts.set(key, [...(this.consts.get(key) ?? []), entry]);
     }
   }
 
@@ -327,6 +355,8 @@ export class DartScanner {
   }
 
   private lookup(f: SourceFile, names: string[], scope: Member | undefined): Value {
+    // `prefix.Class.name`, with the prefix of an import.
+    if (names.length > 1 && f.prefixes.has(names[0] as string)) names = names.slice(1);
     if (names.length === 1) {
       const name = names[0] as string;
       const local = scope?.locals.get(name);
@@ -342,12 +372,12 @@ export class DartScanner {
         }
       }
       const entry =
-        (scope?.className && this.constEntry(`${scope.className}.${name}`)) ||
-        this.constEntry(name);
+        (scope?.className && this.constEntry(f, `${scope.className}.${name}`)) ||
+        this.constEntry(f, name);
       return entry ? this.resolveConst(entry) : null;
     }
     if (names.length === 2) {
-      const entry = this.constEntry(names.join('.'));
+      const entry = this.constEntry(f, names.join('.'));
       return entry ? this.resolveConst(entry) : null;
     }
     return null;
@@ -598,9 +628,9 @@ export class DartScanner {
       const name = m.className ? `${m.className}.${m.name}` : m.name;
       const chain = this.parseChain(f, s);
       const isColor = chain !== undefined && chain.end === e && this.isColorChain(chain.segs);
-      const v = this.resolveConst(this.consts.get(name) as ConstEntry);
-      // Only the first declaration of a name is the one that resolves.
-      if (this.consts.get(name)?.member !== m) continue;
+      const entry = this.consts.get(name)?.find((x) => x.member === m);
+      if (!entry) continue;
+      const v = this.resolveConst(entry);
       const raw = this.text(f, s, e);
       if (v?.k === 'color' || isColor) {
         out.add({ kind: 'color', raw, value: v?.k === 'color' ? toHex(v.c) : null, name }, at(s));
@@ -613,7 +643,9 @@ export class DartScanner {
     }
     for (const cls of f.classes) {
       if (!cls.superName || !WIDGETS.has(cls.superName)) continue;
-      const ctor = cls.members.find((m) => m.qname === cls.name && m.params);
+      const ctor =
+        cls.members.find((m) => m.qname === cls.name && m.params) ??
+        cls.members.find((m) => m.qname.startsWith(`${cls.name}.`) && m.params);
       const params = ctor ? this.paramNames(f, ctor.params as [number, number]) : [];
       out.add(
         {
@@ -680,14 +712,15 @@ export class DartScanner {
         at(a.start),
       );
     };
-    if (root.args && segs.length === 1 && this.themeClasses.has(root.name)) {
+    const themeArgs = segs.length === 1 ? root.args : segs.length === 2 ? second?.args : undefined;
+    if (themeArgs && this.themeClasses.has(root.name)) {
       const m = scope;
       const base = m
         ? m.className && !m.qname.startsWith(`${m.className}.`)
           ? `${m.className}.${m.qname}`
           : m.qname
         : root.name;
-      for (const arg of this.splitArgs(f, root.args)) {
+      for (const arg of this.splitArgs(f, themeArgs)) {
         if (!arg.name) continue;
         const exprChain = this.parseChain(f, arg.start);
         const isColor =
@@ -732,15 +765,12 @@ export class DartScanner {
       return;
     }
     // A text style: `TextStyle(...)`, or any `.copyWith(...)` that sets a font property.
-    const style = segs.find(
-      (s, idx) => s.args && (s.name === 'TextStyle' || (idx > 0 && s.name === 'copyWith')),
-    );
-    if (style?.args) {
-      const args = this.splitArgs(f, style.args);
-      if (args.some((a) => a.name && FONT_KEYS.includes(a.name))) {
-        this.textStyle(f, chain, i, args, scope, out);
-      }
-    }
+    const styles = segs
+      .filter((s, idx) => s.args && (s.name === 'TextStyle' || (idx > 0 && s.name === 'copyWith')))
+      .map((s) => this.splitArgs(f, s.args as [number, number]))
+      .map((args) => args.filter((a) => a.name && FONT_KEYS.includes(a.name)));
+    if (styles.some((args) => args.length > 0))
+      this.textStyle(f, chain, i, styles.flat(), scope, out);
   }
 
   private textStyle(
@@ -753,8 +783,10 @@ export class DartScanner {
   ): void {
     const draft: ItemDraft = { kind: 'text-style', raw: this.text(f, i, chain.end), value: null };
     const unresolved: Record<string, string> = {};
-    for (const arg of args) {
-      if (!arg.name || !FONT_KEYS.includes(arg.name)) continue;
+    // A later `copyWith` overrides an earlier property.
+    const last = new Map<string, Arg>();
+    for (const arg of args) last.set(arg.name as string, arg);
+    for (const arg of last.values()) {
       const v = this.evalRange(f, arg.start, arg.end, scope);
       const raw = this.text(f, arg.start, arg.end);
       if (arg.name === 'fontFamily') {
@@ -765,7 +797,7 @@ export class DartScanner {
         else if (arg.name === 'fontWeight') draft.fontWeight = v.v;
         else if (arg.name === 'height') draft.height = v.v;
         else draft.letterSpacing = v.v;
-      } else unresolved[arg.name] = raw;
+      } else unresolved[arg.name as string] = raw;
     }
     if (draft.value !== null) draft.unit = 'px';
     if (Object.keys(unresolved).length > 0) draft.unresolved = unresolved;
@@ -779,7 +811,12 @@ export class DartScanner {
     let i = start;
     let groupEnd = -1;
     let chunk: number[] = [];
+    // The commas inside the `<...>` of a parameter's type do not end it.
+    let angle = 0;
+    let hasDefault = false;
     const flush = () => {
+      angle = 0;
+      hasDefault = false;
       const eq = chunk.findIndex((x) => (t[x] as Token).text === '=');
       const part = eq < 0 ? chunk : chunk.slice(0, eq);
       let name: string | undefined;
@@ -814,10 +851,15 @@ export class DartScanner {
         i++;
         continue;
       }
-      if (tok.text === ',') {
+      if (tok.text === ',' && angle === 0) {
         flush();
         i++;
         continue;
+      }
+      if (!hasDefault) {
+        if (tok.text === '=') hasDefault = true;
+        else if (tok.text === '<') angle++;
+        else if (tok.text === '>' && angle > 0) angle--;
       }
       if (['(', '[', '{'].includes(tok.text)) {
         // A nested bracket: its content is not a parameter name; keep the opener's neighbors only.
@@ -846,7 +888,7 @@ function pairBrackets(tokens: Token[]): Int32Array {
   return pair;
 }
 
-/** `const x = ...;` and `Type x = ...;` inside a function body, for names that resolve locally. */
+/** `const x = ...;` and `final x = ...;` inside a function body, for names that resolve locally. */
 function collectLocals(f: SourceFile, member: Member, start: number, end: number): void {
   const { tokens: t, pair } = f;
   for (let i = start; i < end; i++) {
@@ -855,6 +897,14 @@ function collectLocals(f: SourceFile, member: Member, start: number, end: number
     const before = t[i - 2] as Token | undefined;
     if (!before || !(before.type === 'ident' || before.text === '>' || before.text === '?'))
       continue;
+    // `const` and `final` only: another local can be assigned again, and then names no one value.
+    let k = i - 2;
+    let immutable = false;
+    while (k >= start && !['{', '}', ';', '(', ',', '=>'].includes((t[k] as Token).text)) {
+      if ((t[k] as Token).text === 'const' || (t[k] as Token).text === 'final') immutable = true;
+      k--;
+    }
+    if (!immutable) continue;
     let j = i + 1;
     while (j < end && (t[j] as Token).text !== ';' && (t[j] as Token).text !== ',') {
       j = ['(', '[', '{'].includes((t[j] as Token).text) ? (pair[j] as number) + 1 : j + 1;
@@ -862,4 +912,36 @@ function collectLocals(f: SourceFile, member: Member, start: number, end: number
     const name = (t[i - 1] as Token).text;
     if (!member.locals.has(name)) member.locals.set(name, [i + 1, j]);
   }
+}
+
+/** The URIs a file imports or exports, and the prefixes it gives them. */
+function readImports(f: SourceFile): void {
+  const t = f.tokens;
+  for (let i = 0; i < t.length - 1; i++) {
+    const tok = t[i] as Token;
+    if ((tok.text !== 'import' && tok.text !== 'export') || t[i + 1]?.type !== 'string') continue;
+    if (i > 0 && (t[i - 1] as Token).text !== ';') continue;
+    const uri = (t[i + 1] as Token).value;
+    if (typeof uri === 'string') f.imports.push(uri);
+    for (let j = i + 2; j < t.length && (t[j] as Token).text !== ';'; j++) {
+      if ((t[j] as Token).text === 'as' && t[j + 1]?.type === 'ident') {
+        f.prefixes.add((t[j + 1] as Token).text);
+      }
+    }
+  }
+}
+
+/** Whether `uri`, written in the file at `from`, names the file at `target` (both `/`-separated). */
+function importMatches(from: string, uri: string, target: string): boolean {
+  if (uri.startsWith('dart:')) return false;
+  if (uri.startsWith('package:')) {
+    const rest = uri.replace(/^package:[^/]+\//, '');
+    return target === rest || target.endsWith(`/lib/${rest}`) || target.endsWith(`/${rest}`);
+  }
+  const parts = from.split('/').slice(0, -1);
+  for (const part of uri.split('/')) {
+    if (part === '..') parts.pop();
+    else if (part !== '.' && part !== '') parts.push(part);
+  }
+  return parts.join('/') === target;
 }

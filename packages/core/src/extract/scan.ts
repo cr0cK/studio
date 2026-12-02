@@ -5,10 +5,13 @@ import { type Inventory, ItemCollector } from './inventory.js';
 /** Directories the scanner never reads (FND §6.1). */
 export const IGNORED_DIRS: readonly string[] = ['build', '.dart_tool', 'node_modules'];
 
-/** Whether a path is one the scanner reads: Dart or CSS, outside the ignored directories. */
-export function isScanned(path: string): boolean {
+/**
+ * Whether a path is one the scanner reads: Dart or CSS, not generated, and (unless `filterDirs` is
+ * off) outside the ignored directories.
+ */
+export function isScanned(path: string, filterDirs = true): boolean {
   const parts = path.split('/');
-  if (parts.slice(0, -1).some((p) => IGNORED_DIRS.includes(p))) return false;
+  if (filterDirs && parts.slice(0, -1).some((p) => IGNORED_DIRS.includes(p))) return false;
   const name = parts[parts.length - 1] as string;
   if (name.endsWith('.g.dart') || name.endsWith('.freezed.dart')) return false;
   return name.endsWith('.dart') || name.endsWith('.css');
@@ -18,8 +21,15 @@ export function isScanned(path: string): boolean {
  * Scans source files, a map of `/`-separated paths to contents (FND §6.1). It never runs the code;
  * a file it cannot parse is listed under `skipped`, and the others are read.
  */
-export function scanSources(files: Record<string, string>): Inventory {
-  const paths = Object.keys(files).filter(isScanned).sort();
+export function scanSources(
+  files: Record<string, string>,
+  /** `false` when the caller has left the ignored directories out already, whatever the paths say. */
+  options: { filterDirs?: boolean } = {},
+): Inventory {
+  const filterDirs = options.filterDirs ?? true;
+  const paths = Object.keys(files)
+    .filter((p) => isScanned(p, filterDirs))
+    .sort();
   const items = new ItemCollector();
   const dart = new DartScanner();
   const skipped: { file: string; reason: string }[] = [];
@@ -36,10 +46,7 @@ export function scanSources(files: Record<string, string>): Inventory {
         skipped.push({ file: path, reason: `not parsable as CSS: ${error.message}` });
         continue;
       }
-      for (const item of own.items) {
-        const { locations, ...draft } = item;
-        for (const location of locations) items.add(draft, location);
-      }
+      items.merge(own);
     }
   }
   dart.collect(items);

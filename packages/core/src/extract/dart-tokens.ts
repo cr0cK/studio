@@ -158,9 +158,10 @@ export function tokenizeDart(src: string): Token[] {
       i = end;
       continue;
     }
-    const number = /^(?:0[xX][0-9a-fA-F]+|(?:\d+\.\d+|\.\d+|\d+)(?:[eE][+-]?\d+)?)/.exec(
-      src.slice(i, i + 40),
-    );
+    const number =
+      /^(?:0[xX][0-9a-fA-F][0-9a-fA-F_]*|(?:\d[\d_]*\.\d[\d_]*|\.\d[\d_]*|\d[\d_]*)(?:[eE][+-]?\d+)?)/.exec(
+        src.slice(i, i + 40),
+      );
     if (number && (/\d/.test(c) || (c === '.' && /\d/.test(src[i + 1] ?? '')))) {
       // `.5` after an identifier or a closing bracket is a member access, not a number.
       const prev = tokens[tokens.length - 1];
@@ -176,7 +177,7 @@ export function tokenizeDart(src: string): Token[] {
           start,
           end: i + text.length,
           line: startLine,
-          value: Number(text),
+          value: Number(text.replace(/_/g, '')),
         });
         i += text.length;
         continue;
