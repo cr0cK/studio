@@ -14,8 +14,9 @@ import { fileURLToPath } from 'node:url';
 import type { Finding } from '@studio/core';
 import { KitWorker } from '@studio/critic';
 import { afterEach, expect, test, vi } from 'vitest';
-import type { DesignEvent } from './canvas.js';
+import { Canvas, type DesignEvent } from './canvas.js';
 import type { FindingsSnapshot } from './findings.js';
+import * as iterationGit from './iteration-git.js';
 import type { StartOptions } from './studio.js';
 import {
   agent,
@@ -610,28 +611,98 @@ test('iteration drawings carry the immutable before and after trees for the curr
   expect(readFileSync(file, 'utf8')).toContain('Space remaining');
 });
 
+async function openReview() {
+  const root = committedDemo();
+  const { get, studio } = await open(root, { agent: true, mode: 'inbox' });
+  const plan = await postJson(studio.port, '/agent/plan', agent(studio), {
+    level: 'page',
+    targets: ['overview'],
+    reason: 'Update the overview',
+  });
+  expect(plan.status, plan.body).toBe(200);
+  const { iteration } = JSON.parse(plan.body);
+  const file = join(root, OVERVIEW);
+  writeFileSync(file, readFileSync(file, 'utf8').replace('Storage used', 'Space remaining'));
+  const done = await postJson(studio.port, '/agent/ready', agent(studio), {
+    iteration,
+    summary: 'Updated overview',
+  });
+  expect(done.status, done.body).toBe(200);
+  const { snapshot } = JSON.parse((await get('/api/state')).body).iteration;
+  const draw = (side: string) =>
+    get(`/draw/iteration/${iteration}/${side}/state%3AOVERVIEW?snapshot=${snapshot}`);
+  return { get, studio, iteration, snapshot, draw };
+}
+
+test('returns 409 when a review is retired while its designs are loading', async () => {
+  const { studio, iteration, snapshot, draw } = await openReview();
+  let resume: () => void = () => undefined;
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const extract = iterationGit.extractDesign;
+  const load = vi.spyOn(iterationGit, 'extractDesign').mockImplementation(async (...args) => {
+    await paused;
+    return extract(...args);
+  });
+  const pending = draw('after');
+  try {
+    await expect.poll(() => load.mock.calls.length).toBe(2);
+    const result = await postJson(studio.port, '/api/iteration/accept', owner(studio), {
+      iteration,
+      snapshot,
+    });
+    expect(result.status, result.body).toBe(200);
+    expect(JSON.parse(result.body)).toEqual({ applied: true });
+    resume();
+    expect(await check(pending, 409)).toContain('The review changed');
+  } finally {
+    resume();
+    await pending.catch(() => undefined);
+    load.mockRestore();
+  }
+});
+
+test('returns 500 for a render failure while the review stays current', async () => {
+  const { draw } = await openReview();
+  const render = vi.spyOn(KitWorker.prototype, 'render');
+  try {
+    render.mockRejectedValueOnce(new Error('injected render failure'));
+    expect(await check(draw('after'), 500)).toContain('Could not draw: injected render failure');
+    await check(draw('after'), 200);
+  } finally {
+    render.mockRestore();
+  }
+});
+
+test('returns 409 for a review drawing requested after the canvas closes', async () => {
+  const canvas = new Canvas(repo(), () => undefined);
+  await canvas.close();
+  const drawing = await canvas.drawReview(
+    {
+      id: 1,
+      request: 'New design',
+      annotations: [],
+      branch: null,
+      baseline: null,
+      started: '2026-01-01T00:00:00Z',
+      ready: '2026-01-01T00:00:01Z',
+      summary: 'New design',
+      snapshot: null,
+      outcome: 'ready',
+      ended: null,
+    },
+    'before',
+    'empty',
+    new URL('http://localhost/draw/iteration/1/before/empty?snapshot='),
+  );
+  expect(drawing).toEqual({ status: 409, html: 'The review changed' });
+});
+
 test.each(['accept', 'refuse', 'abandon'])(
   'closes both review workers and returns 409 for a pending drawing after %s',
   async (action) => {
-    const root = committedDemo();
-    const { get, studio } = await open(root, { agent: true, mode: 'inbox' });
-    const plan = await postJson(studio.port, '/agent/plan', agent(studio), {
-      level: 'page',
-      targets: ['overview'],
-      reason: 'Update the overview',
-    });
-    expect(plan.status, plan.body).toBe(200);
-    const { iteration } = JSON.parse(plan.body);
-    const file = join(root, OVERVIEW);
-    writeFileSync(file, readFileSync(file, 'utf8').replace('Storage used', 'Space remaining'));
-    const done = await postJson(studio.port, '/agent/ready', agent(studio), {
-      iteration,
-      summary: 'Updated overview',
-    });
-    expect(done.status, done.body).toBe(200);
-    const { snapshot } = JSON.parse((await get('/api/state')).body).iteration;
-    const draw = (side: string) =>
-      get(`/draw/iteration/${iteration}/${side}/state%3AOVERVIEW?snapshot=${snapshot}`);
+    const { get, studio, iteration, snapshot, draw } = await openReview();
 
     const render = vi.spyOn(KitWorker.prototype, 'render');
     const close = vi.spyOn(KitWorker.prototype, 'close');

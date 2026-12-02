@@ -78,6 +78,7 @@ function reviewDocument(html: string, snapshot: string | null) {
 const CODE_FILE = /\.(?:tsx?|jsx?|mjs|cjs)$/;
 const MAX_DRAW_ATTEMPTS = 5;
 type Drawing = { status: number; html: string };
+const reviewChangedDrawing: Drawing = { status: 409, html: 'The review changed' };
 const renderFailure = (file: string, message: string): Finding => ({
   check: 'render',
   severity: 'error',
@@ -462,7 +463,7 @@ export class Canvas {
     }
   }
 
-  private async reviewDesigns(record: IterationRecord) {
+  private reviewFor(record: IterationRecord): Review {
     if (this.closed) throw new Error('The studio is closing');
     let review = this.review;
     if (review?.id !== record.id || review.snapshot !== record.snapshot) {
@@ -480,20 +481,23 @@ export class Canvas {
       review = { id: record.id, snapshot: record.snapshot, abort, designs };
       this.review = review;
     }
+    return review;
+  }
+
+  private async reviewDesigns(review: Review) {
     try {
       const designs = await review.designs;
       review.abort.signal.throwIfAborted();
-      return { designs, review };
+      return designs;
     } catch (error) {
-      if (this.review === review) this.retireReview();
+      // Both loads have settled and no worker has started. Let the next request retry.
+      if (this.review === review) this.review = undefined;
       throw error;
     }
   }
 
   async reviewStates(record: IterationRecord) {
-    const {
-      designs: { before, after },
-    } = await this.reviewDesigns(record);
+    const { before, after } = await this.reviewDesigns(this.reviewFor(record));
     const changed = [
       ...changedKeys(before.files, after.files),
       ...changedKeys(before.fonts, after.fonts).map((path) => `design/fonts/${path}`),
@@ -522,7 +526,7 @@ export class Canvas {
 
   async reviewFont(record: IterationRecord, side: string, name: string) {
     if (side !== 'before' && side !== 'after') return;
-    const { designs } = await this.reviewDesigns(record);
+    const designs = await this.reviewDesigns(this.reviewFor(record));
     return own(designs[side].fonts, name);
   }
 
@@ -532,9 +536,11 @@ export class Canvas {
     item: string,
     url: URL,
   ): Promise<Drawing> {
-    let renderReview: Review | undefined;
+    let review: Review | undefined;
     try {
-      const { designs, review } = await this.reviewDesigns(record);
+      review = this.reviewFor(record);
+      const designs = await this.reviewDesigns(review);
+      if (this.review !== review) return reviewChangedDrawing;
       const { model, fonts, snapshot, error } = designs[side];
       if (error) return { status: 409, html: `Could not draw: ${error}` };
       const colon = item.indexOf(':');
@@ -566,9 +572,7 @@ export class Canvas {
         return { status: 400, html: 'Unknown viewport or theme' };
       const design = designs[side];
       // The extracted files have been read into memory. The worker needs only those bytes.
-      if (this.closed || this.review !== review) return { status: 409, html: 'The review changed' };
       design.worker ??= new KitWorker(design.files, fonts, 10_000);
-      renderReview = review;
       const { html } = await design.worker.render({
         ...job,
         viewport,
@@ -589,11 +593,10 @@ export class Canvas {
           }),
         ),
       });
+      if (this.review !== review) return reviewChangedDrawing;
       return { status: 200, html: reviewDocument(html, snapshot) };
     } catch (error) {
-      if (renderReview && this.review !== renderReview) {
-        return { status: 409, html: 'The review changed' };
-      }
+      if (this.closed || review?.abort.signal.aborted) return reviewChangedDrawing;
       return { status: 500, html: `Could not draw: ${describeThrown(error)}` };
     }
   }
