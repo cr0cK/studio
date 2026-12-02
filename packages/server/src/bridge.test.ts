@@ -1,13 +1,363 @@
-import { readFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { Snapshot } from './bridge.js';
-import { agent, cleanup, http, owner, postJson, repo, sse, start } from './test-support.js';
+import type { downloadImage } from './reference-download.js';
+import {
+  agent,
+  cleanup,
+  http,
+  iterationRepo,
+  owner,
+  postJson,
+  repo,
+  sse,
+  start,
+} from './test-support.js';
 
 afterEach(cleanup);
 
 const state = async (port: number, headers: Record<string, string>): Promise<Snapshot> =>
   JSON.parse((await http(port, { path: '/api/state', headers })).body);
+
+describe('reference delivery (MCP §1.2)', () => {
+  const item = { title: 'Search', app: 'Example', sourceUrl: 'https://example.test/search' };
+
+  test('returns ids during a download, then publishes to the agent and page during an iteration', async () => {
+    const root = iterationRepo();
+    const success = {
+      ok: true,
+      bytes: Buffer.from('89504e470d0a1a0a0000', 'hex'),
+      type: 'image/png',
+    } as const;
+    let finish: (value: typeof success) => void = () => undefined;
+    const pending = new Promise<typeof success>((resolve) => {
+      finish = resolve;
+    });
+    const download = vi.fn<typeof downloadImage>().mockReturnValue(pending);
+    const studio = await start(root, { referenceDownload: download });
+    const { port } = studio;
+    const plan = await postJson(port, '/agent/plan', agent(studio), {
+      level: 'page',
+      targets: ['home'],
+      reason: 'Design search',
+    });
+    expect(plan.status).toBe(200);
+    expect(JSON.parse(plan.body)).toEqual({ iteration: 1 });
+    const stream = await sse(port, '/agent/stream', agent(studio));
+    const page = await sse(port, '/api/stream', owner(studio));
+    const studioDir = join(root, 'design', '.studio');
+    const setFile = join(studioDir, 'references', 's1', 'set.json');
+    try {
+      await stream.wait((m) => m.event === 'mode');
+      await page.wait((m) => m.event === 'snapshot');
+      const first = await postJson(port, '/agent/references', agent(studio), {
+        query: 'search',
+        items: [{ ...item, imageUrl: 'https://images.test/search.png' }],
+      });
+      expect(first.status).toBe(200);
+      expect(JSON.parse(first.body)).toEqual({ set: 's1' });
+      expect(download).toHaveBeenCalledOnce();
+      const second = await postJson(port, '/agent/references', agent(studio), {
+        query: 'filters',
+        items: [item],
+      });
+      expect(second.status).toBe(200);
+      expect(JSON.parse(second.body)).toEqual({ set: 's2' });
+      expect(existsSync(setFile)).toBe(false);
+      expect((await state(port, owner(studio))).references).toEqual([]);
+      expect(studio.bridge.store.events).toEqual([]);
+      finish(success);
+
+      const ready = await stream.wait((m) => m.event === 'event');
+      expect(ready.data).toMatchObject({
+        kind: 'references-ready',
+        payload: { set: 's1', ok: 1, failed: 0 },
+      });
+      const snapshot = await page.wait(
+        (m) => m.event === 'snapshot' && (m.data as Snapshot).references.length === 2,
+      );
+      expect(snapshot.data).toMatchObject({
+        iteration: { id: 1, outcome: 'planned' },
+        references: [
+          { id: 's2', query: 'filters', items: [{ image: null, error: 'no image' }] },
+          {
+            id: 's1',
+            query: 'search',
+            items: [{ id: 'i1', image: '/api/references/s1/i1/image', error: null }],
+          },
+        ],
+      });
+      expect(JSON.parse(readFileSync(setFile, 'utf8'))).toMatchObject({
+        id: 's1',
+        items: [{ id: 'i1', image: 'i1.png' }],
+      });
+      const journal = readFileSync(join(studioDir, 'events.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+      expect(journal).toContainEqual(ready.data);
+    } finally {
+      finish(success);
+      page.close();
+      stream.close();
+    }
+  });
+
+  test('shows a readiness warning on an event log failure and clears it after delivery resumes', async () => {
+    const root = repo();
+    const studio = await start(root);
+    const journal = join(root, 'design', '.studio', 'events.jsonl');
+    mkdirSync(journal);
+    const page = await sse(studio.port, '/api/stream', owner(studio));
+    const create = (query: string) =>
+      postJson(studio.port, '/agent/references', agent(studio), { query, items: [item] });
+    const warning = expect.stringContaining('Cannot deliver references-ready:');
+    try {
+      await page.wait((m) => m.event === 'snapshot');
+      const response = await create('search');
+      expect(response.status).toBe(200);
+      expect(JSON.parse(response.body)).toEqual({ set: 's1' });
+      const failed = await page.wait(
+        (m) => m.event === 'snapshot' && (m.data as Snapshot).references[0]?.id === 's1',
+      );
+      expect((failed.data as Snapshot).warnings).toContainEqual(warning);
+      expect(studio.bridge.store.events).toEqual([]);
+
+      rmdirSync(journal);
+      expect((await create('filters')).status).toBe(200);
+      const recovered = await page.wait(
+        (m) => m.event === 'snapshot' && (m.data as Snapshot).references[0]?.id === 's2',
+      );
+      expect((recovered.data as Snapshot).warnings).not.toContainEqual(warning);
+      expect(studio.bridge.store.events).toMatchObject([
+        { kind: 'references-ready', payload: { set: 's2' } },
+      ]);
+    } finally {
+      page.close();
+    }
+  });
+});
+
+describe('reference selection (MCP §1.3)', () => {
+  const item = { title: 'Search', app: 'Example', sourceUrl: 'https://example.test/search' };
+
+  test('sends two idle selections immediately in order with stored metadata and a repo path', async () => {
+    const studio = await start(iterationRepo(), {
+      referenceDownload: async () => ({
+        ok: true,
+        bytes: Buffer.from('89504e470d0a1a0a0000', 'hex'),
+        type: 'image/png',
+      }),
+    });
+    const { port } = studio;
+    const stream = await sse(port, '/agent/stream', agent(studio));
+    try {
+      await stream.wait((m) => m.event === 'mode');
+      await postJson(port, '/agent/references', agent(studio), {
+        query: 'search',
+        items: [
+          { ...item, imageUrl: 'https://images.test/search.png' },
+          { ...item, title: 'Filters', platform: 'web' },
+        ],
+      });
+      await stream.wait((m) => m.event === 'event');
+      const input = { set: 's1', item: 'i1', comment: 'Use the filters' };
+      const first = await postJson(port, '/api/reference', owner(studio), input);
+      const second = await postJson(port, '/api/reference', owner(studio), {
+        set: 's1',
+        item: 'i2',
+        comment: '',
+      });
+      expect([first.status, second.status]).toEqual([200, 200]);
+      expect([JSON.parse(first.body), JSON.parse(second.body)]).toEqual([{ id: 1 }, { id: 2 }]);
+      const last = await stream.wait(
+        (m) => m.event === 'event' && (m.data as { id: number }).id === 3,
+      );
+      expect(last.data).toEqual({
+        id: 3,
+        at: expect.any(String),
+        kind: 'reference',
+        payload: { ...item, set: 's1', item: 'i2', title: 'Filters', platform: 'web', image: null },
+      });
+      expect(stream.messages.find((m) => (m.data as { id: number }).id === 2)?.data).toEqual({
+        id: 2,
+        at: expect.any(String),
+        kind: 'reference',
+        payload: {
+          ...item,
+          ...input,
+          platform: null,
+          image: 'design/.studio/references/s1/i1.png',
+        },
+      });
+      expect((await state(port, owner(studio))).references[0]?.items.map((i) => i.queued)).toEqual([
+        false,
+        false,
+      ]);
+    } finally {
+      stream.close();
+    }
+  });
+
+  test('keeps an unacknowledged reference image through retention and replays its event', async () => {
+    const root = iterationRepo();
+    const bytes = Buffer.from('89504e470d0a1a0a0000', 'hex');
+    const studio = await start(root, {
+      referenceDownload: async () => ({ ok: true, bytes, type: 'image/png' }),
+    });
+    await postJson(studio.port, '/agent/references', agent(studio), {
+      query: 'search',
+      items: [{ ...item, imageUrl: 'https://images.test/search.png' }],
+    });
+    await vi.waitFor(() => expect(studio.bridge.store.events).toHaveLength(1));
+    expect(await studio.bridge.reference({ set: 's1', item: 'i1' })).toEqual({ id: 1 });
+    const path = 'design/.studio/references/s1/i1.png';
+    const event = studio.bridge.store.pending().find(({ kind }) => kind === 'reference');
+    expect(event).toMatchObject({ payload: { set: 's1', image: path } });
+    await studio.close();
+
+    const dir = join(root, 'design/.studio/references');
+    const original = JSON.parse(readFileSync(join(dir, 's1', 'set.json'), 'utf8'));
+    const withoutImage = { ...original.items[0], image: null, error: 'no image' };
+    for (let n = 2; n <= 21; n++) {
+      const id = `s${n}`;
+      mkdirSync(join(dir, id));
+      writeFileSync(
+        join(dir, id, 'set.json'),
+        JSON.stringify({ ...original, id, items: [withoutImage] }),
+      );
+    }
+
+    const restarted = await start(root);
+    const stream = await sse(restarted.port, '/agent/stream', agent(restarted));
+    try {
+      const replayed = await stream.wait(
+        (message) =>
+          message.event === 'event' && (message.data as { kind: string }).kind === 'reference',
+      );
+      expect(replayed.data).toEqual(event);
+      const snapshot = await state(restarted.port, owner(restarted));
+      expect(snapshot.references).toHaveLength(21);
+      expect(snapshot.references.at(-1)).toMatchObject({ id: 's1', items: [{ queued: false }] });
+      expect(readFileSync(join(root, path))).toEqual(bytes);
+    } finally {
+      stream.close();
+    }
+  });
+
+  test('keeps an unwritable event queued and releases it before the next selection', async () => {
+    const root = iterationRepo();
+    const studio = await start(root);
+    await postJson(studio.port, '/agent/references', agent(studio), {
+      query: 'search',
+      items: [item],
+    });
+    await vi.waitFor(() => expect(studio.bridge.store.events).toHaveLength(1));
+    const events = join(root, 'design/.studio/events.jsonl');
+    const backup = `${events}.backup`;
+    renameSync(events, backup);
+    mkdirSync(events);
+    const select = (comment: string) =>
+      postJson(studio.port, '/api/reference', owner(studio), { set: 's1', item: 'i1', comment });
+    const first = await select('first');
+    expect(first.status).toBe(200);
+    expect(JSON.parse(first.body)).toEqual({ id: 1, queued: true });
+    const before = await state(studio.port, owner(studio));
+    expect(before.references[0]?.items[0]?.queued).toBe(true);
+    expect(before.warnings).toContainEqual(expect.stringContaining('Cannot deliver references:'));
+    expect(studio.bridge.store.events).toHaveLength(1);
+
+    rmdirSync(events);
+    renameSync(backup, events);
+    const second = await select('second');
+    expect(second.status).toBe(200);
+    expect(JSON.parse(second.body)).toEqual({ id: 2 });
+    expect(studio.bridge.store.events.slice(1).map((e) => e.payload.comment)).toEqual([
+      'first',
+      'second',
+    ]);
+    const after = await state(studio.port, owner(studio));
+    expect(after.references[0]?.items[0]?.queued).toBe(false);
+    expect(after.warnings).not.toContainEqual(
+      expect.stringContaining('Cannot deliver references:'),
+    );
+  });
+
+  test('repairs a missing delivery marker on restart without creating another event', async () => {
+    const root = iterationRepo();
+    const studio = await start(root);
+    await postJson(studio.port, '/agent/references', agent(studio), {
+      query: 'search',
+      items: [item],
+    });
+    const store = studio.bridge.store;
+    await vi.waitFor(() => expect(store.events).toHaveLength(1));
+    const queue = join(root, 'design/.studio/references.jsonl');
+    const backup = `${queue}.backup`;
+    const addEvent = store.addEvent.bind(store);
+    vi.spyOn(store, 'addEvent').mockImplementationOnce((...args) => {
+      const event = addEvent(...args);
+      renameSync(queue, backup);
+      mkdirSync(queue);
+      return event;
+    });
+    const result = await postJson(studio.port, '/api/reference', owner(studio), {
+      set: 's1',
+      item: 'i1',
+    });
+    expect(result.status).toBe(200);
+    expect(JSON.parse(result.body)).toEqual({ id: 1 });
+    await studio.close();
+    rmdirSync(queue);
+    renameSync(backup, queue);
+
+    const restarted = await start(root);
+    expect((await state(restarted.port, owner(restarted))).references[0]?.items[0]?.queued).toBe(
+      false,
+    );
+    expect(restarted.bridge.store.events.filter((event) => event.kind === 'reference')).toEqual([
+      store.events[1],
+    ]);
+    const lines = readFileSync(queue, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    expect(lines).toMatchObject([
+      { type: 'queued', n: 1 },
+      { type: 'delivered', n: 1 },
+    ]);
+  });
+
+  test('continues numbering references from the event log after losing the queue file', async () => {
+    const root = iterationRepo();
+    const studio = await start(root);
+    await postJson(studio.port, '/agent/references', agent(studio), {
+      query: 'search',
+      items: [item],
+    });
+    await vi.waitFor(() => expect(studio.bridge.store.events).toHaveLength(1));
+    const select = (current: typeof studio, comment: string) =>
+      postJson(current.port, '/api/reference', owner(current), { set: 's1', item: 'i1', comment });
+    expect(JSON.parse((await select(studio, 'before')).body)).toEqual({ id: 1 });
+    await studio.close();
+    unlinkSync(join(root, 'design', '.studio', 'references.jsonl'));
+
+    const restarted = await start(root);
+    expect(JSON.parse((await select(restarted, 'after')).body)).toEqual({ id: 2 });
+    expect(
+      restarted.bridge.store.events.filter((event) => event.kind === 'reference'),
+    ).toMatchObject([{ payload: { comment: 'before' } }, { payload: { comment: 'after' } }]);
+  });
+});
 
 describe('the bridge (LIV §4)', () => {
   test('a chat message becomes an event, delivered on the stream as a JSON envelope', async () => {
@@ -318,7 +668,7 @@ describe('the bridge (LIV §4)', () => {
 
   test('a record cut short by a crash does not swallow the next event nor reuse an id', async () => {
     const root = repo();
-    const { mkdirSync, writeFileSync } = await import('node:fs');
+    const { writeFileSync } = await import('node:fs');
     const dir = join(root, 'design', '.studio');
     mkdirSync(dir, { recursive: true });
     writeFileSync(

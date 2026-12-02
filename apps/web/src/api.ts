@@ -129,6 +129,29 @@ export interface Review {
   viewports: Record<Side, ModelSnapshot['viewports']>;
 }
 
+export interface ReferenceItem {
+  id: string;
+  title: string;
+  app: string;
+  platform: string | null;
+  sourceUrl: string;
+  image: string | null;
+  error: string | null;
+  queued: boolean;
+}
+
+export interface ReferenceSet {
+  id: string;
+  query: string;
+  at: string;
+  items: ReferenceItem[];
+}
+
+export interface ReferenceSelection {
+  set: string;
+  item: string;
+}
+
 export interface Snapshot {
   product: string;
   branch: string | null;
@@ -143,6 +166,7 @@ export interface Snapshot {
   recentIterations: Iteration[];
   dirtyDesign: DirtyDesign | null;
   findings: FindingsSnapshot;
+  references: ReferenceSet[];
 }
 
 export interface DesignEvent {
@@ -286,5 +310,28 @@ export async function postDecision(path: string, body: unknown): Promise<string 
     if (result.applied === false) return 'This action is no longer available.';
   } catch {
     return 'Couldn’t confirm the action with studio.';
+  }
+}
+
+export async function postReference({
+  set,
+  item,
+  comment,
+}: ReferenceSelection & { comment?: string }): Promise<
+  { ok: true } | { gone: true } | { error: string }
+> {
+  const trimmed = comment?.trim();
+  try {
+    const res = await fetch('/api/reference', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ set, item, ...(trimmed ? { comment: trimmed } : {}) }),
+    });
+    if (res.ok) return { ok: true };
+    const result = await res.json().catch(() => undefined);
+    if (res.status === 404 && result?.error?.code === 'unknown-reference') return { gone: true };
+    return { error: result?.error?.message ?? `Studio answered ${res.status}.` };
+  } catch {
+    return { error: 'Couldn’t confirm the reference with studio.' };
   }
 }

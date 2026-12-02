@@ -10,6 +10,7 @@ import { Commands } from './commands.js';
 import { type CheckRunner, Findings } from './findings.js';
 import { createHandler } from './http.js';
 import { acquireLock, type LockHandle, type LockResult } from './lock.js';
+import type { downloadImage } from './reference-download.js';
 import {
   PORT_FIRST,
   PORT_LAST,
@@ -42,6 +43,7 @@ export interface StartOptions {
   pingTimeoutMs?: number;
   lockCheckMs?: number;
   checkRunner?: CheckRunner;
+  referenceDownload?: typeof downloadImage;
   commandTimeoutMs?: number;
   /** Called when the lock is lost while running; the studio is then already stopped. */
   onLockLost?: () => void;
@@ -162,6 +164,7 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
       product: () => productOf(o.root),
       findings: () => findings.snapshot(),
       onIterationChange: (review) => canvas?.iterationChanged(review),
+      ...(o.referenceDownload && { referenceDownload: o.referenceDownload }),
       ...(o.pingDelayMs === undefined ? {} : { pingDelayMs: o.pingDelayMs }),
       ...(o.pingTimeoutMs === undefined ? {} : { pingTimeoutMs: o.pingTimeoutMs }),
     });

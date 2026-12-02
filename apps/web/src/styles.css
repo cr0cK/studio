@@ -404,6 +404,116 @@ select {
   font-size: 0.75rem;
   opacity: 0.8;
 }
+.references {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+}
+.reference-set-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.reference-set-heading h3 {
+  margin: 0;
+  font-size: inherit;
+}
+.reference-set-heading time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.reference-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.reference-card {
+  padding: 0.35rem;
+  border: 1px solid #8885;
+  border-radius: 0.45rem;
+  background: Canvas;
+}
+.reference-card:focus-within,
+.reference-card:hover {
+  border-color: #5485d6;
+}
+.reference-trigger {
+  display: grid;
+  gap: 0.25rem;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.reference-thumbnail,
+.reference-preview {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 0.35rem;
+  background: #8882;
+  text-align: center;
+}
+.reference-thumbnail {
+  position: relative;
+  aspect-ratio: 4 / 5;
+  grid-template-rows: minmax(0, 1fr);
+}
+.reference-thumbnail img,
+.reference-preview img {
+  max-width: 100%;
+  object-fit: contain;
+}
+.reference-thumbnail img {
+  width: 100%;
+  height: 100%;
+}
+.reference-thumbnail .pin-queued {
+  position: absolute;
+  inset: auto auto 0.3rem 0.15rem;
+}
+.reference-source {
+  font-size: 0.75rem;
+}
+.review-card.reference-dialog {
+  box-sizing: border-box;
+  width: min(35rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 1rem;
+  color: CanvasText;
+  box-shadow: 0 5px 16px #0003;
+}
+.reference-dialog::backdrop {
+  background: #0008;
+}
+.reference-dialog-content {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 1rem;
+}
+.reference-preview {
+  min-height: 7rem;
+}
+.reference-preview img {
+  max-height: 55dvh;
+}
+.reference-details {
+  display: grid;
+  align-content: start;
+  gap: 0.35rem;
+}
+.reference-details h2 {
+  margin: 0;
+  font-size: 1rem;
+}
 .review-card {
   padding: 0.65rem;
   border: 1px solid #8885;

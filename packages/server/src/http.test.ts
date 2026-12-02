@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -14,6 +15,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import type { Snapshot } from './bridge.js';
 import { StudioStartError, startStudio } from './studio.js';
 import { agent, cleanup, http, owner, ports, postJson, repo, start } from './test-support.js';
 
@@ -275,6 +277,216 @@ describe('safety (LIV §2)', () => {
     expect(
       (await http(studio.port, { path: '/assets/missing.js', headers: owner(studio) })).status,
     ).toBe(404);
+  });
+});
+
+describe('reference routes (MCP §1.2–1.3)', () => {
+  const item = { title: 'Search', app: 'Example', sourceUrl: 'https://example.test/search' };
+
+  test('refuses invalid sets without writing anything', async () => {
+    const root = repo();
+    const download = vi.fn();
+    const studio = await start(root, { referenceDownload: download });
+    for (const items of [
+      [],
+      Array.from({ length: 13 }, () => item),
+      [item, { ...item, sourceUrl: 'http://example.test/search' }],
+      [{ ...item, extra: true }],
+    ]) {
+      const response = await postJson(studio.port, '/agent/references', agent(studio), {
+        query: 'search',
+        items,
+      });
+      expect(response.status).toBe(400);
+      expect(JSON.parse(response.body)).toEqual({
+        error: { code: 'invalid-argument', message: expect.any(String) },
+      });
+    }
+    expect(download).not.toHaveBeenCalled();
+    expect(studio.bridge.store.events).toEqual([]);
+    expect(existsSync(join(root, 'design', '.studio', 'references'))).toBe(false);
+  });
+
+  test('requires an art director session to create a reference set', async () => {
+    for (const agentEnabled of [false, true]) {
+      const studio = await start(repo(), { agent: agentEnabled });
+      if (agentEnabled) studio.agentEnded();
+      const response = await postJson(studio.port, '/agent/references', agent(studio), {
+        query: 'search',
+        items: [item],
+      });
+      expect(response.status).toBe(409);
+      expect(JSON.parse(response.body).error.code).toBe('no-agent');
+    }
+  });
+
+  test.each(['references', 'references/s1'])(
+    'fails to reserve a set when %s is a file',
+    async (path) => {
+      const root = repo();
+      const download = vi.fn();
+      const studio = await start(root, { referenceDownload: download });
+      const dir = join(root, 'design', '.studio');
+      if (path === 'references/s1') mkdirSync(join(dir, 'references'));
+      writeFileSync(join(dir, path), 'keep me');
+      const response = await postJson(studio.port, '/agent/references', agent(studio), {
+        query: 'search',
+        items: [{ ...item, imageUrl: 'https://images.test/search.png' }],
+      });
+      expect(response.status).toBe(500);
+      expect(JSON.parse(response.body)).toEqual({
+        error: { code: 'log', message: expect.stringContaining('cannot reserve reference set') },
+      });
+      expect(download).not.toHaveBeenCalled();
+      expect(studio.bridge.store.events).toEqual([]);
+      expect(readFileSync(join(dir, path), 'utf8')).toBe('keep me');
+    },
+  );
+
+  test('only the owner can select an existing reference with a valid comment', async () => {
+    const root = repo();
+    const studio = await start(root);
+    await postJson(studio.port, '/agent/references', agent(studio), {
+      query: 'search',
+      items: [item],
+    });
+    await vi.waitFor(() => expect(studio.bridge.store.events).toHaveLength(1));
+    const selection = { set: 's1', item: 'i1' };
+    const path = '/api/reference';
+    const post = (body: unknown) => postJson(studio.port, path, owner(studio), body);
+    expect((await postJson(studio.port, path, agent(studio), selection)).status).toBe(401);
+    const get = await http(studio.port, { path, headers: owner(studio) });
+    expect(get.status).toBe(405);
+    expect(get.headers.allow).toBe('POST');
+    for (const body of [
+      { ...selection, set: 's2' },
+      { ...selection, item: 'i2' },
+    ]) {
+      const missing = await post(body);
+      expect(missing.status).toBe(404);
+      expect(JSON.parse(missing.body)).toEqual({
+        error: { code: 'unknown-reference', message: 'This reference no longer exists' },
+      });
+    }
+    for (const body of [
+      { ...selection, set: 's01' },
+      { ...selection, item: 'i13' },
+      { ...selection, item: 1 },
+      { ...selection, title: 'Overridden title' },
+      { ...selection, comment: 1 },
+      { ...selection, comment: 'x'.repeat(20_001) },
+    ]) {
+      const invalid = await post(body);
+      expect(invalid.status).toBe(400);
+      expect(JSON.parse(invalid.body).error.code).toBe('invalid-argument');
+    }
+    studio.agentEnded();
+    const noAgent = await post(selection);
+    const annotate = await postJson(studio.port, '/api/annotate', owner(studio), {});
+    expect(noAgent.status).toBe(409);
+    expect(noAgent.body).toBe(annotate.body);
+    expect(JSON.parse(noAgent.body).error.code).toBe('no-agent');
+    expect(studio.bridge.store.events.map((event) => event.kind)).toEqual(['references-ready']);
+    expect(existsSync(join(root, 'design/.studio/references.jsonl'))).toBe(false);
+  });
+
+  test('serves image bytes by signature to an authenticated GET', async () => {
+    const bytes = Buffer.from('ffd8ffe00000', 'hex');
+    const studio = await start(repo(), {
+      mode: 'inbox',
+      referenceDownload: async () => ({ ok: true, bytes, type: 'image/png' }),
+    });
+    const { port } = studio;
+    const response = await postJson(port, '/agent/references', agent(studio), {
+      query: 'search',
+      items: [{ ...item, imageUrl: 'https://images.test/search.png' }, item],
+    });
+    expect(response.status).toBe(200);
+    const ready = await http(port, { path: '/agent/next?wait=2', headers: agent(studio) });
+    expect(ready.status).toBe(200);
+    expect(JSON.parse(ready.body)).toMatchObject({
+      kind: 'references-ready',
+      payload: { set: 's1', ok: 1, failed: 1 },
+    });
+    const state = await http(port, { path: '/api/state', headers: owner(studio) });
+    const { references } = JSON.parse(state.body) as Snapshot;
+    const path = '/api/references/s1/i1/image';
+    expect(references).toEqual([
+      {
+        id: 's1',
+        query: 'search',
+        at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+        items: [
+          { ...item, id: 'i1', platform: null, image: path, error: null, queued: false },
+          { ...item, id: 'i2', platform: null, image: null, error: 'no image', queued: false },
+        ],
+      },
+    ]);
+    for (const headers of [owner(studio), agent(studio)]) {
+      const image = await fetch(`http://127.0.0.1:${port}${path}`, { headers });
+      expect(image.status).toBe(200);
+      expect(image.headers.get('content-type')).toBe('image/jpeg');
+      expect(image.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(image.headers.get('cache-control')).toBe('no-store');
+      expect(Buffer.from(await image.arrayBuffer())).toEqual(bytes);
+    }
+    expect((await http(port, { path })).status).toBe(401);
+    const post = await postJson(port, path, owner(studio), {});
+    expect(post.status).toBe(405);
+    expect(post.headers.allow).toBe('GET');
+    const getImage = (set: string, id: string) =>
+      http(port, { path: `/api/references/${set}/${id}/image`, headers: owner(studio) });
+    for (const [set, id] of [
+      ['s1', 'i2'],
+      ['s1', 'i3'],
+      ['s2', 'i1'],
+    ] as const) {
+      expect((await getImage(set, id)).status).toBe(404);
+    }
+    for (const [set, id] of [
+      ['s0', 'i1'],
+      ['s1', 'i13'],
+    ] as const) {
+      const invalid = await getImage(set, id);
+      expect(invalid.status).toBe(400);
+      expect(JSON.parse(invalid.body).error.code).toBe('invalid-argument');
+    }
+  });
+
+  test('loads saved failures and removes interrupted and excess sets at studio start', async () => {
+    const root = repo();
+    const first = await start(root, {
+      referenceDownload: async () => ({ ok: false, error: 'http 404' }),
+    });
+    const create = (items: unknown[]) =>
+      postJson(first.port, '/agent/references', agent(first), { query: 'search', items });
+    expect(JSON.parse((await create([item])).body)).toEqual({ set: 's1' });
+    const failed = { ...item, platform: 'web', imageUrl: 'https://images.test/search.png' };
+    expect(JSON.parse((await create([failed])).body)).toEqual({ set: 's2' });
+    await vi.waitFor(() => {
+      expect(first.bridge.store.events.at(-1)?.payload).toEqual({ set: 's2', ok: 0, failed: 1 });
+    });
+    await first.close();
+
+    const dir = join(root, 'design', '.studio', 'references');
+    const saved = JSON.parse(readFileSync(join(dir, 's2', 'set.json'), 'utf8'));
+    for (let n = 3; n <= 21; n++) {
+      const id = `s${n}`;
+      mkdirSync(join(dir, id));
+      writeFileSync(join(dir, id, 'set.json'), JSON.stringify({ ...saved, id }));
+    }
+    mkdirSync(join(dir, 's22'));
+    const restarted = await start(root, { agent: false });
+    const response = await http(restarted.port, { path: '/api/state', headers: owner(restarted) });
+    const { references } = JSON.parse(response.body) as Snapshot;
+    expect(references.map(({ id }) => id)).toEqual(
+      Array.from({ length: 20 }, (_, index) => `s${21 - index}`),
+    );
+    expect(references.at(-1)?.items).toEqual([
+      { ...item, id: 'i1', platform: 'web', image: null, error: 'http 404', queued: false },
+    ]);
+    expect(existsSync(join(dir, 's1'))).toBe(false);
+    expect(existsSync(join(dir, 's22'))).toBe(false);
   });
 });
 

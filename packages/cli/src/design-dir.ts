@@ -74,20 +74,29 @@ export function inGitRepository(dir: string): boolean {
 
 /**
  * Writes a file by renaming a temporary file over it: a symbolic link at the target is replaced,
- * never followed, so the file it points to stays untouched.
+ * never followed, so the file it points to stays untouched. An explicit mode overrides the
+ * destination's mode before the new file is put in place.
  */
-export function writeFileReplacing(path: string, content: string | Uint8Array): void {
-  writeFilesReplacing([[path, content]]);
+export function writeFileReplacing(
+  path: string,
+  content: string | Uint8Array,
+  mode?: number,
+): void {
+  writeFilesReplacing([[path, content, mode]]);
 }
 
 /**
  * Writes several files like `writeFileReplacing`, all staged before the first is put in place: a
  * name that cannot be staged fails the whole write before any file is replaced.
  */
-export function writeFilesReplacing(files: [path: string, content: string | Uint8Array][]): void {
+export function writeFilesReplacing(
+  files: [path: string, content: string | Uint8Array, mode?: number | undefined][],
+): void {
   const staged: { temp: string; path: string }[] = [];
   try {
-    for (const [path, content] of files) staged.push({ temp: stageFile(path, content), path });
+    for (const [path, content, mode] of files) {
+      staged.push({ temp: stageFile(path, content, mode), path });
+    }
     for (const { temp, path } of staged) renameSync(temp, path);
   } catch (error) {
     for (const { temp } of staged) rmSync(temp, { force: true });
@@ -96,15 +105,16 @@ export function writeFilesReplacing(files: [path: string, content: string | Uint
 }
 
 /** Writes the content to a new temporary file next to `path`, and returns its name. */
-function stageFile(path: string, content: string | Uint8Array): string {
+function stageFile(path: string, content: string | Uint8Array, mode?: number): string {
   const temp = `${path}.${process.pid}.tmp`;
-  let mode: number | undefined;
-  try {
-    const stat = lstatSync(path);
-    // Only a regular file lends its mode; a link gets the default.
-    if (stat.isFile()) mode = stat.mode & 0o777;
-  } catch {
-    // a new file keeps the default mode
+  if (mode === undefined) {
+    try {
+      const stat = lstatSync(path);
+      // Only a regular file lends its mode; a link gets the default.
+      if (stat.isFile()) mode = stat.mode & 0o777;
+    } catch {
+      // a new file keeps the default mode
+    }
   }
   // `wx` throws before creating anything when the name is taken, so a colliding file is never removed.
   const fd = openSync(temp, 'wx', 0o600);

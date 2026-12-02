@@ -20,6 +20,9 @@ import {
   planLevels,
   workerStates,
 } from './iterations.js';
+import type { downloadImage } from './reference-download.js';
+import { type QueuedReference, ReferenceQueue } from './reference-queue.js';
+import { type ReferenceSet, References, referenceItemId, referenceSetId } from './references.js';
 import { studioDirOf } from './session.js';
 import type { ChatItem, Store, StudioEvent } from './store.js';
 
@@ -57,6 +60,9 @@ export interface Snapshot {
   revision: Annotation['revision'] | null;
   dirtyDesign: { files: string[]; canDiscard: boolean; iteration: null } | null;
   findings: FindingsSnapshot;
+  references: (Omit<ReferenceSet, 'items'> & {
+    items: readonly (ReferenceSet['items'][number] & { queued: boolean })[];
+  })[];
 }
 
 export interface BridgeOptions {
@@ -69,6 +75,7 @@ export interface BridgeOptions {
   root: string;
   product: () => string;
   findings?: () => FindingsSnapshot;
+  referenceDownload?: typeof downloadImage;
   onIterationChange?: (review: IterationRecord | undefined) => void;
 }
 
@@ -104,8 +111,14 @@ export class Bridge {
   /** Pings that raised the banner. */
   private readonly late = new Set<number>();
   private readonly annotations: Annotations;
+  private readonly referenceQueue: ReferenceQueue;
+  private readonly referenceSets: References;
   private readonly publishedPins = new Set<number>();
-  private annotationError: string | undefined;
+  private ownerQueueError: string | undefined;
+  private referencesReadyError: string | undefined;
+  private referenceRevision:
+    | { id: number; queued: QueuedReference[]; task: Promise<void> }
+    | undefined;
   private readonly iterations: Iterations;
   private readonly controller = new AbortController();
   private readonly reads = new Set<Promise<Snapshot>>();
@@ -121,7 +134,28 @@ export class Bridge {
   ) {
     // A ping of an earlier run means nothing now.
     for (const e of store.pending()) if (e.kind === 'ping') store.ack(e.id);
-    this.annotations = new Annotations(studioDirOf(options.root));
+    const studioDir = studioDirOf(options.root);
+    this.annotations = new Annotations(studioDir);
+    this.referenceQueue = new ReferenceQueue(studioDir, store.maxReferenceNumber);
+    this.referenceSets = new References(studioDir, {
+      ...(options.referenceDownload && { download: options.referenceDownload }),
+      protectedSets: () => {
+        const sets = new Set([...this.referenceQueue.pending.values()].map(({ set }) => set));
+        for (const { kind, payload } of store.pending()) {
+          if (kind === 'reference' && typeof payload.set === 'string') sets.add(payload.set);
+        }
+        return sets;
+      },
+      onReady: (ready) => {
+        try {
+          this.deliver(store.addEvent('references-ready', ready));
+          this.referencesReadyError = undefined;
+        } catch (error) {
+          this.referencesReadyError = `Cannot deliver references-ready: ${String(error)}`;
+        }
+        this.changed();
+      },
+    });
     for (const event of store.events) {
       if (event.kind === 'annotation' && typeof event.payload.id === 'number') {
         this.publishedPins.add(event.payload.id);
@@ -132,13 +166,13 @@ export class Bridge {
       onChange: (event) => {
         options.onIterationChange?.(this.reviewIteration());
         if (event) this.deliver(event);
-        this.flushAnnotations();
+        this.flushOwnerEvents();
         this.changed();
       },
     });
     for (const id of this.iterations.checkpoints.keys()) store.observeChatId(id);
     void this.iterations.resumed.then(() => {
-      this.flushAnnotations();
+      this.flushOwnerEvents();
       this.changed();
     });
   }
@@ -194,8 +228,8 @@ export class Bridge {
       return pin;
     });
     await this.resumeDelivery();
-    if (this.annotationError && !this.iterations.current) {
-      throw new ApiError('log', this.annotationError, 500);
+    if (this.ownerQueueError && !this.iterations.current) {
+      throw new ApiError('log', this.ownerQueueError, 500);
     }
     const request = pins.length
       ? pins.map((pin) => pin.comment).join('\n\n')
@@ -268,6 +302,12 @@ export class Bridge {
     return { id };
   }
 
+  references(args: Record<string, unknown>): { set: string } {
+    this.requireAgent();
+    fields(args, ['query', 'items']);
+    return { set: this.referenceSets.create(args.query, args.items).id };
+  }
+
   ack(id: unknown): Record<string, never> {
     if (!Number.isInteger(id)) throw new ApiError('invalid-argument', 'id must be an integer');
     if (!this.store.ack(id as number)) throw new ApiError('unknown-event', `no event ${id}`);
@@ -316,6 +356,13 @@ export class Bridge {
 
   // ---- calls of the page ----
 
+  referenceImage(set: string, item: string) {
+    if (!referenceSetId.test(set) || !referenceItemId.test(item)) {
+      throw new ApiError('invalid-argument', 'invalid reference set or item id');
+    }
+    return this.referenceSets.image(set, item);
+  }
+
   private requireAgent(): void {
     const state = this.agentState();
     if (state === 'none' || state === 'ended') {
@@ -362,9 +409,73 @@ export class Bridge {
   annotate(body: Record<string, unknown>): { id: number } {
     this.requireAgent();
     const pin = this.annotations.add(body);
-    this.flushAnnotations();
+    this.flushOwnerEvents();
     this.changed();
     return { id: pin.id };
+  }
+
+  async reference(body: Record<string, unknown>): Promise<{ id: number; queued?: true }> {
+    this.requireAgent();
+    fields(body, ['set', 'item', 'comment']);
+    const { set, item } = body;
+    if (
+      typeof set !== 'string' ||
+      typeof item !== 'string' ||
+      !referenceSetId.test(set) ||
+      !referenceItemId.test(item)
+    ) {
+      throw new ApiError('invalid-argument', 'invalid reference set or item id');
+    }
+    const stored = this.referenceSets.item(set, item);
+    if (!stored) throw new ApiError('unknown-reference', 'This reference no longer exists', 404);
+    const comment =
+      body.comment === undefined || body.comment === '' ? undefined : text(body.comment, 'comment');
+    const { title, app, platform, sourceUrl } = stored;
+    const current = this.iterations.current;
+    const record = this.referenceQueue.add({
+      set,
+      item,
+      title,
+      app,
+      platform,
+      sourceUrl,
+      image: this.referenceSets.imagePath(set, item) ?? null,
+      ...(comment === undefined ? {} : { comment }),
+    });
+    this.changed();
+
+    if (current?.outcome === 'ready' && current.checkpoint) {
+      const { id } = current.checkpoint;
+      let revision = this.referenceRevision;
+      if (revision?.id === id) {
+        revision.queued.push(record);
+      } else {
+        const queued = [record];
+        // Posts for the same card share a revision. A stale review can take the card
+        // back to working even when the revision returns an error.
+        const task = this.iterations
+          .reviseCheckpoint(current.id)
+          .then((result) => {
+            const revised = this.iterations.current;
+            if (
+              (result.ok && result.value.applied) ||
+              (!result.ok && revised?.id === current.id && revised.outcome === 'working')
+            ) {
+              this.flushOwnerEvents({ iteration: current.id, references: queued });
+            }
+          })
+          .finally(() => {
+            if (this.referenceRevision?.task === task) this.referenceRevision = undefined;
+          });
+        revision = this.referenceRevision = { id, queued, task };
+      }
+      await revision.task;
+    } else {
+      this.flushOwnerEvents();
+    }
+    return this.store.hasReferenceEvent(record.n)
+      ? { id: record.n }
+      : { id: record.n, queued: true };
   }
 
   async checkpointAnswer(body: Record<string, unknown>): Promise<{ applied: boolean }> {
@@ -463,24 +574,52 @@ export class Bridge {
 
   // ---- delivery ----
 
-  /** An annotation without an event in the journal is queued, including after a restart. */
-  private flushAnnotations(): void {
-    if (this.closed || !this.iterations.canReleaseAnnotations) return;
-    for (const pin of this.annotations.pins) {
-      if (this.publishedPins.has(pin.id)) continue;
+  private flushOwnerEvents(checkpoint?: {
+    iteration: number;
+    references: readonly QueuedReference[];
+  }): void {
+    if (this.closed || (!checkpoint && !this.iterations.canReleaseAnnotations)) return;
+    const pins = checkpoint
+      ? []
+      : this.annotations.pins.filter((pin) => !this.publishedPins.has(pin.id));
+    const references = checkpoint?.references ?? this.referenceQueue.pending.values();
+    // Older annotation logs have no timestamp. They predate references, and a stable sort
+    // preserves their pin order as well as putting annotations first on a timestamp tie.
+    const pending = [
+      ...pins.map(({ at, ...pin }) => ({ kind: 'annotation' as const, at: at ?? '', pin })),
+      ...Array.from(references, (record) => ({
+        kind: 'reference' as const,
+        at: record.at,
+        record,
+      })),
+    ].sort((a, b) => a.at.localeCompare(b.at));
+    let updated = false;
+    for (const entry of pending) {
       try {
-        const event = this.store.addEvent('annotation', { ...pin });
-        this.publishedPins.add(pin.id);
-        this.deliver(event);
+        if (entry.kind === 'annotation') {
+          const event = this.store.addEvent('annotation', { ...entry.pin });
+          this.publishedPins.add(entry.pin.id);
+          this.deliver(event);
+        } else {
+          const { type: _type, n, at: _at, ...payload } = entry.record;
+          if (!this.referenceQueue.pending.has(n)) continue;
+          if (!this.store.hasReferenceEvent(n)) {
+            this.deliver(this.store.addEvent('reference', payload, checkpoint?.iteration, n));
+          }
+          this.referenceQueue.markDelivered(n);
+        }
+        updated = true;
       } catch (error) {
-        this.annotationError = `Cannot deliver annotations: ${String(error)}`;
+        this.ownerQueueError = `Cannot deliver ${entry.kind}s: ${String(error)}`;
+        this.changed();
         return;
       }
     }
-    if (this.annotationError) {
-      this.annotationError = undefined;
-      this.changed();
+    if (!checkpoint && this.ownerQueueError) {
+      this.ownerQueueError = undefined;
+      updated = true;
     }
+    if (updated) this.changed();
   }
 
   private async resumeDelivery(): Promise<void> {
@@ -488,7 +627,7 @@ export class Bridge {
     if (this.iterations.error?.code === 'log' || this.iterations.current?.outcome === 'accepting') {
       await this.iterations.resume();
     }
-    this.flushAnnotations();
+    this.flushOwnerEvents();
   }
 
   private schedulePing(): void {
@@ -573,7 +712,8 @@ export class Bridge {
     else if (branch === null) warnings.push('HEAD is detached.');
     if (!changes.ok) warnings.push(changes.error.message);
     if (this.iterations.warning) warnings.push(this.iterations.warning);
-    if (this.annotationError) warnings.push(this.annotationError);
+    if (this.ownerQueueError) warnings.push(this.ownerQueueError);
+    if (this.referencesReadyError) warnings.push(this.referencesReadyError);
     const checked = this.iterations.current;
     const baseline =
       checked &&
@@ -645,6 +785,9 @@ export class Bridge {
       });
     }
     chat.sort((left, right) => left.n - right.n);
+    const queuedItems = new Set(
+      Array.from(this.referenceQueue.pending.values(), ({ set, item }) => `${set}/${item}`),
+    );
     return {
       product: product(),
       branch,
@@ -652,8 +795,23 @@ export class Bridge {
       agent: { state: this.agentState(), mode: this.options.mode },
       delivery: this.delivery,
       findings: this.options.findings?.() ?? { snapshot: null, outdated: false, findings: [] },
+      references: this.referenceSets.list().map(({ id: set, query, at, items }) => ({
+        id: set,
+        query,
+        at,
+        items: items.map(({ id, title, app, platform, sourceUrl, image, error }) => ({
+          id,
+          title,
+          app,
+          platform,
+          sourceUrl,
+          image: image === null ? null : `/api/references/${set}/${id}/image`,
+          error,
+          queued: queuedItems.has(`${set}/${id}`),
+        })),
+      })),
       chat,
-      annotations: this.annotations.pins.map((pin) => ({
+      annotations: this.annotations.pins.map(({ at: _at, ...pin }) => ({
         ...pin,
         queued: !this.publishedPins.has(pin.id),
         iteration: membership.get(pin.id) ?? null,
@@ -753,6 +911,7 @@ export class Bridge {
     this.pageStreams.clear();
     await Promise.allSettled([
       this.iterations.close(),
+      this.referenceSets.close(),
       this.writing,
       this.publishing,
       ...this.reads,

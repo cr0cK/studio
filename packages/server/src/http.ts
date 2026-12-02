@@ -244,6 +244,7 @@ export function createHandler(o: HttpOptions) {
     }
     if (isApi) {
       type Route = { method: 'GET' | 'POST'; run: () => Promise<void> | void; ownerOnly?: boolean };
+      const referenceImage = /^\/api\/references\/([^/]*)\/([^/]*)\/image$/.exec(pathname);
       const post = (
         call: (body: Record<string, unknown>) => unknown,
         ownerOnly = false,
@@ -254,6 +255,17 @@ export function createHandler(o: HttpOptions) {
       });
       const routes: Record<string, Route> = {
         '/api/model': { method: 'GET', run: () => json(res, 200, canvas.snapshot()) },
+        ...(referenceImage && {
+          [pathname]: {
+            method: 'GET',
+            run: () => {
+              const [, set = '', item = ''] = referenceImage;
+              const image = bridge.referenceImage(set, item);
+              if (!image) throw new ApiError('not-found', 'Reference image not found', 404);
+              send(res, 200, image.data, image.type);
+            },
+          },
+        }),
         '/api/iteration/review': {
           method: 'GET',
           run: async () => {
@@ -303,6 +315,7 @@ export function createHandler(o: HttpOptions) {
           run: async () => json(res, 200, bridge.answer(await readJson(req))),
         },
         '/api/annotate': post((body) => bridge.annotate(body), true),
+        '/api/reference': post((body) => bridge.reference(body), true),
         '/api/checkpoint-answer': post((body) => bridge.checkpointAnswer(body), true),
         ...Object.fromEntries(
           decisions.map((action) => [
@@ -343,6 +356,7 @@ export function createHandler(o: HttpOptions) {
         '/agent/failed': post((body) => bridge.failed(body)),
         '/agent/activity': post((body) => bridge.activity(body)),
         '/agent/checkpoint': post((body) => bridge.checkpoint(body)),
+        '/agent/references': post((body) => bridge.references(body)),
         '/agent/render': post((body) => o.tools.render(body)),
         '/agent/check': post((body) => o.tools.check(body)),
         '/agent/impact': post((body) => o.tools.impact(body)),

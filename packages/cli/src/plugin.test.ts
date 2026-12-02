@@ -2,12 +2,40 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
+import { z } from 'zod';
 import { HELP } from './index.js';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
 const WORKERS = ['tokens', 'entities', 'kit', 'layout', 'page'];
 const WORKER_TOOLS = ['activity', 'render', 'check', 'impact', 'entities', 'archetypes'];
+
+const referenceExample = z.object({
+  from: z.record(z.string(), z.unknown()),
+  item: z.strictObject({
+    title: z.string().trim().min(1).max(300),
+    app: z.string().max(200),
+    platform: z.string().optional(),
+    imageUrl: z.url().max(4096).optional(),
+    sourceUrl: z.url({ protocol: /^https$/ }).max(4096),
+  }),
+});
+
+function isDeepSubset(excerpt: unknown, recorded: unknown): boolean {
+  if (Array.isArray(excerpt)) {
+    return (
+      Array.isArray(recorded) &&
+      excerpt.length <= recorded.length &&
+      excerpt.every((value, i) => isDeepSubset(value, recorded[i]))
+    );
+  }
+  if (excerpt === null || typeof excerpt !== 'object') return excerpt === recorded;
+  if (recorded === null || typeof recorded !== 'object' || Array.isArray(recorded)) return false;
+  const fields = recorded as Record<string, unknown>;
+  return Object.entries(excerpt).every(
+    ([key, value]) => Object.hasOwn(fields, key) && isDeepSubset(value, fields[key]),
+  );
+}
 
 function frontMatter(text: string): Record<string, string> {
   const m = /^---\n([\s\S]*?)\n---\n/.exec(text);
@@ -71,6 +99,39 @@ describe('the studio plugin (FND §8)', () => {
   test('the art director skill names every worker and the critic', () => {
     expect(frontMatter(skill).name).toBe('direct');
     for (const n of [...WORKERS, 'visual-critic']) expect(skill).toContain(`studio:${n}`);
+  });
+
+  test('the art director skill names the Mobbin tools and studio references protocol', () => {
+    for (const name of [
+      '`mcp__mobbin__search_screens`',
+      '`mcp__mobbin__search_flows`',
+      '`mcp__mobbin__search_sections`',
+      '`references(query, items)`',
+      '`references-ready`',
+      '`reference`',
+      'No references found for',
+    ]) {
+      expect(skill).toContain(name);
+    }
+  });
+
+  test('all three Mobbin examples use recorded payloads and valid references items', () => {
+    const kinds = ['screens', 'flows', 'sections'] as const;
+    const examples = Array.from(skill.matchAll(/^ {2}```json\n([\s\S]*?)^ {2}```$/gm), (match) =>
+      referenceExample.parse(JSON.parse(match[1] ?? '')),
+    );
+    expect(examples).toHaveLength(kinds.length);
+    for (const [index, kind] of kinds.entries()) {
+      const fixture = JSON.parse(
+        readFileSync(join(ROOT, 'packages/server/fixtures/mobbin', `search_${kind}.json`), 'utf8'),
+      ) as Record<typeof kind, unknown[]>;
+      const example = examples[index];
+      expect(example?.from, kind).not.toEqual({});
+      expect(
+        fixture[kind].some((entry) => isDeepSubset(example?.from, entry)),
+        kind,
+      ).toBe(true);
+    }
   });
 
   test('every studio command and flag the instructions use exists in the CLI', () => {

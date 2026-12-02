@@ -8,12 +8,23 @@ import { Drawing, frameIds, PreviewDrawing, SIZES, type Size, type Theme } from 
 import { useStudio } from './design';
 import { type FindingControls, FindingsPanel, type Preview } from './Findings';
 import { DirtyDesignCard, IterationCard } from './Iteration';
+import { References } from './References';
 import { useReview } from './review';
 
 export const TABS = ['Pages', 'Kit', 'Layout'] as const;
-const PANELS = ['Chat', 'Activity', 'Findings'] as const;
+const PANELS = ['Chat', 'References', 'Activity', 'Findings'] as const;
 const NO_PINS: readonly Annotation[] = [];
 export type Tab = (typeof TABS)[number];
+
+export function panelAfterKey(panel: (typeof PANELS)[number], key: string) {
+  if (key === 'Home') return PANELS[0];
+  if (key === 'End') return PANELS.at(-1);
+  const delta = key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0;
+  if (delta) return PANELS[(PANELS.indexOf(panel) + delta + PANELS.length) % PANELS.length];
+}
+
+const NO_DIRECTOR = 'No art director session';
+const DIRECTOR_ENDED = 'The art director session ended. Run studio up again.';
 
 /** The banners of LIV §1, §3.8 and §4, from what the server and the stream say. */
 export function banners(snapshot: Snapshot | undefined, connected: boolean): string[] {
@@ -21,10 +32,8 @@ export function banners(snapshot: Snapshot | undefined, connected: boolean): str
   if (!connected) out.push('Reconnecting…');
   if (!snapshot) return out;
   out.push(...snapshot.warnings);
-  if (snapshot.agent.state === 'none') out.push('No art director session');
-  if (snapshot.agent.state === 'ended') {
-    out.push('The art director session ended. Run studio up again.');
-  }
+  if (snapshot.agent.state === 'none') out.push(NO_DIRECTOR);
+  if (snapshot.agent.state === 'ended') out.push(DIRECTOR_ENDED);
   if (snapshot.delivery === 'failing') {
     out.push('The art director does not receive events: restart with studio up --inbox');
   }
@@ -108,7 +117,7 @@ export function App() {
   const [size, setSize] = useState<Size>('1280');
   const [theme, setTheme] = useState<Theme>('light');
   const [extra, setExtra] = useState('');
-  const { snapshot, connected, design } = useStudio();
+  const { snapshot, connected, design, reloadSnapshot } = useStudio();
   const model = design?.model;
   const tree = model?.tree;
   const states = tree?.features.flatMap(({ pages }) => pages.flatMap(({ states }) => states)) ?? [];
@@ -187,7 +196,14 @@ export function App() {
   const errors = model?.errors ?? [];
   const revision = selected && design ? Math.max(design.all, design.items.get(selected) ?? 0) : 0;
   const agent = snapshot?.agent.state;
-  const chatOff = !connected || agent === 'none' || agent === 'ended' || agent === undefined;
+  const chatOffReason = !connected
+    ? 'Reconnecting…'
+    : agent === 'ended'
+      ? DIRECTOR_ENDED
+      : agent === 'none' || agent === undefined
+        ? NO_DIRECTOR
+        : undefined;
+  const chatOff = chatOffReason !== undefined;
   const answers = useAnswers(chatOff);
   const [unattached, setUnattached] = useState<ReadonlySet<number>>(new Set());
   const reportPins = useCallback((resolved: readonly number[], orphaned: readonly number[]) => {
@@ -448,7 +464,7 @@ export function App() {
         </section>
         <aside className="right-panel">
           <div className="panel-tabs" role="tablist" aria-label="Studio panels">
-            {PANELS.map((name, index) => (
+            {PANELS.map((name) => (
               <button
                 id={`tab-${name}`}
                 key={name}
@@ -459,15 +475,7 @@ export function App() {
                 tabIndex={panel === name ? 0 : -1}
                 onClick={() => setPanel(name)}
                 onKeyDown={(event) => {
-                  const delta = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-                  const next =
-                    event.key === 'Home'
-                      ? PANELS[0]
-                      : event.key === 'End'
-                        ? PANELS.at(-1)
-                        : delta
-                          ? PANELS[(index + delta + PANELS.length) % PANELS.length]
-                          : undefined;
+                  const next = panelAfterKey(name, event.key);
                   if (!next) return;
                   event.preventDefault();
                   setPanel(next);
@@ -497,6 +505,20 @@ export function App() {
               openDirection={(href, label) =>
                 openPreview({ href, title: label, width: 1280, height: 800 })
               }
+            />
+          </div>
+          <div
+            id="panel-References"
+            className="panel-body"
+            role="tabpanel"
+            aria-labelledby="tab-References"
+            hidden={panel !== 'References'}
+          >
+            <References
+              sets={snapshot?.references}
+              disabledReason={chatOffReason}
+              onStarted={() => setPanel('Chat')}
+              reloadSnapshot={reloadSnapshot}
             />
           </div>
           <div
