@@ -611,7 +611,7 @@ test('iteration drawings carry the immutable before and after trees for the curr
 });
 
 test.each(['accept', 'refuse', 'abandon'])(
-  'closes both review workers after %s while the studio stays open',
+  'closes both review workers and returns 409 for a pending drawing after %s',
   async (action) => {
     const root = committedDemo();
     const { get, studio } = await open(root, { agent: true, mode: 'inbox' });
@@ -630,22 +630,31 @@ test.each(['accept', 'refuse', 'abandon'])(
     });
     expect(done.status, done.body).toBe(200);
     const { snapshot } = JSON.parse((await get('/api/state')).body).iteration;
+    const draw = (side: string) =>
+      get(`/draw/iteration/${iteration}/${side}/state%3AOVERVIEW?snapshot=${snapshot}`);
 
     const render = vi.spyOn(KitWorker.prototype, 'render');
     const close = vi.spyOn(KitWorker.prototype, 'close');
+    const startWorker = KitWorker.prototype.start;
+    const startRender = vi.spyOn(KitWorker.prototype, 'start');
+    let resume: () => void = () => undefined;
+    const paused = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    let pending: Promise<Reply> | undefined;
     try {
-      await Promise.all(
-        ['before', 'after'].map((side) =>
-          check(
-            get(`/draw/iteration/${iteration}/${side}/state%3AOVERVIEW?snapshot=${snapshot}`),
-            200,
-          ),
-        ),
-      );
+      await Promise.all([check(draw('before'), 200), check(draw('after'), 200)]);
       const workers = [...new Set(render.mock.contexts)];
       expect(workers).toHaveLength(2);
       const closedWorkers = () => workers.filter((worker) => close.mock.contexts.includes(worker));
       expect(closedWorkers()).toHaveLength(0);
+
+      startRender.mockClear().mockImplementationOnce(async function (this: KitWorker) {
+        await paused;
+        return startWorker.call(this);
+      });
+      pending = draw('after');
+      await expect.poll(() => startRender.mock.calls.length).toBe(1);
       if (action === 'abandon') studio.agentEnded();
       const result = await postJson(studio.port, `/api/iteration/${action}`, owner(studio), {
         iteration,
@@ -654,8 +663,13 @@ test.each(['accept', 'refuse', 'abandon'])(
       expect(result.status, result.body).toBe(200);
       expect(JSON.parse(result.body)).toEqual({ applied: true });
       await expect.poll(() => closedWorkers().length).toBe(2);
+      resume();
+      expect(await check(pending, 409)).toContain('The review changed');
       expect((await get('/api/state')).status).toBe(200);
     } finally {
+      resume();
+      await pending?.catch(() => undefined);
+      startRender.mockRestore();
       render.mockRestore();
       close.mockRestore();
     }

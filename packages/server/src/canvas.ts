@@ -532,6 +532,7 @@ export class Canvas {
     item: string,
     url: URL,
   ): Promise<Drawing> {
+    let renderReview: Review | undefined;
     try {
       const { designs, review } = await this.reviewDesigns(record);
       const { model, fonts, snapshot, error } = designs[side];
@@ -567,6 +568,7 @@ export class Canvas {
       // The extracted files have been read into memory. The worker needs only those bytes.
       if (this.closed || this.review !== review) return { status: 409, html: 'The review changed' };
       design.worker ??= new KitWorker(design.files, fonts, 10_000);
+      renderReview = review;
       const { html } = await design.worker.render({
         ...job,
         viewport,
@@ -589,6 +591,9 @@ export class Canvas {
       });
       return { status: 200, html: reviewDocument(html, snapshot) };
     } catch (error) {
+      if (renderReview && this.review !== renderReview) {
+        return { status: 409, html: 'The review changed' };
+      }
       return { status: 500, html: `Could not draw: ${describeThrown(error)}` };
     }
   }
