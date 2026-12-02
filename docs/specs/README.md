@@ -31,3 +31,4 @@ tracking issue. -->
 - `LIV` (2026-12-02): the studio page: server, canvas, annotations, iterations, history, and the
   agent bridge; #4.
 - `HOF` (2026-12-02): the handoff bundle, tokens for Flutter and Swift, references, and visual comparison; tracking issue to come.
+- `HOF` (2026-12-02): the handoff bundle, tokens for Flutter and Swift, references, and visual comparison; #6.
