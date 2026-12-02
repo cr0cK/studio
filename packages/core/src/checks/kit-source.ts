@@ -278,7 +278,7 @@ function isDestructiveSelector(selector: string): boolean {
     let variant = false;
     // Attribute selectors first: a quoted value never counts as a class or a nested attribute.
     const rest = alt.replace(
-      /\[\s*([\w-]+)\s*(?:([~|^$*]?=)\s*("[^"]*"|'[^']*'|[^\]\s]*)\s*[is]?)?\s*\]/gi,
+      /\[\s*([\w-]+)\s*(?:([~|^$*]?=)\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\]\s]*)\s*[is]?)?\s*\]/gi,
       (_m, name: string, op?: string, value?: string) => {
         const bare = (value ?? '').replace(/^["']|["']$/g, '').toLowerCase();
         if (
@@ -292,7 +292,28 @@ function isDestructiveSelector(selector: string): boolean {
     );
     return variant || /\.[\w-]*destructive(?![\w-])/i.test(rest);
   };
-  return positive.split(',').every(variantSelector);
+  // Split on commas outside brackets and quotes.
+  const alts: string[] = [];
+  let cur = '';
+  let depth = 0;
+  let quote = '';
+  for (let i = 0; i < positive.length; i++) {
+    const ch = positive.charAt(i);
+    if (quote) {
+      if (ch === '\\') cur += positive.charAt(i++);
+      else if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '[') depth++;
+    else if (ch === ']') depth = Math.max(0, depth - 1);
+    else if (ch === ',' && depth === 0) {
+      alts.push(cur);
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  alts.push(cur);
+  return alts.every(variantSelector);
 }
 
 const STATUS_VAR = /^--color-(?:on-)?(?:danger|warning|success|info)(?:-[a-z0-9-]+)?$/;

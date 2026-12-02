@@ -1065,6 +1065,8 @@ describe('review regressions, round 3', () => {
     only(add('.list-item--destructiveness'), 'status-role-scope');
     only(add(`.list-item[title='[data-variant="destructive"]']`), 'status-role-scope');
     expect(run(add('.list-item[data-variant~="destructive"]'))).toEqual([]);
+    expect(run(add('.list-item[data-variant="destructive"][title="a,b"]'))).toEqual([]);
+    only(add('.list-item[title="x\\" .destructive"]'), 'status-role-scope');
   });
 
   test('asset: line breaks inside svg attribute values', () => {

@@ -77,11 +77,11 @@ export function writeFileReplacing(path: string, content: string): void {
     // a new file keeps the default mode
   }
   // `wx` throws before creating anything when the name is taken, so a colliding file is never removed.
-  const fd = openSync(temp, 'wx');
+  const fd = openSync(temp, 'wx', 0o600);
   try {
     try {
       writeFileSync(fd, content);
-      if (mode !== undefined) fchmodSync(fd, mode);
+      fchmodSync(fd, mode ?? 0o666 & ~process.umask());
     } finally {
       closeSync(fd);
     }
