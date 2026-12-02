@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { KitWorker } from '@studio/critic';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { Snapshot } from './bridge.js';
+import { History } from './history.js';
 import * as historyGit from './history-git.js';
 import * as iterationGit from './iteration-git.js';
 import type { IterationRecord } from './iterations.js';
@@ -419,6 +420,42 @@ test('serves historical fonts for the requested side and enforces authentication
   }
 });
 
+test('rejects invalid history font parameters and unlisted commits', async () => {
+  const root = demo();
+  const listed = commit(root, 'design: baseline');
+  writeFileSync(join(root, 'design/note.txt'), 'ordinary update');
+  const unlisted = commit(root, 'ordinary update');
+  const { get } = await open(root);
+  const font = (overrides: Record<string, string>) =>
+    get(
+      `/api/design-font?${new URLSearchParams({
+        commit: listed,
+        side: 'after',
+        path: 'nested/font.woff2',
+        ...overrides,
+      })}`,
+    );
+
+  for (const parameters of [
+    { iteration: '1' },
+    { side: 'during' },
+    ...[
+      'nested//font.woff2',
+      'nested/./font.woff2',
+      'nested/../font.woff2',
+      'nested\\font.woff2',
+      'nested/\u0001font.woff2',
+    ].map((path) => ({ path })),
+  ]) {
+    expect(await json(font(parameters), 400)).toMatchObject({
+      error: { code: 'invalid-argument' },
+    });
+  }
+  expect(await json(font({ commit: unlisted }), 404)).toMatchObject({
+    error: { code: 'unknown-commit' },
+  });
+});
+
 test('undo creates one revert, publishes its HEAD, and offers no undo on the revert', async () => {
   const root = demo();
   const first = commit(root, 'design: baseline');
@@ -620,4 +657,52 @@ test('evicts the least recently used design, including its worker and its extrac
   expect(readdirSync(join(root, HISTORY)).sort()).toEqual(
     commits.filter((sha) => sha !== second).sort(),
   );
+});
+
+test('evicts a design whose worker close throws and reports the error at shutdown', async () => {
+  const root = demo();
+  const first = commit(root, 'design: baseline');
+  const later = [];
+  for (let i = 1; i <= 8; i++) {
+    writeFileSync(join(root, 'design/note.txt'), String(i));
+    later.push(commit(root, `design: note ${i}`));
+  }
+  const newest = later.pop() ?? '';
+  const history = new History(root);
+  const failure = new Error('worker close failed');
+  const closeWorker = KitWorker.prototype.close;
+  const close = vi.spyOn(KitWorker.prototype, 'close').mockImplementationOnce(function (
+    this: KitWorker,
+  ) {
+    closeWorker.call(this);
+    throw failure;
+  });
+  const draw = () =>
+    history.draw(
+      first,
+      'after',
+      'state:OVERVIEW',
+      new URL('http://localhost/?viewport=375&theme=dark'),
+      new AbortController().signal,
+    );
+  const font = (sha: string) => history.font(sha, 'after', 'missing.woff2');
+  const dir = join(root, HISTORY);
+  try {
+    expect(await draw()).toMatchObject({ status: 200 });
+    for (const sha of later) await font(sha);
+
+    await expect(Promise.all([font(newest), font(newest)])).resolves.toEqual([
+      undefined,
+      undefined,
+    ]);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(existsSync(join(dir, first))).toBe(false);
+    expect(await draw()).toMatchObject({ status: 200 });
+    expect(existsSync(join(dir, first, '.complete'))).toBe(true);
+
+    await expect(history.close()).rejects.toBe(failure);
+    expect(existsSync(dir)).toBe(false);
+  } finally {
+    await history.close().catch(() => undefined);
+  }
 });

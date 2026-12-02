@@ -1,7 +1,9 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 
 export interface GitError {
   code:
@@ -36,6 +38,7 @@ export interface AcceptIntent extends GitHead {
 
 export interface GitOptions {
   signal?: AbortSignal;
+  undoTimeoutMs?: number;
 }
 
 export const changedSinceReview: GitError = {
@@ -70,6 +73,110 @@ export async function result<T>(operation: () => Promise<T>): Promise<GitResult<
   }
 }
 
+const exec = promisify(execFile);
+
+async function waitForKilledGroup(pid: number): Promise<void> {
+  for (;;) {
+    try {
+      process.kill(-pid, 0);
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return;
+      throw error;
+    }
+    // Close waits for inherited pipes, but a hook can redirect them. Orphaned zombies
+    // may still occupy the group until their new parent reaps them.
+    const { stdout } = await exec('ps', ['-ax', '-o', 'pgid=', '-o', 'stat=']);
+    const live = stdout
+      .trim()
+      .split('\n')
+      .some((line) => {
+        const [group, state] = line.trim().split(/\s+/);
+        return group === String(pid) && !state?.startsWith('Z');
+      });
+    if (!live) return;
+    await delay(10);
+  }
+}
+
+function undoGit(
+  root: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  options: GitOptions & { maxBuffer?: number },
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const { signal, undoTimeoutMs = 60_000, maxBuffer = 1024 * 1024 } = options;
+    const command = `git ${args[0]}`;
+    if (signal?.aborted) {
+      reject(new GitFailure({ code: 'git', message: `${command} was aborted` }));
+      return;
+    }
+    const group = process.platform !== 'win32';
+    const child = spawn('git', ['-c', 'core.fsmonitor=false', ...args], {
+      cwd: root,
+      env,
+      detached: group,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stopped: string | undefined;
+    let spawnError: Error | undefined;
+    const stop = (message: string) => {
+      if (stopped) return;
+      stopped = message;
+      if (child.pid === undefined) return;
+      try {
+        if (group) process.kill(-child.pid, 'SIGKILL');
+        else child.kill('SIGKILL');
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) {
+          spawnError = error instanceof Error ? error : new Error(String(error));
+        }
+      }
+    };
+    const timer = setTimeout(() => stop(`${command} timed out`), undoTimeoutMs);
+    const abort = () => stop(`${command} was aborted`);
+    signal?.addEventListener('abort', abort, { once: true });
+    const collect = (stream: typeof child.stdout) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      stream.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > maxBuffer) stop(`${command} exceeded its output limit`);
+        else chunks.push(chunk);
+      });
+      return () => Buffer.concat(chunks).toString('utf8');
+    };
+    const stdout = collect(child.stdout);
+    const stderr = collect(child.stderr);
+    child.once('error', (error) => {
+      spawnError = error;
+    });
+    child.once('close', (exit) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      const groupClosed =
+        stopped && group && child.pid !== undefined
+          ? waitForKilledGroup(child.pid)
+          : Promise.resolve();
+      groupClosed.then(() => {
+        if (exit === 0 && !stopped && !spawnError) {
+          resolve(stdout());
+          return;
+        }
+        const detail =
+          stopped ??
+          (stderr().trim() || stdout().trim() || spawnError?.message || `${command} failed`);
+        reject(
+          new GitFailure(
+            { code: 'git', message: detail.replace(/\s*\r?\n\s*/g, ' ') },
+            exit ?? undefined,
+          ),
+        );
+      }, reject);
+    });
+  });
+}
+
 export function git(
   root: string,
   args: string[],
@@ -83,22 +190,18 @@ export function git(
   if (options.undo) {
     env.GIT_EDITOR = 'true';
     env.GIT_TERMINAL_PROMPT = '0';
+    return undoGit(root, args, env, options);
   }
   return new Promise((resolve, reject) => {
     let output: string;
     let failure: GitFailure | undefined;
     const child = execFile(
       'git',
-      [
-        ...(options.undo ? [] : ['-c', `core.hooksPath=${devNull}`]),
-        '-c',
-        'core.fsmonitor=false',
-        ...args,
-      ],
+      ['-c', `core.hooksPath=${devNull}`, '-c', 'core.fsmonitor=false', ...args],
       {
         cwd: root,
         env,
-        timeout: options.undo ? 60_000 : 30_000,
+        timeout: 30_000,
         ...(options.maxBuffer !== undefined && { maxBuffer: options.maxBuffer }),
         killSignal: 'SIGKILL',
         ...(options.signal && { signal: options.signal }),
@@ -108,13 +211,11 @@ export function git(
           output = stdout;
           return;
         }
-        const detail = stderr.trim() || (options.undo && stdout.trim()) || error.message;
+        const detail = stderr.trim() || error.message;
         failure = new GitFailure(
           {
             code: 'git',
-            message: options.undo
-              ? detail.replace(/\s*\r?\n\s*/g, ' ')
-              : `git ${args[0]}: ${detail}`,
+            message: `git ${args[0]}: ${detail}`,
           },
           typeof error.code === 'number' ? error.code : undefined,
         );

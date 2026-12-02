@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, expect, test } from 'vitest';
+import { setTimeout as delay } from 'node:timers/promises';
+import { afterEach, expect, test, vi } from 'vitest';
 import { commitFiles, listDesignCommits, undoAvailability, undoCommit } from './history-git.js';
-import type { GitResult } from './iteration-git.js';
+import * as iterationGit from './iteration-git.js';
 import { cleanup, git, iterationRepo } from './test-support.js';
 
 const idle = { iterationOpen: false };
@@ -15,7 +16,7 @@ const notOffered = {
   error: { code: 'not-undoable', message: 'Undo is not offered on this commit.' },
 };
 
-function value<T>(result: GitResult<T>): T {
+function value<T>(result: iterationGit.GitResult<T>): T {
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
 }
@@ -42,7 +43,10 @@ function hook(root: string, path: string, body: string): void {
   writeFileSync(join(root, path), `#!/bin/sh\n${body}\n`, { mode: 0o700 });
 }
 
-afterEach(cleanup);
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await cleanup();
+});
 
 test('lists design changes and reverts newest first, with parent hashes and committer dates', async () => {
   const root = iterationRepo();
@@ -161,6 +165,33 @@ test.each(['REVERT_HEAD', 'sequencer'])(
   },
 );
 
+test.each(['design/section/item.json', 'design/section'])(
+  'disables Undo when a deleted path collides with ignored file %s',
+  async (collision) => {
+    const root = iterationRepo();
+    const file = 'design/section/item.json';
+    mkdirSync(join(root, 'design/section'));
+    commit(root, 'add a design file', { [file]: 'original\n' });
+    git(root, 'rm', '--', file);
+    const target = commit(root, 'design: delete a file', {});
+    writeFileSync(join(root, '.git/info/exclude'), `${collision}\n`);
+    if (collision === file) mkdirSync(join(root, 'design/section'), { recursive: true });
+    const bytes = Buffer.from([0, 0xff, 10]);
+    writeFileSync(join(root, collision), bytes);
+    const before = checkout(root);
+    expect(before.status).toBe('');
+    const reason = 'Remove the ignored files under design/ that this commit touches first.';
+
+    expect(value(await undoAvailability(root, target, idle))).toEqual({ enabled: false, reason });
+    expect(await undoCommit(root, target, idle)).toEqual({
+      ok: false,
+      error: { code: 'undo-unavailable', message: reason },
+    });
+    expect(readFileSync(join(root, collision))).toEqual(bytes);
+    expect(checkout(root)).toEqual(before);
+  },
+);
+
 test('undoes a design change with one Git-authored revert and runs the configured hook', async () => {
   const root = iterationRepo();
   const target = commit(root, 'design: adjust layout', { 'design/keep.txt': 'layout' });
@@ -193,6 +224,69 @@ test('restores the checkout after a native hook refuses', async () => {
   });
   expect(readFileSync(join(root, '.git/hook-marker'), 'utf8')).toBe('called\n');
   expect(checkout(root)).toEqual(before);
+});
+
+test('preserves a working-tree edit on top of a failed revert’s staged change', async () => {
+  const root = iterationRepo();
+  const target = commit(root, 'design: change', { 'design/keep.txt': 'changed\n' });
+  hook(root, '.git/hooks/prepare-commit-msg', 'echo added by hook >> design/keep.txt\nexit 1');
+  const before = checkout(root);
+
+  expect(await undoCommit(root, target, idle)).toMatchObject({
+    ok: false,
+    error: {
+      code: 'undo-unsafe',
+      message: 'Undo failed and the checkout is not as it was; run git status.',
+    },
+  });
+  expect(checkout(root)).toMatchObject({
+    head: before.head,
+    status: 'MM design/keep.txt',
+    content: 'baseline\nadded by hook\n',
+  });
+});
+
+test('preserves a working-tree edit made just before Git starts the revert', async () => {
+  const root = iterationRepo();
+  const target = commit(root, 'design: change', { 'design/keep.txt': 'changed\n' });
+  const before = checkout(root);
+  const run = iterationGit.git;
+  const edit = 'a concurrent edit\n';
+  vi.spyOn(iterationGit, 'git').mockImplementation((cwd, args, options, index) => {
+    if (args[0] === 'revert' && args[1] === '--no-edit') {
+      writeFileSync(join(root, 'design/keep.txt'), edit);
+    }
+    return run(cwd, args, options, index);
+  });
+
+  expect(await undoCommit(root, target, idle)).toMatchObject({
+    ok: false,
+    error: { code: 'undo-unsafe' },
+  });
+  expect(checkout(root)).toEqual({ ...before, status: 'M design/keep.txt', content: edit });
+});
+
+test('kills a timed-out revert’s hook before it can write again', async () => {
+  const root = iterationRepo();
+  const target = commit(root, 'design: change', { 'design/keep.txt': 'changed\n' });
+  hook(
+    root,
+    '.git/hooks/prepare-commit-msg',
+    'exec >/dev/null 2>&1\necho started > .git/hook-started\nsleep 2\necho late > .git/hook-marker',
+  );
+  const start = performance.now();
+  const undone = await undoCommit(root, target, idle, { undoTimeoutMs: 500 });
+  expect(performance.now() - start).toBeLessThan(1800);
+  expect(readFileSync(join(root, '.git/hook-started'), 'utf8')).toBe('started\n');
+  expect(undone.ok).toBe(false);
+  if (!undone.ok && undone.error.code === 'git') {
+    expect(undone.error.message).toBe('git revert timed out');
+  } else {
+    expect(undone).toMatchObject({ error: { code: 'undo-unsafe' } });
+  }
+  expect(git(root, 'rev-parse', 'HEAD')).toBe(target);
+  await delay(2100);
+  expect(existsSync(join(root, '.git/hook-marker'))).toBe(false);
 });
 
 test('removes a re-created file from the index and working tree after a hook refuses', async () => {

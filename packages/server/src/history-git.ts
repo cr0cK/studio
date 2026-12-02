@@ -109,6 +109,51 @@ async function checkoutClean(root: string, options: GitOptions): Promise<boolean
   return status === '' && !revertHead && !sequencer;
 }
 
+async function hasIgnoredCollision(
+  root: string,
+  paths: string[],
+  options: GitOptions,
+): Promise<boolean> {
+  const prefixes = new Set<string>();
+  for (const path of paths) {
+    for (let slash = path.indexOf('/'); slash !== -1; slash = path.indexOf('/', slash + 1)) {
+      prefixes.add(path.slice(0, slash));
+    }
+  }
+  const blockingPrefixes = await Promise.all(
+    [...prefixes].map(async (prefix) => {
+      try {
+        return (await lstat(resolve(root, prefix))).isDirectory() ? [] : [prefix];
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          'code' in error &&
+          (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+        )
+          return [];
+        throw error;
+      }
+    }),
+  );
+  // Directory prefixes as pathspecs would also match unrelated ignored files inside them.
+  const ignored = await git(
+    root,
+    [
+      '--literal-pathspecs',
+      'ls-files',
+      '-z',
+      '--others',
+      '--ignored',
+      '--exclude-standard',
+      '--',
+      ...paths,
+      ...blockingPrefixes.flat(),
+    ],
+    options,
+  );
+  return ignored !== '';
+}
+
 async function assessUndo(
   root: string,
   commit: string,
@@ -130,6 +175,12 @@ async function assessUndo(
     return { enabled: false, reason: 'This commit changes files outside design/.' };
   }
   if (!(await checkoutClean(root, options))) return { enabled: false, reason: dirtyReason };
+  if (await hasIgnoredCollision(root, paths, options)) {
+    return {
+      enabled: false,
+      reason: 'Remove the ignored files under design/ that this commit touches first.',
+    };
+  }
   return { enabled: true, paths };
 }
 
@@ -158,18 +209,27 @@ async function requireSameHead(
 }
 
 async function restorablePaths(root: string, paths: string[]): Promise<string[]> {
-  const output = await git(
-    root,
-    ['--literal-pathspecs', 'ls-files', '-z', '--with-tree=HEAD', '--', ...paths],
-    {},
-  );
-  const entries = new Set(output.split('\0').filter(Boolean));
-  const changed = new Set(paths);
-  const unrelated = [...entries].filter((path) => !changed.has(path));
+  const list = async (args: string[]) =>
+    (await git(root, ['--literal-pathspecs', ...args, '-z', '--', ...paths], {}))
+      .split('\0')
+      .filter(Boolean);
+  const diff = ['diff', '--name-only', '--no-renames', '--no-ext-diff'];
+  const [staged, unstaged, untracked, entries] = await Promise.all([
+    list([...diff, '--cached', '--diff-filter=ACDMT']),
+    list(diff),
+    list(['ls-files', '--others']),
+    list(['ls-files', '--with-tree=HEAD']),
+  ]);
+  const stagedPaths = new Set(staged);
+  const worktreeChanges = new Set([...unstaged, ...untracked]);
+  // Only a staged inverse with no working-tree edit can be residue of the failed revert.
+  const candidates = paths.filter((path) => stagedPaths.has(path) && !worktreeChanges.has(path));
   // Even a literal pathspec can match descendants if a former file is now a directory.
-  return paths.filter(
-    (path) => entries.has(path) && !unrelated.some((entry) => entry.startsWith(`${path}/`)),
+  const candidatePaths = new Set(candidates);
+  const protectedPaths = [...entries, ...worktreeChanges].filter(
+    (path) => !candidatePaths.has(path),
   );
+  return candidates.filter((path) => !protectedPaths.some((entry) => entry.startsWith(`${path}/`)));
 }
 
 async function recoverUndo(

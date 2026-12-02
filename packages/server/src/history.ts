@@ -58,6 +58,7 @@ export class History {
   private readonly controller = new AbortController();
   private readonly cache = new Map<string, CachedDesign>();
   private evicting: Promise<void> | undefined;
+  private evictionFailure: { reason: unknown } | undefined;
   private readonly waiters = new Set<() => void>();
 
   constructor(private readonly root: string) {
@@ -253,14 +254,18 @@ export class History {
         const design = await entry.loaded;
         try {
           design.worker?.close();
-          delete design.worker;
-        } finally {
-          await rm(join(this.dir, sha), { recursive: true, force: true });
+        } catch (reason) {
+          this.evictionFailure ??= { reason };
         }
-        this.cache.delete(sha);
-      })().finally(() => {
-        this.evicting = undefined;
-      });
+        await rm(join(this.dir, sha), { recursive: true, force: true });
+      })()
+        .catch((reason: unknown) => {
+          this.evictionFailure ??= { reason };
+        })
+        .finally(() => {
+          this.cache.delete(sha);
+          this.evicting = undefined;
+        });
     }
   }
 
@@ -289,7 +294,7 @@ export class History {
   async close() {
     this.controller.abort();
     this.wake();
-    await this.evicting?.catch(() => undefined);
+    await this.evicting;
     const closed = await Promise.allSettled(
       [...this.cache.values()].map(({ loaded }) =>
         loaded.then(
@@ -300,6 +305,7 @@ export class History {
     );
     this.cache.clear();
     await rm(this.dir, { recursive: true, force: true });
+    if (this.evictionFailure) throw this.evictionFailure.reason;
     const failure = closed.find((result) => result.status === 'rejected');
     if (failure) throw failure.reason;
   }
