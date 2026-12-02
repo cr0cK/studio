@@ -1,7 +1,9 @@
+export { callStudio } from './client.js';
 export { readDesignFiles, readFonts } from './design-files.js';
 export { DETACHED_PROMPT, DetachedAgent, detachedClaudeArgs } from './detached-agent.js';
 export { ensureGitignore, GITIGNORE_LINES } from './gitignore.js';
 export { runInbox } from './inbox.js';
+export { commitDesignPaths, designChanges } from './iteration-git.js';
 export { acquireLock, isStudioProcess, type LockHandle, type LockResult } from './lock.js';
 export { runMcp } from './mcp.js';
 export {

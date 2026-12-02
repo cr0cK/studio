@@ -28,7 +28,7 @@ function isRealDirectory(path: string): boolean {
 }
 
 /** The top of the git work tree holding `dir`, or undefined outside one. */
-function workTreeTop(dir: string): string | undefined {
+export function workTreeTop(dir: string): string | undefined {
   try {
     const top = execFileSync('git', ['rev-parse', '--show-toplevel'], {
       cwd: dir,

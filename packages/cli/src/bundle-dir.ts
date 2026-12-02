@@ -17,7 +17,14 @@ import { basename, dirname, join, sep } from 'node:path';
 /** The file system side of `studio export` (HOF §1): destination, lock, leftovers, atomic publish. */
 
 /** An export refused before it wrote anything, or one that cannot go on. */
-export class ExportRefused extends Error {}
+export class ExportRefused extends Error {
+  constructor(
+    message: string,
+    readonly kind: 'destination' | 'busy' = 'destination',
+  ) {
+    super(message);
+  }
+}
 
 const isInside = (path: string, parent: string): boolean =>
   path === parent || path.startsWith(parent.endsWith(sep) ? parent : parent + sep);
@@ -176,10 +183,10 @@ export function acquireLock(lock: string): () => void {
   if (seen === undefined) {
     // The holder released it between our two calls: one more try.
     if (tryCreate(lock)) return release;
-    throw new ExportRefused(`${lock} is held by another export`);
+    throw new ExportRefused(`${lock} is held by another export`, 'busy');
   }
   if (!seen.stale)
-    throw new ExportRefused(`${lock} is held by another export (pid ${seen.pid ?? '?'})`);
+    throw new ExportRefused(`${lock} is held by another export (pid ${seen.pid ?? '?'})`, 'busy');
 
   const takeover = `${lock}.takeover`;
   if (!tryCreate(takeover)) {
@@ -187,12 +194,14 @@ export function acquireLock(lock: string): () => void {
     // since removing it blindly could take another taker's.
     throw new ExportRefused(
       `${lock} is being taken over by another export; run it again (if it stays, remove ${takeover})`,
+      'busy',
     );
   }
   try {
     const again = staleness();
     if (again?.stale && again.pid === seen.pid) rmSync(lock, { force: true });
-    if (!tryCreate(lock)) throw new ExportRefused(`${lock} changed hands while it was taken over`);
+    if (!tryCreate(lock))
+      throw new ExportRefused(`${lock} changed hands while it was taken over`, 'busy');
   } finally {
     rmSync(takeover, { force: true });
   }
