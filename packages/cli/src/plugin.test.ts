@@ -146,6 +146,11 @@ describe('the studio plugin (FND §8)', () => {
     );
   });
 
+  test('struck decisions keep their tags inside the ~~, and DESIGN.md edits are rechecked', () => {
+    expect(skill).toMatch(/strikes the whole old bullet, tags\s+included, with `~~`/);
+    expect(skill).toMatch(/Run `studio check` again after each edit of `DESIGN.md`/);
+  });
+
   test('every studio command and flag the instructions use exists in the CLI', () => {
     // The help lists a command at two spaces of indent; its flags are on its own lines.
     const blocks = new Map<string, string>();

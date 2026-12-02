@@ -207,7 +207,9 @@ These Git instructions apply to standalone runs. In a live session use the serve
   (<YYYY-MM-DD>) <rule>`, numbered from 1 and never renumbered, with `(proposed)` after the date
   while the owner has not accepted it, and the tags of what it concerns at the end (`[page:<id>]`,
   `[state:<ID>]`, `[component:<Name>]`, `[entity:<type>]`, `[token:<path>]`). A decision that
-  replaces an older one ends with `(replaces D<k>)` and strikes the old bullet with `~~`. You are the
+  replaces an older one ends with `(replaces D<k>)` and strikes the whole old bullet, tags
+  included, with `~~` (`- ~~**D7** (<date>) <rule> [tag]~~`; a tag after the closing `~~` is a `design-md`
+  error). Run `studio check` again after each edit of `DESIGN.md`, before you commit. You are the
   only writer of `DESIGN.md`; its `## Intent` is prose written once from the owner's brief.
 
 ## First version: system before pages
