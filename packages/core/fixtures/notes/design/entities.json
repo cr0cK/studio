@@ -1,0 +1,183 @@
+{
+  "folder": {
+    "label": "Folder",
+    "icon": "folder",
+    "hue": "info",
+    "fields": {
+      "id": {
+        "type": "string",
+        "unique": true
+      },
+      "name": {
+        "type": "string"
+      }
+    },
+    "views": {
+      "ref": [
+        {
+          "type": "Text",
+          "props": {
+            "role": "label",
+            "text": {
+              "bind": "name"
+            }
+          }
+        }
+      ],
+      "row": [
+        {
+          "type": "ListItem",
+          "props": {
+            "title": {
+              "bind": "name"
+            },
+            "icon": "folder"
+          }
+        }
+      ],
+      "card": [
+        {
+          "type": "Text",
+          "props": {
+            "role": "title",
+            "text": {
+              "bind": "name"
+            }
+          }
+        }
+      ],
+      "header": [
+        {
+          "type": "Text",
+          "props": {
+            "role": "heading",
+            "text": {
+              "bind": "name"
+            }
+          }
+        }
+      ]
+    },
+    "provenance": {
+      "source": "hand"
+    }
+  },
+  "note": {
+    "label": "Note",
+    "icon": "note",
+    "hue": "primary",
+    "fields": {
+      "id": {
+        "type": "string",
+        "unique": true
+      },
+      "title": {
+        "type": "string"
+      },
+      "body": {
+        "type": "string",
+        "optional": true
+      },
+      "folderId": {
+        "type": "string",
+        "key": true,
+        "ref": "folder"
+      },
+      "updated": {
+        "type": "date"
+      },
+      "pinned": {
+        "type": "boolean",
+        "optional": true
+      }
+    },
+    "views": {
+      "ref": [
+        {
+          "type": "Inline",
+          "props": {
+            "gap": "space.8",
+            "align": "center"
+          },
+          "children": [
+            {
+              "type": "Icon",
+              "props": {
+                "name": "note"
+              }
+            },
+            {
+              "type": "Text",
+              "props": {
+                "role": "caption",
+                "text": {
+                  "bind": "title"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "row": [
+        {
+          "type": "ListItem",
+          "props": {
+            "title": {
+              "bind": "title"
+            },
+            "subtitle": {
+              "bind": "updated"
+            },
+            "icon": "note",
+            "onPress": {
+              "kind": "navigate",
+              "to": "NOTE-EDIT"
+            }
+          }
+        }
+      ],
+      "card": [
+        {
+          "type": "Stack",
+          "props": {
+            "gap": "space.8"
+          },
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "role": "title",
+                "text": {
+                  "bind": "title"
+                }
+              }
+            },
+            {
+              "type": "Text",
+              "props": {
+                "role": "body",
+                "text": {
+                  "bind": "body"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "header": [
+        {
+          "type": "Text",
+          "props": {
+            "role": "heading",
+            "text": {
+              "bind": "title"
+            }
+          }
+        }
+      ]
+    },
+    "provenance": {
+      "source": "hand"
+    }
+  }
+}

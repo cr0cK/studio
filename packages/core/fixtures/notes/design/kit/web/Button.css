@@ -1,0 +1,37 @@
+.button {
+  min-height: var(--size-control-md);
+  padding: var(--space-8) var(--space-16);
+  border-radius: var(--radius-md);
+  border: 0;
+  margin: 0;
+  font-family: var(--type-label-font-family);
+  font-size: var(--type-label-font-size);
+  font-weight: var(--type-label-font-weight);
+  line-height: var(--type-label-line-height);
+  letter-spacing: var(--type-label-letter-spacing);
+}
+
+.button--primary {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.button--secondary,
+.button--ghost {
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+}
+
+.button--ghost {
+  background: transparent;
+  color: var(--color-primary);
+}
+
+.button--destructive {
+  background: var(--color-danger);
+  color: var(--color-on-danger);
+}
+
+.button:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus);
+}

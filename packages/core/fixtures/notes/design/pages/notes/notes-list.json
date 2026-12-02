@@ -1,0 +1,216 @@
+{
+  "id": "notes-list",
+  "archetype": "list-detail",
+  "title": "Notes",
+  "route": "/notes",
+  "data": {
+    "notes": {
+      "entity": "note",
+      "cardinality": "many"
+    },
+    "selected": {
+      "entity": "note",
+      "cardinality": "one",
+      "local": true
+    }
+  },
+  "tree": {
+    "list": [
+      {
+        "type": "Collection",
+        "props": {
+          "bind": "notes",
+          "view": "row",
+          "groupBy": "folderId"
+        }
+      },
+      {
+        "type": "Status",
+        "when": {
+          "@notes": "empty"
+        },
+        "variant": {
+          "kind": "info"
+        },
+        "props": {
+          "label": "No notes yet",
+          "icon": "note"
+        }
+      },
+      {
+        "type": "Text",
+        "when": {
+          "@notes": "loading"
+        },
+        "props": {
+          "role": "body",
+          "text": "Loading notes"
+        }
+      },
+      {
+        "type": "Status",
+        "when": {
+          "@notes": "error"
+        },
+        "variant": {
+          "kind": "danger"
+        },
+        "props": {
+          "label": "Notes could not load",
+          "icon": "note"
+        }
+      }
+    ],
+    "detail": [
+      {
+        "type": "Entity",
+        "when": {
+          "@selected": "typical"
+        },
+        "props": {
+          "bind": "selected",
+          "view": "card"
+        }
+      },
+      {
+        "type": "Button",
+        "when": {
+          "@selected": "typical"
+        },
+        "variant": {
+          "kind": "destructive"
+        },
+        "props": {
+          "label": "Delete note",
+          "icon": "delete",
+          "onPress": {
+            "kind": "destructive",
+            "confirm": "NOTES-DELETE-CONFIRM"
+          }
+        }
+      }
+    ],
+    "actions": [
+      {
+        "type": "Button",
+        "variant": {
+          "kind": "primary"
+        },
+        "props": {
+          "label": "New note",
+          "icon": "add",
+          "onPress": {
+            "kind": "navigate",
+            "to": "NOTE-EDIT"
+          }
+        }
+      }
+    ]
+  },
+  "states": [
+    {
+      "id": "NOTES-LIST",
+      "label": "Notes",
+      "data": {
+        "notes": "typical",
+        "selected": "empty"
+      }
+    },
+    {
+      "id": "NOTES-SELECTED",
+      "label": "A note selected",
+      "data": {
+        "notes": "typical",
+        "selected": "typical/note-1"
+      }
+    },
+    {
+      "id": "NOTES-EMPTY",
+      "label": "No notes",
+      "data": {
+        "notes": "empty",
+        "selected": "empty"
+      }
+    },
+    {
+      "id": "NOTES-LOADING",
+      "label": "Loading",
+      "data": {
+        "notes": "loading",
+        "selected": "empty"
+      }
+    },
+    {
+      "id": "NOTES-ERROR",
+      "label": "Error",
+      "data": {
+        "notes": "error",
+        "selected": "empty"
+      }
+    },
+    {
+      "id": "NOTES-DELETE-CONFIRM",
+      "label": "Delete confirmation",
+      "data": {
+        "notes": "typical",
+        "selected": "typical/note-1"
+      },
+      "overlay": {
+        "type": "Dialog",
+        "props": {
+          "title": "Delete this note?"
+        },
+        "slots": {
+          "body": [
+            {
+              "type": "Text",
+              "props": {
+                "role": "body",
+                "text": "This cannot be undone."
+              }
+            }
+          ],
+          "actions": [
+            {
+              "type": "Button",
+              "variant": {
+                "kind": "secondary"
+              },
+              "props": {
+                "label": "Cancel",
+                "onPress": {
+                  "kind": "dismiss"
+                }
+              }
+            },
+            {
+              "type": "Button",
+              "variant": {
+                "kind": "destructive"
+              },
+              "props": {
+                "label": "Delete",
+                "onPress": {
+                  "kind": "destructive"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "intent": {
+    "summary": "Browse the notes by folder and open one.",
+    "patterns": [
+      {
+        "pattern": "button",
+        "why": "One primary action: create a note."
+      }
+    ]
+  },
+  "sample": true,
+  "provenance": {
+    "source": "hand"
+  }
+}

@@ -1,0 +1,10 @@
+import type { ReactNode } from 'react';
+
+export default function Sheet({ props, slots }: { props: Record<string, unknown>; slots: Record<string, ReactNode> }) {
+  return (
+    <section className="sheet" aria-label={String(props.title)}>
+      {slots.body}
+      {slots.actions}
+    </section>
+  );
+}

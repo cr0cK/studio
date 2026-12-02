@@ -1,0 +1,61 @@
+{
+  "zones": {
+    "header": [
+      {
+        "type": "AppBar",
+        "props": {
+          "title": "Notes"
+        },
+        "slots": {
+          "actions": [
+            {
+              "type": "IconButton",
+              "props": {
+                "icon": "search",
+                "label": "Search",
+                "onPress": {
+                  "kind": "custom"
+                }
+              }
+            },
+            {
+              "type": "IconButton",
+              "props": {
+                "icon": "more",
+                "label": "More",
+                "onPress": {
+                  "kind": "custom"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "main": [
+      {
+        "type": "Slot"
+      }
+    ]
+  },
+  "navigation": [
+    {
+      "label": "Notes",
+      "icon": "note",
+      "to": "NOTES-LIST"
+    },
+    {
+      "label": "New note",
+      "icon": "add",
+      "to": "NOTE-EDIT"
+    }
+  ],
+  "adapt": {
+    "compact": "bottom-bar",
+    "medium": "sidebar",
+    "expanded": "sidebar"
+  },
+  "provenance": {
+    "source": "seed"
+  }
+}

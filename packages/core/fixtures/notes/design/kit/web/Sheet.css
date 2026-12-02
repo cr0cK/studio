@@ -1,0 +1,9 @@
+.sheet {
+  position: fixed;
+  margin: 0;
+  padding: var(--space-16);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface-raised);
+  box-shadow: var(--elevation-lg);
+}

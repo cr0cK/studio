@@ -1,0 +1,9 @@
+.menu {
+  position: absolute;
+  margin: 0;
+  padding: var(--space-8);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface-raised);
+  box-shadow: var(--elevation-md);
+}

@@ -1,0 +1,33 @@
+{
+  "typical": [
+    {
+      "id": "note-1",
+      "title": "Groceries",
+      "body": "Milk, eggs, bread",
+      "folderId": "folder-1",
+      "updated": "2026-11-30",
+      "pinned": true
+    },
+    {
+      "id": "note-2",
+      "title": "Sprint review",
+      "body": "Demo the new editor",
+      "folderId": "folder-2",
+      "updated": "2026-11-29"
+    },
+    {
+      "id": "note-3",
+      "title": "Tiny habits",
+      "folderId": "folder-3",
+      "updated": "2026-11-28"
+    },
+    {
+      "id": "note-4",
+      "title": "Trip to Lisbon",
+      "body": "Book the train",
+      "folderId": "folder-1",
+      "updated": "2026-11-27"
+    }
+  ],
+  "empty": []
+}

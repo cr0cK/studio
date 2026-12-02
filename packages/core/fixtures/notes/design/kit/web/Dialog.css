@@ -1,0 +1,11 @@
+.dialog {
+  position: fixed;
+  margin: 0;
+  padding: var(--space-24);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface-raised);
+  box-shadow: var(--elevation-lg);
+  gap: var(--space-16);
+  font-size: var(--type-heading-font-size);
+}

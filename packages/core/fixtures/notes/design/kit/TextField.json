@@ -1,0 +1,50 @@
+{
+  "name": "TextField",
+  "description": "A single-line text input.",
+  "variants": {},
+  "states": [
+    "default",
+    "focused",
+    "disabled"
+  ],
+  "slots": {
+    "error": {
+      "accepts": [
+        "Status"
+      ],
+      "required": false,
+      "many": false
+    }
+  },
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "value": {
+      "type": "string",
+      "required": false
+    },
+    "placeholder": {
+      "type": "string",
+      "required": false
+    }
+  },
+  "tokens": [
+    "color.border",
+    "color.on-surface",
+    "color.surface",
+    "radius.md",
+    "size.border.thin",
+    "size.control.md",
+    "space.12",
+    "space.8",
+    "type.body"
+  ],
+  "interactive": true,
+  "truncate": false,
+  "adapt": {},
+  "provenance": {
+    "source": "hand"
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "name": "Status",
+  "description": "A status, always with a label and an icon.",
+  "variants": {
+    "kind": [
+      "info",
+      "success",
+      "warning",
+      "danger"
+    ]
+  },
+  "states": [
+    "default"
+  ],
+  "slots": {},
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "icon": {
+      "type": "icon",
+      "required": true
+    }
+  },
+  "tokens": [
+    "color.danger",
+    "color.info",
+    "color.on-danger",
+    "color.on-info",
+    "color.on-success",
+    "color.on-warning",
+    "color.success",
+    "color.warning",
+    "radius.sm",
+    "space.12",
+    "space.8",
+    "type.label"
+  ],
+  "interactive": false,
+  "truncate": false,
+  "adapt": {},
+  "provenance": {
+    "source": "hand"
+  }
+}

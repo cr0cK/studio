@@ -1,0 +1,34 @@
+{
+  "name": "Menu",
+  "description": "A menu of actions, drawn over the page.",
+  "variants": {},
+  "states": [
+    "default"
+  ],
+  "slots": {
+    "items": {
+      "accepts": [
+        "ListItem",
+        "IconButton",
+        "Button"
+      ],
+      "required": false,
+      "many": true
+    }
+  },
+  "props": {},
+  "tokens": [
+    "color.on-surface-raised",
+    "color.surface-raised",
+    "elevation.md",
+    "radius.md",
+    "space.8"
+  ],
+  "interactive": false,
+  "truncate": false,
+  "adapt": {},
+  "provenance": {
+    "source": "hand"
+  },
+  "layer": "popover"
+}

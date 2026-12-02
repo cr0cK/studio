@@ -1,0 +1,18 @@
+.text-field {
+  display: block;
+  margin: 0;
+  color: var(--color-on-surface);
+  font-family: var(--type-body-font-family);
+  font-size: var(--type-body-font-size);
+  font-weight: var(--type-body-font-weight);
+  line-height: var(--type-body-line-height);
+  letter-spacing: var(--type-body-letter-spacing);
+}
+
+.text-field__input {
+  min-height: var(--size-control-md);
+  padding: var(--space-8) var(--space-12);
+  border: var(--size-border-thin) solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}

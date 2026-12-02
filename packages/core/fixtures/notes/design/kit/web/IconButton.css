@@ -1,0 +1,13 @@
+.icon-button {
+  min-width: var(--size-control-md);
+  min-height: var(--size-control-md);
+  border-radius: var(--radius-md);
+  border: 0;
+  margin: 0;
+  background: transparent;
+  color: var(--color-on-surface);
+}
+
+.icon-button:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus);
+}

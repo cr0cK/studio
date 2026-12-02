@@ -1,0 +1,17 @@
+{
+  "typical": [
+    {
+      "id": "folder-1",
+      "name": "Home"
+    },
+    {
+      "id": "folder-2",
+      "name": "Work"
+    },
+    {
+      "id": "folder-3",
+      "name": "Ideas"
+    }
+  ],
+  "empty": []
+}

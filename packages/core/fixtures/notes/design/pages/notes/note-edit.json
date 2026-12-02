@@ -1,0 +1,116 @@
+{
+  "id": "note-edit",
+  "archetype": "form",
+  "title": "Edit note",
+  "route": "/notes/:id",
+  "data": {
+    "note": {
+      "entity": "note",
+      "cardinality": "one"
+    }
+  },
+  "tree": {
+    "fields": [
+      {
+        "type": "Entity",
+        "props": {
+          "bind": "note",
+          "view": "header"
+        }
+      },
+      {
+        "type": "TextField",
+        "props": {
+          "label": "Title",
+          "placeholder": "Untitled"
+        },
+        "slots": {
+          "error": [
+            {
+              "type": "Status",
+              "when": {
+                "titleError": true
+              },
+              "variant": {
+                "kind": "danger"
+              },
+              "props": {
+                "label": "A title is required",
+                "icon": "note"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "type": "TextField",
+        "props": {
+          "label": "Body"
+        }
+      }
+    ],
+    "actions": [
+      {
+        "type": "Button",
+        "variant": {
+          "kind": "primary"
+        },
+        "props": {
+          "label": "Save",
+          "onPress": {
+            "kind": "submit"
+          }
+        }
+      },
+      {
+        "type": "Button",
+        "variant": {
+          "kind": "ghost"
+        },
+        "props": {
+          "label": "Cancel",
+          "onPress": {
+            "kind": "navigate",
+            "to": "NOTES-LIST"
+          }
+        }
+      }
+    ]
+  },
+  "states": [
+    {
+      "id": "NOTE-EDIT",
+      "label": "Edit",
+      "data": {
+        "note": "typical/note-1"
+      }
+    },
+    {
+      "id": "NOTE-EDIT-INVALID",
+      "label": "Title missing",
+      "data": {
+        "note": "typical/note-1"
+      },
+      "flags": {
+        "titleError": true
+      }
+    },
+    {
+      "id": "NOTE-EDIT-LOADING",
+      "label": "Loading",
+      "data": {
+        "note": "loading"
+      }
+    },
+    {
+      "id": "NOTE-EDIT-ERROR",
+      "label": "Error",
+      "data": {
+        "note": "error"
+      }
+    }
+  ],
+  "provenance": {
+    "source": "hand"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "model": 1,
+  "product": "Notes",
+  "locale": "en",
+  "stage": "pages",
+  "minTarget": 44,
+  "viewports": {},
+  "copy": {
+    "more": "More"
+  },
+  "provenance": {
+    "source": "hand"
+  }
+}
