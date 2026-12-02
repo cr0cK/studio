@@ -101,6 +101,17 @@ describe('the studio plugin (FND §8)', () => {
     for (const n of [...WORKERS, 'visual-critic']) expect(skill).toContain(`studio:${n}`);
   });
 
+  test('the art director skill describes detached event handling without using the inbox', () => {
+    const section = skill.split(/^## A detached studio$/m)[1]?.split(/^## /m)[0] ?? '';
+    expect(section).not.toBe('');
+    for (const name of ['"detached"', '`resume`', '`reply`', '`ask`', '`ack(id)`']) {
+      expect(section).toContain(name);
+    }
+    const inboxProhibition = 'Never run `studio inbox`.';
+    expect(section).toContain(inboxProhibition);
+    expect(section.replace(inboxProhibition, '')).not.toMatch(/\bstudio inbox\b/);
+  });
+
   test('the art director skill names the Mobbin tools and studio references protocol', () => {
     for (const name of [
       '`mcp__mobbin__search_screens`',
