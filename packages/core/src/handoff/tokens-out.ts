@@ -131,8 +131,22 @@ const byte = (v: number): number => Math.floor(v * 255 + 0.5);
 
 /** A number written as Dart and Swift both read it: a whole number keeps its `.0`. */
 function num(n: number): string {
-  if (Number.isInteger(n)) return `${n}.0`;
-  return String(n);
+  const text = String(n);
+  // An exponent form (`1e+21`, `1.5e-7`) is a literal of both languages as it is.
+  return Number.isInteger(n) && !text.includes('e') ? `${text}.0` : text;
+}
+
+/** A string literal of Dart and Swift: both read `\u{…}`, and Dart reads `$` as interpolation. */
+function quoted(s: string, quote: "'" | '"', dollar: boolean): string {
+  const escaped = Array.from(s)
+    .map((c) => {
+      if (c === '\\' || c === quote) return `\\${c}`;
+      if (c === '$' && dollar) return '\\$';
+      const code = c.codePointAt(0) as number;
+      return code < 0x20 || code === 0x7f ? `\\u{${code.toString(16)}}` : c;
+    })
+    .join('');
+  return `${quote}${escaped}${quote}`;
 }
 
 /** At most 3 decimals, no trailing zeros. */
@@ -197,9 +211,14 @@ export function firstFamily(value: unknown): string {
   return families(value)[0] ?? '';
 }
 
+/** The whole list, as CSS writes it: the custom properties are FND's, fallbacks included. */
 const cssFamily = (value: unknown): string =>
   families(value)
-    .map((n) => (GENERIC.has(n) ? n : `"${n.replaceAll('"', '')}"`))
+    .map((name) =>
+      GENERIC.has(name)
+        ? name
+        : `"${Array.from(name, (c) => (c === '"' || c === '\\' || (c.codePointAt(0) as number) < 0x20 ? ' ' : c)).join('')}"`,
+    )
     .join(', ');
 
 /** The shadow layers of a resolved `shadow` value. */
@@ -369,8 +388,7 @@ function generateCss(model: Model): string {
 
 // ---- Dart -------------------------------------------------------------------------------------
 
-const dartString = (s: string): string =>
-  `'${s.replaceAll('\\', '\\\\').replaceAll("'", "\\'").replaceAll('$', '\\$')}'`;
+const dartString = (s: string): string => quoted(s, "'", true);
 
 const dartColor = (value: unknown): string => {
   const c = colorOf(value);
@@ -438,7 +456,7 @@ ${dartConstants('StudioType', classes.type, 'TextStyle', (m) => dartTextStyle(li
 
 // ---- Swift ------------------------------------------------------------------------------------
 
-const swiftString = (s: string): string => `"${s.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+const swiftString = (s: string): string => quoted(s, '"', false);
 
 function swiftColor(value: unknown): string {
   const c = colorOf(value);

@@ -472,11 +472,84 @@ describe('studio export refuses', () => {
       expect(existsSync(join(dir, 'out.lock'))).toBe(false);
     });
 
+    test('a stale lock being taken over by a live export is left alone', async () => {
+      const dir = project();
+      const dead = spawnSync(process.execPath, ['-e', '0']).pid;
+      writeFileSync(join(dir, 'out.lock'), `${dead}\n`);
+      writeFileSync(join(dir, 'out.lock.takeover'), `${process.pid}\n`);
+      const { code, err } = await run(dir, ['export', 'notes', '--out', 'out']);
+      expect(code).toBe(2);
+      expect(err).toContain('taken over');
+      expect(readFileSync(join(dir, 'out.lock'), 'utf8')).toBe(`${dead}\n`);
+      expect(existsSync(join(dir, 'out'))).toBe(false);
+    });
+
+    test('a takeover leaves no .takeover file behind', async () => {
+      const dir = project();
+      const dead = spawnSync(process.execPath, ['-e', '0']).pid;
+      writeFileSync(join(dir, 'out.lock'), `${dead}\n`);
+      expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+      expect(existsSync(join(dir, 'out.lock.takeover'))).toBe(false);
+    });
+
     test('an empty file younger than 10 s is not stale', async () => {
       const dir = project();
       writeFileSync(join(dir, 'out.lock'), '');
       expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(2);
     });
+  });
+});
+
+describe('what the export must not touch', () => {
+  test('a directory named like its temporary one, with other files in it, is refused', async () => {
+    const dir = project();
+    mkdirSync(join(dir, `out.tmp-${process.pid}`));
+    writeFileSync(join(dir, `out.tmp-${process.pid}`, 'keep.txt'), 'mine');
+    const { code } = await run(dir, ['export', 'notes', '--out', 'out']);
+    expect(code).toBe(2);
+    expect(readFileSync(join(dir, `out.tmp-${process.pid}`, 'keep.txt'), 'utf8')).toBe('mine');
+  });
+
+  test('a parent that becomes a link into design/ during the gate is refused', async () => {
+    const dir = project();
+    mkdirSync(join(dir, 'scratch'));
+    const critic: Critic = {
+      ...NO_BROWSER,
+      runRenderChecks: async () => {
+        rmSync(join(dir, 'scratch'), { recursive: true });
+        symlinkSync(join(dir, 'design', 'tokens'), join(dir, 'scratch'));
+        return [];
+      },
+    };
+    const { code } = await run(dir, ['export', 'notes', '--out', 'scratch/out'], { critic });
+    expect(code).toBe(2);
+    expect(existsSync(join(dir, 'design', 'tokens', 'out'))).toBe(false);
+  });
+
+  test('the gate is the full check, not the quick one', async () => {
+    const dir = project();
+    const seen: unknown[] = [];
+    const critic: Critic = {
+      ...NO_BROWSER,
+      runRenderChecks: async (input) => {
+        seen.push(input.quick);
+        return [];
+      },
+    };
+    expect((await run(dir, ['export', 'notes', '--out', 'out'], { critic })).code).toBe(0);
+    expect(seen).toEqual([false]);
+  });
+
+  test('an ignored file under design/ makes the bundle dirty', async () => {
+    const dir = project();
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, 'out', 'bundle.json'), 'utf8')).dirty).toBe(false);
+    writeFileSync(join(dir, 'design', '.gitignore'), '/.render/\n/.export/\n/fonts/\n');
+    mkdirSync(join(dir, 'design', 'fonts'));
+    writeFileSync(join(dir, 'design', 'fonts', 'x.ttf'), 'x');
+    commit(dir);
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, 'out', 'bundle.json'), 'utf8')).dirty).toBe(true);
   });
 });
 

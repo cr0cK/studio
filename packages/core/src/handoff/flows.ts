@@ -62,8 +62,8 @@ export function buildFlows(model: Model, feature: string): Flows {
           } else if (node.type === '@group' || node.type === '@disclosure') {
             name = '';
           } else if (owner !== undefined && record !== undefined) {
-            name = `${nodeName(owner.origin, owner.id)}#${record}.${insideView(node.origin)}`;
-          } else name = nodeName(node.origin, node.id);
+            name = `${nodeName(owner.origin)}#${record}.${insideView(node.origin)}`;
+          } else name = nodeName(node.origin);
           if (node.type === 'Entity' || node.type === 'Collection') nextOwner = node;
           for (const value of Object.values(node.props)) {
             if (!isAction(value) || name === '') continue;

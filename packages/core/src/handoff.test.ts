@@ -147,6 +147,22 @@ describe('token files (HOF §4)', () => {
     expect(found.map((f) => f.pointer)).toContain('/type/weight/bold/$value');
   });
 
+  test('Dart and Swift literals: exponent numbers and control characters stay valid', () => {
+    const files = editJson(notesModel(), 'design/tokens/size.json', (j: Json) => {
+      j.size.icon.extra = { $type: 'dimension', $value: { value: 1e21, unit: 'px' } };
+    });
+    const out = generateTokenFiles(load(files)).files;
+    expect(out?.dart).toMatch(/iconExtra = 1e\+21;/);
+    expect(out?.swift).toMatch(/iconExtra: Double = 1e\+21/);
+    const family = editJson(notesModel(), 'design/tokens/type.json', (j: Json) => {
+      j.type.family.sans.$value = ['In\nter $x', 'sans-serif'];
+    });
+    const made = generateTokenFiles(load(family)).files;
+    expect(made?.dart).toContain("'In\\u{a}ter \\$x'");
+    expect(made?.swift).toContain('"In\\u{a}ter $x"');
+    expect(made?.css).not.toMatch(/font-family: "In\nter/);
+  });
+
   test('a color rounds half up to 0-255, and the alpha keeps 3 decimals', () => {
     const files = editJson(notesModel(), 'design/tokens/color.light.json', (j: Json) => {
       // 0.5 * 255 = 127.5: half up gives 128; the alpha 0.12345 gives 0.123
@@ -262,6 +278,40 @@ describe('the closure of a feature (HOF §2)', () => {
     const data = JSON.parse(textOf(files)['data/note.json'] as string);
     // the data file's own order, not the order the states name them in
     expect(Object.keys(data)).toEqual(['typical', 'empty', 'long']);
+  });
+
+  test('a binding only a `when` reads still brings its entity and its sets', () => {
+    let files = editJson(notesModel(), 'design/entities.json', (j: Json) => {
+      j.tag = JSON.parse(JSON.stringify(j.folder));
+    });
+    files = {
+      ...files,
+      'design/data/tag.json': files['design/data/folder.json'] as string,
+    };
+    files = editJson(files, 'design/pages/notes/notes-list.json', (j: Json) => {
+      j.data.tags = { entity: 'tag', cardinality: 'many' };
+      for (const state of j.states) state.data.tags = 'typical';
+    });
+    const c = closureOf(load(files), 'notes');
+    expect(c.entities).toContain('tag');
+    expect(c.sets.tag).toEqual(['typical']);
+    expect(Object.keys(textOf(files))).toContain('data/tag.json');
+  });
+
+  test('a custom set of a grouped collection brings the same set of the entity it groups by', () => {
+    let files = editJson(notesModel(), 'design/data/note.json', (j: Json) => {
+      j.shelved = JSON.parse(JSON.stringify(j.typical));
+    });
+    files = editJson(files, 'design/data/folder.json', (j: Json) => {
+      j.shelved = JSON.parse(JSON.stringify(j.typical));
+    });
+    files = editJson(files, 'design/pages/notes/notes-list.json', (j: Json) => {
+      j.states[0].data.notes = 'shelved';
+    });
+    const c = closureOf(load(files), 'notes');
+    expect([...(c.sets.folder ?? [])].sort()).toEqual(['shelved', 'typical']);
+    const data = JSON.parse(textOf(files)['data/folder.json'] as string);
+    expect(Object.keys(data)).toContain('shelved');
   });
 
   test('a set a state names that the entity lacks is a fixture error', () => {
@@ -505,6 +555,22 @@ describe('flows.json (HOF §5)', () => {
       via: 'list.0#note-1.0',
       kind: 'navigate',
     });
+  });
+
+  test('two controls with the same id keep their own edges: via is the path', () => {
+    const count = (model: ReturnType<typeof load>) =>
+      buildFlows(model, 'notes').edges.filter(
+        (e) => e.from === 'NOTES-LIST' && e.to === 'NOTE-EDIT' && e.kind !== 'navigate-layout',
+      ).length;
+    const before = count(load(notesModel()));
+    expect(before).toBeGreaterThan(1);
+    const name = (n: Json) => {
+      if (n?.props?.label === 'New note' && n.props.onPress) n.id = 'new-note';
+      for (const v of Object.values(n ?? {})) if (typeof v === 'object') name(v);
+    };
+    let files = editJson(notesModel(), 'design/layout/app.json', (j: Json) => name(j.zones));
+    files = editJson(files, 'design/pages/notes/notes-list.json', (j: Json) => name(j.tree));
+    expect(count(load(files))).toBe(before);
   });
 
   test('the layout adds one navigate edge per entry, in every state', () => {

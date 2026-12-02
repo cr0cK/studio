@@ -1,4 +1,5 @@
 import { PATTERN_FAMILIES, parseFrontMatter } from '../checks/docs.js';
+import { DERIVED_SET_NAMES } from '../fixtures.js';
 import { kitImportGraph } from '../impact.js';
 import { type Model, type PageEntry, walkNodes, walkPage } from '../model.js';
 import { own } from '../own.js';
@@ -109,6 +110,8 @@ function collect(model: Model, pages: PageEntry[], withLayout: boolean): Closure
 
   for (const entry of pages) {
     walkPage(entry.page, (node) => addNode(node, entry, undefined));
+    // A binding the page declares is a reference to its entity, drawn or only read by a `when`.
+    for (const binding of Object.values(entry.page.data)) addEntity(binding.entity);
   }
   if (withLayout) {
     for (const nodes of Object.values(model.layout?.zones ?? {})) {
@@ -131,6 +134,19 @@ function collect(model: Model, pages: PageEntry[], withLayout: boolean): Closure
         if (!list.includes(set)) list.push(set);
         if (!own(own(model.data, binding.entity)?.sets, set)) {
           missingSets.push({ entity: binding.entity, set, page: entry.id, state: state.id });
+        }
+        // A grouped collection joins the records of a custom set to the same set of the entity a
+        // `key` points to (compose.ts): that set travels with it, when the target has one.
+        if (set !== 'typical' && !(DERIVED_SET_NAMES as readonly string[]).includes(set)) {
+          const fields = Object.values(own(model.entities, binding.entity)?.fields ?? {});
+          for (const field of fields) {
+            const target = field.ref;
+            if (target === undefined || !entities.has(target)) continue;
+            const targetList = sets[target] as string[];
+            if (!targetList.includes(set) && own(own(model.data, target)?.sets, set)) {
+              targetList.push(set);
+            }
+          }
         }
       }
     }

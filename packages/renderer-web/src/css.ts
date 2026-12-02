@@ -195,12 +195,16 @@ export function shellMeasures(model: Model): Measure[] {
       `\`minTarget\` (${model.studio?.minTarget ?? 44} px)`,
     ),
   ];
+  // As `composeState` reads them: an archetype with a `list` slot and a `detail` slot.
+  const withDetail = Object.values(model.archetypes).filter(
+    (a) => 'list' in a.archetype.slots && 'detail' in a.archetype.slots,
+  );
   const panes = (c: SizeClass) =>
-    Object.values(model.archetypes).some((a) => a.archetype.adapt[c]?.panes === 2)
+    withDetail.some((a) => a.archetype.adapt[c]?.panes === 2)
       ? `two panes, list 1fr and detail 2fr, gap ${gap}`
       : 'one pane';
   rows.push({
-    name: 'Panes of a `list-detail` archetype',
+    name: 'Panes of an archetype with a `list` and a `detail` slot',
     compact: panes('compact'),
     medium: panes('medium'),
     expanded: panes('expanded'),

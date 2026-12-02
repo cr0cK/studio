@@ -140,8 +140,9 @@ const pidOf = (text: string): number | undefined => {
 
 /**
  * Creates `<dir>.lock` exclusively, holding this pid. A lock that names a live process, or an
- * empty one younger than 10 s, refuses; a stale one is renamed to `.stale-<pid>`, deleted when it
- * still names the stale pid (renamed back, and refused, otherwise) and created again.
+ * empty one younger than 10 s, refuses. A stale one is removed by one taker at a time, under
+ * `<lock>.takeover` (created exclusively): the taker reads the lock again, removes it only when it
+ * still is the stale one, and creates its own; a lock that changed hands is never touched.
  */
 export function acquireLock(lock: string): () => void {
   const release = () => {
@@ -152,37 +153,51 @@ export function acquireLock(lock: string): () => void {
     }
   };
   if (tryCreate(lock)) return release;
-  let text: string;
-  let age: number;
-  try {
-    text = readFileSync(lock, 'utf8');
-    age = Date.now() - statSync(lock).mtimeMs;
-  } catch {
+  const staleness = (): { stale: boolean; pid: number | undefined } | undefined => {
+    try {
+      const text = readFileSync(lock, 'utf8');
+      const age = Date.now() - statSync(lock).mtimeMs;
+      const pid = pidOf(text);
+      return {
+        pid,
+        stale: pid !== undefined ? !alive(pid) : text.trim() === '' && age > STALE_EMPTY_MS,
+      };
+    } catch {
+      return undefined;
+    }
+  };
+  const seen = staleness();
+  if (seen === undefined) {
     // The holder released it between our two calls: one more try.
     if (tryCreate(lock)) return release;
     throw new ExportRefused(`${lock} is held by another export`);
   }
-  const pid = pidOf(text);
-  const stale = pid !== undefined ? !alive(pid) : text.trim() === '' && age > STALE_EMPTY_MS;
-  if (!stale) throw new ExportRefused(`${lock} is held by another export (pid ${pid ?? '?'})`);
-  const moved = `${lock}.stale-${process.pid}`;
-  renameSync(lock, moved);
-  let still = false;
-  try {
-    still = pidOf(readFileSync(moved, 'utf8')) === pid;
-  } catch {
-    still = false;
-  }
-  if (!still) {
+  if (!seen.stale)
+    throw new ExportRefused(`${lock} is held by another export (pid ${seen.pid ?? '?'})`);
+
+  const takeover = `${lock}.takeover`;
+  if (!tryCreate(takeover)) {
+    // Another taker is at work, or died at it: a dead or old empty takeover file goes, and we retry later.
     try {
-      renameSync(moved, lock);
+      const text = readFileSync(takeover, 'utf8');
+      const pid = pidOf(text);
+      const dead =
+        pid !== undefined
+          ? !alive(pid)
+          : text.trim() === '' && Date.now() - statSync(takeover).mtimeMs > STALE_EMPTY_MS;
+      if (dead) rmSync(takeover, { force: true });
     } catch {
-      // a new lock was created meanwhile: it stays
+      // gone
     }
-    throw new ExportRefused(`${lock} changed hands while it was taken over`);
+    throw new ExportRefused(`${lock} is being taken over by another export; run it again`);
   }
-  rmSync(moved, { force: true });
-  if (!tryCreate(lock)) throw new ExportRefused(`${lock} was taken by another export`);
+  try {
+    const again = staleness();
+    if (again?.stale && again.pid === seen.pid) rmSync(lock, { force: true });
+    if (!tryCreate(lock)) throw new ExportRefused(`${lock} changed hands while it was taken over`);
+  } finally {
+    rmSync(takeover, { force: true });
+  }
   return release;
 }
 
@@ -272,8 +287,15 @@ export interface PublishHooks {
 export function publishBundle(dir: string, files: BundleFiles, hooks: PublishHooks = {}): void {
   const tmp = `${dir}.tmp-${process.pid}`;
   const old = `${dir}.old-${process.pid}`;
-  rmSync(tmp, { recursive: true, force: true });
-  rmSync(old, { recursive: true, force: true });
+  // `<dir>.tmp-<pid>` and `<dir>.old-<pid>` of this pid can only be a pid reused by an earlier run:
+  // they go when they are a bundle (of this feature's export), and stop the export when they are not.
+  for (const leftover of [tmp, old]) {
+    if (lstatOrUndefined(leftover) === undefined) continue;
+    if (bundleFeature(leftover) === undefined) {
+      throw new ExportRefused(`${leftover} exists and is not a bundle; remove it`);
+    }
+    rmSync(leftover, { recursive: true, force: true });
+  }
   try {
     writeBundle(tmp, files);
   } catch (error) {

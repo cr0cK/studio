@@ -21,6 +21,7 @@ import {
   changedFiles,
   extractDesignAt,
   findDesignRoot,
+  ignoredFiles,
   inGitRepository,
   readDesignFiles,
   readFonts,
@@ -51,9 +52,9 @@ function headOf(root: string): string | null {
 function isDirty(root: string): boolean {
   const changes = changedFiles(root);
   if (!changes) return true;
-  return [...changes.present, ...changes.removed].some(
-    (f) => !f.startsWith('design/.export/') && !f.startsWith('design/.render/'),
-  );
+  const own = (f: string) => f.startsWith('design/.export/') || f.startsWith('design/.render/');
+  // An ignored file (a font under an ignored `design/fonts/`) goes into the bundle but not the commit.
+  return [...changes.present, ...changes.removed, ...ignoredFiles(root)].some((f) => !own(f));
 }
 
 /** Adds `/.export/` to `design/.gitignore` when it is missing (HOF §1). */
@@ -190,6 +191,8 @@ async function exportFrom(input: {
 }): Promise<number> {
   const { io, root, source, feature } = input;
   const files = readDesignFiles(source);
+  // Read once: the gate and the bundle see the same bytes.
+  const fonts = readFonts(source);
   const loaded = loadModel(files);
   if (loaded.fatal) return refuse(io, loaded.fatal.message);
   const stage = loaded.model.studio?.stage;
@@ -212,10 +215,7 @@ async function exportFrom(input: {
   checkDestination(dest, join(root, 'design'));
 
   // The gate: the full check of the feature's pages and the shared files.
-  const checked = await checkFiles(
-    { files, fonts: readFonts(source), selected: pageIds, quick: false },
-    io,
-  );
+  const checked = await checkFiles({ files, fonts, selected: pageIds, quick: false }, io);
   if ('error' in checked) return refuse(io, checked.error);
   if (hasErrors(checked.findings)) {
     report(io, checked.findings);
@@ -229,7 +229,7 @@ async function exportFrom(input: {
 
   const built = buildBundle({
     model: checked.model,
-    fonts: readFonts(source),
+    fonts,
     feature,
     studioVersion: STUDIO_VERSION,
     head: input.head,
@@ -246,9 +246,17 @@ async function exportFrom(input: {
   checkDestinationContent(dest, feature, paths);
 
   // Writing: the lock, the interrupted run's leftovers, the bundle, the `.gitignore` line.
+  // The gate awaited a browser: the destination is resolved and checked again before and after the lock.
+  const recheck = () => {
+    if (resolveDestination(dest) !== dest)
+      throw new ExportRefused(`${dest} changed while it was checked`);
+    checkDestination(dest, join(root, 'design'));
+  };
   mkdirSync(dirname(dest), { recursive: true });
+  recheck();
   const release = acquireLock(`${dest}.lock`);
   try {
+    recheck();
     restoreInterrupted(dest, feature);
     checkDestinationContent(dest, feature, paths);
     publishBundle(dest, bundle, io.exportHooks);

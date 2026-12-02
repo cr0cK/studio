@@ -15,7 +15,13 @@ afterAll(() => {
   for (const dir of made) rmSync(dir, { recursive: true, force: true });
 });
 
-const hasFlutter = spawnSync('flutter', ['--version'], { stdio: 'ignore' }).status === 0;
+// Only a missing binary skips: an installed Flutter that fails or hangs fails the test.
+const hasFlutter =
+  (
+    spawnSync('flutter', ['--version'], { stdio: 'ignore', timeout: 120_000 }).error as
+      | NodeJS.ErrnoException
+      | undefined
+  )?.code !== 'ENOENT';
 if (!hasFlutter) {
   console.warn('tokens.dart is not analyzed: flutter is not on the PATH (HOF-P1 acceptance)');
 }

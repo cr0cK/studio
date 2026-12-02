@@ -283,3 +283,14 @@ export function extractDesignAt(root: string, commit: string, dest: string): num
   }
   return count;
 }
+
+/** The files under `design/` that git ignores: a bundle built from them is not what a commit holds. */
+export function ignoredFiles(root: string): string[] {
+  try {
+    return git(root, ['ls-files', '-o', '-i', '--exclude-standard', '-z', '--', 'design'])
+      .split('\0')
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
