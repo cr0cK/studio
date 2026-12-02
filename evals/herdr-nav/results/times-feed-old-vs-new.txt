@@ -2,3 +2,8 @@ studio-old feed rc=1 46.965345819 s
 studio feed rc=1 52.064165057 s
 studio-old feed rc=1 47.753584716 s
 studio feed rc=1 50.571703945 s
+# RECYCLE_AFTER 16 (same model, same command, scope-bounded)
+studio-old feed rc=1 52.722272094 s
+studio feed rc=1 38.427930742 s
+studio-old feed rc=1 51.377807622 s
+studio feed rc=1 36.817904370 s

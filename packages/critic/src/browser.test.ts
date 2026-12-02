@@ -26,7 +26,7 @@ test('recycles a page after RECYCLE_AFTER sequential uses', async () => {
   expect(first.isClosed()).toBe(true);
 });
 
-test('keeps the recycling threshold at 16: lower costs about 13 % of the render time', () => {
+test('the recycling threshold is 16 (see its comment before changing it)', () => {
   expect(RECYCLE_AFTER).toBe(16);
 });
 

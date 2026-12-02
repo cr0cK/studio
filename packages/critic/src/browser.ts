@@ -9,9 +9,9 @@ export const INSTALL_HINT = 'run: pnpm --filter @studio/critic exec playwright i
 export const POOL_SIZE = 4;
 
 /**
- * Recycle a page after this many renders to release renderer memory. Measured on a full check of a
- * 75-state model (peak scope memory / checks.test time at 2 CPUs): 8 is 1.5 GiB / +13 %, 16 is
- * about 2 GiB / +4 %, 32 is 2.7 GiB / +1 %, never is 6.9 GiB. 16 keeps the pool near the old speed.
+ * Recycle a page after this many renders to release renderer memory. Measured (evals/herdr-nav/
+ * report.md): 8 costs about 13 % of the render time, 32 lets a full check reach 2.7 GiB, and never
+ * recycling reaches 6.9 GiB; 16 sits at 1.8 GiB and within a few percent of the old speed.
  */
 export const RECYCLE_AFTER = 16;
 

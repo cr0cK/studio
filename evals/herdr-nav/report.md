@@ -36,7 +36,7 @@ sessions' Chromium); run 1's times were taken on a quiet machine, on a different
   and a `monospace` 11 px text in the destructive-confirmation dialogs (the browser's default font for an element that sets none); the third was not traced.
   `type-roles` checks the tokens, not the drawn combinations, so no check caught it: a Follow-up.
 - **43 px**: `margin-left: auto` on `section-header__chevron`, resolved by layout; not a spacing choice (the metric keeps values up to 64 px).
-- **feed 51.5 s**: the largest page is 28+ states; old code is already at 47 s on this model, and page recycling costs about 4 % (below).
+- **feed 51.5 s** (measured at `RECYCLE_AFTER` 8; 37 s at 16, see below): the largest page is 28+ states; old code is already at 47 to 52 s on this model.
 
 ## Metrics (`metrics.mjs`)
 
@@ -71,10 +71,10 @@ Chromium descendant's `/proc/<pid>/cgroup` checked):
 |                                                                       | Peak `memory.current`                                           | Result                | Chromium outside the scope |
 | --------------------------------------------------------------------- | --------------------------------------------------------------- | --------------------- | -------------------------- |
 | Before (old code; D-Bus fix applied from outside, so the scope holds) | 7638 MiB sampled, then killed at the 8 GiB cap after 29 samples | no output             | 0                          |
-| After (this PR)                                                       | 1756 MiB                                                        | completes, 45 samples | 0                          |
+| After, `RECYCLE_AFTER` 8                                              | 1756 MiB (1547 on a re-run)                                     | completes, 45 samples | 0                          |
+| After, `RECYCLE_AFTER` 16 (this PR)                                   | 1769 and 1800 MiB                                               | completes, 31 samples | 0                          |
 
-Without the fix the scope did not hold at all (13.9 GB RSS, 7.7 GB in Chromium's own scope: the figures the other session measured, no data file here). Both timings are taken on a model that carries 2 errors, so they are not a clean §4.3 measurement. Recycling costs time: `studio check feed`, old vs new code,
-two runs each: 47.0 / 47.8 s vs 52.1 / 50.6 s. Data: `results/memory-*.txt`, `results/times-feed-old-vs-new.txt`.
+Without the fix the scope did not hold at all (13.9 GB RSS, 7.7 GB in Chromium's own scope: the figures the other session measured, no data file here). Both timings are taken on a model that carries 2 errors, so they are not a clean §4.3 measurement. Recycling costs time: `studio check feed`, old vs new code, at `RECYCLE_AFTER` 8: 47.0 / 47.8 s vs 52.1 / 50.6 s (+8 %); at 16: 52.7 / 51.4 s vs 38.4 / 36.8 s (the old code slows down as its renderers grow). On `checks.test.ts` at 2 CPUs: main 78.5 s, 8 88.5 s, 16 81.9 s, 32 79 s; scope peak of the full check: 8 1.5 GiB, 16 1.8 GiB, 32 2.7 GiB, never 6.9 GiB. Data: `results/memory-*.txt`, `results/times-feed-old-vs-new.txt`.
 
 ## The runs
 
