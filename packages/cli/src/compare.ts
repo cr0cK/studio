@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { COMPARE_DEFAULT_MAX_DIFF, THEMES } from '@studio/core';
 import pixelmatch from 'pixelmatch';
@@ -206,7 +206,14 @@ export function runCompare(args: string[], io: Io): number {
       } catch {
         // missing
       }
-      const data = regular ? readFileSync(file) : undefined;
+      let data: Buffer | undefined;
+      try {
+        data = regular ? readFileSync(file) : undefined;
+      } catch (error) {
+        throw new CannotCompare(
+          `cannot read the reference ${nameOf(entry)}.png: ${(error as Error).message}`,
+        );
+      }
       const size = data ? pngSize(data) : undefined;
       if (!data || !size) {
         throw new CannotCompare(`the reference ${nameOf(entry)}.png is missing from ${bundle}`);
@@ -219,6 +226,8 @@ export function runCompare(args: string[], io: Io): number {
 
     const results: CompareResult[] = [];
     const writes: { name: string; diff: Buffer }[] = [];
+    /** Passing shots: a diff an earlier run left for them is stale. */
+    const stale: string[] = [];
     for (const { entry, data, size } of references) {
       const name = nameOf(entry);
       const base = { state: entry.state, theme: entry.theme, viewport: entry.viewport };
@@ -241,10 +250,11 @@ export function runCompare(args: string[], io: Io): number {
       }
       const pass = compared.ratio <= p.maxDiff;
       results.push({ ...base, ratio: compared.ratio, outcome: pass ? 'pass' : 'fail' });
-      if (!pass) writes.push({ name, diff: compared.diff });
+      if (pass) stale.push(name);
+      else writes.push({ name, diff: compared.diff });
     }
 
-    if (writes.length > 0) {
+    if (writes.length > 0 || stale.length > 0) {
       const dir = join(shots, 'compare');
       try {
         if (lstatSync(dir).isSymbolicLink()) throw new CannotCompare(`${dir} is a link`);
@@ -253,7 +263,8 @@ export function runCompare(args: string[], io: Io): number {
         // not there yet
       }
       try {
-        mkdirSync(dir, { recursive: true });
+        for (const name of stale) rmSync(join(dir, `${name}.diff.png`), { force: true });
+        if (writes.length > 0) mkdirSync(dir, { recursive: true });
         for (const { name, diff } of writes) {
           writeFileReplacing(join(dir, `${name}.diff.png`), diff);
         }

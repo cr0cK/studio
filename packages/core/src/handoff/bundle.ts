@@ -41,6 +41,21 @@ interface FontPlan {
 
 const FONT_EXT = /\.(ttf|otf)$/i;
 
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+/** Whether base64 `data` starts like a TrueType, OpenType or collection font (its sfnt tag). */
+function isFontData(data: string): boolean {
+  const bits = [...data.slice(0, 8)].map((c) => B64.indexOf(c));
+  if (bits.length < 6 || bits.includes(-1)) return false;
+  const bytes: number[] = [];
+  for (let i = 0; i + 1 < bits.length; i += 4) {
+    const [a = 0, b = 0, c = 0, d = 0] = bits.slice(i, i + 4);
+    bytes.push((a << 2) | (b >> 4), ((b & 15) << 4) | (c >> 2), ((c & 3) << 6) | d);
+  }
+  const tag = String.fromCharCode(...bytes.slice(0, 4));
+  return ['\0\x01\0\0', 'true', 'OTTO', 'ttcf'].includes(tag);
+}
+
 /** The font files of the weights the type roles use, with the license files next to them. */
 function planFonts(
   model: Model,
@@ -85,6 +100,8 @@ function planFonts(
           if (!FONT_EXT.test(path)) problem = `${path} is neither a .ttf nor an .otf file`;
           else if (own(fonts, path) === undefined)
             problem = `${path} is missing from design/fonts/`;
+          else if (!isFontData(fonts[path] as string))
+            problem = `${path} is not a TrueType or OpenType font`;
           else chosen = path;
         }
       }

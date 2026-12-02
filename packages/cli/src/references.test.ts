@@ -174,7 +174,10 @@ describe('compare tells the regressions of the prototype page from the page itse
       (r) => r.state === 'INBOX-LIST' && r.theme === 'light' && r.viewport === '375',
     );
     const out = await renderReferences({ model, files, fonts, plan, withLayout: false });
-    return (out.references[0] as { png: Buffer }).png;
+    return {
+      png: (out.references[0] as { png: Buffer }).png,
+      errors: out.findings.filter((f) => f.severity === 'error'),
+    };
   }
 
   const withFonts = (files: Record<string, string>) => {
@@ -191,7 +194,10 @@ describe('compare tells the regressions of the prototype page from the page itse
     async () => {
       const root = mkdtempSync(join(tmpdir(), 'studio-reg-'));
       made.push(root);
-      const reference = await shot(withFonts);
+      const baseline = await shot(withFonts);
+      // the 20-row page runs below the viewport: the clipping is not a finding
+      expect(baseline.errors).toEqual([]);
+      const reference = baseline.png;
       mkdirSync(join(root, 'bundle', 'reference'), { recursive: true });
       writeFileSync(join(root, 'bundle', 'reference', 'INBOX-LIST.light.375.png'), reference);
       writeFileSync(
@@ -210,7 +216,7 @@ describe('compare tells the regressions of the prototype page from the page itse
       expect(same.code).toBe(0);
       expect(JSON.parse(same.out).results[0]).toMatchObject({ ratio: 0, outcome: 'pass' });
 
-      const regressions: Record<string, Buffer> = {
+      const regressions: Record<string, { png: Buffer }> = {
         // row 3 missing
         row: await shot((f) => {
           withFonts(f);
@@ -235,7 +241,7 @@ describe('compare tells the regressions of the prototype page from the page itse
             '\n.studio-stack > .list-item:first-child { margin-top: 8px; }\n';
         }),
       };
-      for (const [name, png] of Object.entries(regressions)) {
+      for (const [name, { png }] of Object.entries(regressions)) {
         const { code, out } = await check(name, png);
         const ratio = JSON.parse(out).results[0].ratio as number;
         expect(code, `${name}: ${ratio}%`).toBe(1);

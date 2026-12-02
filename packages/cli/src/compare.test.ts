@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -188,8 +189,27 @@ describe('studio compare', () => {
     expect(readdirSync(join(shots, 'compare'))).toEqual(['LIST.light.375.diff.png']);
     // at most --max-diff percent passes
     expect((await compare(root, [bundle, shots, '--max-diff', '20'])).code).toBe(0);
+    // a shot that passes leaves no diff of an earlier failure behind
+    expect(existsSync(diff)).toBe(false);
     expect((await compare(root, [bundle, shots, '--max-diff', '19.99'])).code).toBe(1);
+    expect(existsSync(diff)).toBe(true);
   });
+
+  test.skipIf(process.getuid?.() === 0)(
+    'a reference that cannot be read: exit 2, no stack',
+    async () => {
+      const { root, bundle, shots } = setup([LIST]);
+      const file = join(bundle, 'reference', 'LIST.light.375.png');
+      chmodSync(file, 0o000);
+      try {
+        const { code, err } = await compare(root, [bundle, shots]);
+        expect(code).toBe(2);
+        expect(err).toContain('cannot read the reference LIST.light.375.png');
+      } finally {
+        chmodSync(file, 0o644);
+      }
+    },
+  );
 
   test(`the default --max-diff is ${COMPARE_DEFAULT_MAX_DIFF} percent`, async () => {
     const { root, bundle, shots } = setup([

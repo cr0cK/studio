@@ -439,10 +439,10 @@ describe('the bundle', () => {
       j.type.family.mono.$extensions = { studio: { fontFiles: { '400': 'Inter/Mono.otf' } } };
     });
     const fonts = {
-      'Inter/Inter-Regular.ttf': 'UkVH',
-      'Inter/Inter-Bold.ttf': 'Qk9M',
-      'Inter/Inter-Black.ttf': 'QkxL',
-      'Inter/Mono.otf': 'TU9O',
+      'Inter/Inter-Regular.ttf': 'dHJ1ZVJFRw==',
+      'Inter/Inter-Bold.ttf': 'dHJ1ZUJPTA==',
+      'Inter/Inter-Black.ttf': 'dHJ1ZUJMSw==',
+      'Inter/Mono.otf': 'dHJ1ZU1PTg==',
       'Inter/OFL.txt': 'T0ZM',
       'Inter/LICENSE-extra.md': 'TElD',
       'Inter/notes.txt': 'Tk9U',
@@ -510,6 +510,16 @@ describe('the bundle', () => {
       });
       const fonts = { ...demoFonts(), 'Sans-700.woff2': 'd29mZjI=' };
       expect(asset(files, fonts)).toEqual(['Sans-700.woff2 is neither a .ttf nor an .otf file']);
+    });
+
+    test('a .ttf that is not a font: empty, or any other bytes', () => {
+      const files = withDemoFontFiles(notesModel());
+      expect(asset(files, { ...demoFonts(), 'Sans-700.ttf': '' })).toEqual([
+        'Sans-700.ttf is not a TrueType or OpenType font',
+      ]);
+      expect(
+        asset(files, { ...demoFonts(), 'Sans-700.ttf': 'PGh0bWw+bm90IGEgZm9udDwvaHRtbD4=' }),
+      ).toEqual(['Sans-700.ttf is not a TrueType or OpenType font']);
     });
   });
 });

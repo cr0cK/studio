@@ -219,13 +219,15 @@ export default function Status({ props }: KitProps) {
   return <span data-stamp={parts.join('|')}>{String(props.label)}</span>;
 }
 `;
-  const stampOf = async (deterministic: boolean, tz?: string) => {
+  const stampOf = async (deterministic: boolean, tz?: string, lang?: string) => {
     const files = fontedFiles((f) => {
       f['design/kit/web/Status.tsx'] = stamp;
     });
     const model = load(files);
     const previous = process.env.TZ;
+    const previousLang = process.env.LC_ALL;
     if (tz) process.env.TZ = tz;
+    if (lang) process.env.LC_ALL = lang;
     try {
       const worker = new KitWorker(files, demoFonts(), 30_000, deterministic);
       workers.push(worker);
@@ -245,6 +247,10 @@ export default function Status({ props }: KitProps) {
         if (previous === undefined) delete process.env.TZ;
         else process.env.TZ = previous;
       }
+      if (lang) {
+        if (previousLang === undefined) delete process.env.LC_ALL;
+        else process.env.LC_ALL = previousLang;
+      }
     }
   };
 
@@ -252,7 +258,8 @@ export default function Status({ props }: KitProps) {
     'the clock, the time zone and the randomness are fixed',
     async () => {
       const a = await stampOf(true, 'Asia/Tokyo');
-      const b = await stampOf(true, 'America/Los_Angeles');
+      const b = await stampOf(true, 'America/Los_Angeles', 'fr_FR.UTF-8');
+      // the host's locale does not reach the worker either
       expect(a).toEqual(b);
       expect(a[0]).toBe('2026-01-01T12:00:00.000Z');
       expect(a[1]).toBe(String(Date.UTC(2026, 0, 1, 12)));
@@ -275,6 +282,48 @@ export default function Status({ props }: KitProps) {
       const a = await stampOf(false, 'Asia/Tokyo');
       expect(a[0]).not.toBe('2026-01-01T12:00:00.000Z');
       expect(a[2]).toContain('GMT+0900');
+    },
+    TIMEOUT,
+  );
+});
+
+describe('what a reference draws with', () => {
+  test(
+    'a font weight given by name still embeds its file',
+    async () => {
+      const files = fontedFiles((f) => {
+        f['design/tokens/type.json'] = (f['design/tokens/type.json'] as string).replaceAll(
+          '"$value": 700',
+          '"$value": "bold"',
+        );
+      });
+      const { references: out } = await references(
+        files,
+        ['NOTES-LIST'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      expect(out[0]?.html).toMatch(/@font-face\s*{[^}]*font-weight: 700/);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'a request to the network is an error, and is not made',
+    async () => {
+      const files = fontedFiles((f) => {
+        f['design/kit/web/Button.css'] +=
+          '\nbody { background-image: url(http://127.0.0.1:9/x.png); }\n';
+      });
+      const { findings } = await references(
+        files,
+        ['NOTES-LIST'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      expect(
+        findings.filter(
+          (f) => f.severity === 'error' && f.message.includes('http://127.0.0.1:9/x.png'),
+        ),
+      ).toHaveLength(1);
     },
     TIMEOUT,
   );

@@ -72,6 +72,8 @@ export class KitWorker {
     private readonly loadTimeoutMs: number = KIT_LOAD_TIMEOUT_MS,
     /** `TZ=UTC`, a fixed clock and seeded randomness in the worker (HOF §1). */
     private readonly deterministic = false,
+    /** The default locale of a deterministic worker, as a BCP 47 tag: not the host's. */
+    private readonly locale = 'en-US',
   ) {}
 
   /** Starts the process and loads the kit; resolves with the components that failed to build. */
@@ -85,7 +87,16 @@ export class KitWorker {
       LIVE.add(this);
       const child = fork(workerFile(), [], {
         stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-        ...(this.deterministic ? { env: { ...process.env, TZ: 'UTC' } } : {}),
+        ...(this.deterministic
+          ? {
+              env: {
+                ...process.env,
+                TZ: 'UTC',
+                LC_ALL: this.locale.replaceAll('-', '_'),
+                LANGUAGE: '',
+              },
+            }
+          : {}),
       });
       this.child = child;
       // Loading the kit runs the product's module code: it too may hang.

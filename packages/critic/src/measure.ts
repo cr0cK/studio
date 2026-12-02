@@ -249,6 +249,8 @@ export function measure(args: MeasureArgs): RawFinding[] {
   // truncation
   for (const el of all) {
     if (!hasBox(el) || (el.textContent ?? '').trim() === '') continue;
+    // A reference clips its screen to the viewport on purpose (HOF §6): that is not cut text.
+    if (el.classList.contains('studio-screen')) continue;
     const cs = getComputedStyle(el);
     const clamp = (cs as CSSStyleDeclaration & { webkitLineClamp?: string }).webkitLineClamp;
     const scroller =

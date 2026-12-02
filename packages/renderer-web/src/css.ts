@@ -131,7 +131,7 @@ function usedFonts(model: Model): Set<string> {
     if (token.entry.type !== 'typography') continue;
     const value = token.value as { fontFamily?: unknown; fontWeight?: unknown };
     const family = String(Array.isArray(value.fontFamily) ? value.fontFamily[0] : value.fontFamily);
-    used.add(`${family}\0${weight(Number(value.fontWeight) || 400)}`);
+    used.add(`${family}\0${weight(value.fontWeight ?? 400)}`);
   }
   return used;
 }
@@ -143,6 +143,7 @@ function usedFonts(model: Model): Set<string> {
 export function fontFaceCss(model: Model, fonts: Record<string, string>): string {
   const rules: string[] = [];
   const used = usedFonts(model);
+  const seen = new Set<string>();
   for (const entry of model.tokenEntries) {
     if (entry.type !== 'fontFamily') continue;
     const files = (entry.extensions?.studio as { fontFiles?: Record<string, string> } | undefined)
@@ -151,9 +152,12 @@ export function fontFaceCss(model: Model, fonts: Record<string, string>): string
     const resolved = model.tokens?.light.get(entry.path)?.value;
     const name = String(Array.isArray(resolved) ? resolved[0] : resolved);
     for (const [w, path] of Object.entries(files)) {
-      if (!used.has(`${name}\0${weight(Number(w) || w)}`)) continue;
+      const key = `${name}\0${weight(Number(w) || w)}`;
+      if (!used.has(key) || seen.has(key)) continue;
       const data = fonts[path];
       if (data === undefined || data === '') continue;
+      // One file for a (family, weight), the first, as the bundle keeps it.
+      seen.add(key);
       const ext = path.split('.').pop() ?? '';
       rules.push(
         `@font-face {\n  font-family: "${name.replaceAll('"', '')}";\n  font-weight: ${weight(Number(w) || w)};\n  src: url(data:${MIME[ext] ?? 'font/woff2'};base64,${data});\n}`,

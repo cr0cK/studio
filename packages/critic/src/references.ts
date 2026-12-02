@@ -70,6 +70,7 @@ export async function renderReferences(options: ReferenceOptions): Promise<Refer
     options.fonts,
     options.renderTimeoutMs ?? 30_000,
     true,
+    locale,
   );
   const drawn: { ref: PlannedReference; html: string }[] = [];
   try {
@@ -191,8 +192,14 @@ export async function renderReferences(options: ReferenceOptions): Promise<Refer
     const session = await openBrowser({ deviceScaleFactor: 2, locale });
     try {
       const shots = new Map<string, Buffer>();
+      const external = new Map<string, PlannedReference>();
       await runLanes(drawn, async ({ ref, html }) => {
         const png = await session.withPage(async (page) => {
+          // A reference is self-contained: a request to the network fails the export, and is not made.
+          await page.route(/^https?:/i, (route) => {
+            external.set(`${referenceName(ref)} ${route.request().url()}`, ref);
+            return route.abort();
+          });
           await page.setViewportSize({ width: ref.width, height: ref.height });
           await page.setContent(html, { waitUntil: 'load' });
           await page.evaluate(() => document.fonts.ready.then(() => true));
@@ -200,6 +207,21 @@ export async function renderReferences(options: ReferenceOptions): Promise<Refer
         });
         shots.set(referenceName(ref), png);
       });
+      for (const [key, ref] of external) {
+        const entry = pageOf.get(ref.page);
+        const f: Finding = {
+          check: 'render',
+          severity: 'error',
+          file: entry?.file ?? '',
+          page: ref.page,
+          state: ref.state,
+          width: ref.width,
+          viewport: ref.viewport,
+          theme: ref.theme,
+          message: `the reference asks the network for ${key.slice(key.indexOf(' ') + 1)}: it must be self-contained`,
+        };
+        failures.set(JSON.stringify([f.file, f.state, f.viewport, f.theme, f.message]), f);
+      }
       for (const { ref, html } of drawn) {
         const name = referenceName(ref);
         references.push({ name, html, png: shots.get(name) as Buffer });
