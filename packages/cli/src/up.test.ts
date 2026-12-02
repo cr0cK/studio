@@ -330,6 +330,27 @@ describe('studio up: the art director session (LIV §1)', () => {
     expect(await run.code).toBe(0);
   });
 
+  test('stopping while the browser opens does not start claude', async () => {
+    const root = project();
+    let launched = false;
+    let release: (ok: boolean) => void = () => undefined;
+    const run = up(root, ['--open'], {
+      open: () =>
+        new Promise<boolean>((resolve) => {
+          release = resolve;
+        }),
+      launch: () => {
+        launched = true;
+        return { done: new Promise<number>(() => undefined), stop: () => undefined };
+      },
+    });
+    await run.url();
+    run.stop();
+    release(true);
+    expect(await run.code).toBe(0);
+    expect(launched).toBe(false);
+  });
+
   test('stopping while the session runs stops claude too', async () => {
     const root = project();
     let stopped = false;

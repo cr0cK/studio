@@ -57,6 +57,8 @@ export class Bridge {
   private delivery: 'ok' | 'failing' = 'ok';
   private ping: { id: number; timer: NodeJS.Timeout } | undefined;
   private pingTimer: NodeJS.Timeout | undefined;
+  /** Pings that raised the banner. */
+  private readonly late = new Set<number>();
   private closed = false;
 
   constructor(
@@ -97,10 +99,13 @@ export class Bridge {
   ack(id: unknown): Record<string, never> {
     if (!Number.isInteger(id)) throw new ApiError('invalid-argument', 'id must be an integer');
     if (!this.store.ack(id as number)) throw new ApiError('unknown-event', `no event ${id}`);
-    // An acknowledgement of any ping, even a late one, shows the art director receives events.
-    if (this.store.events.find((e) => e.id === id)?.kind === 'ping') {
-      if (this.ping) clearTimeout(this.ping.timer);
-      this.ping = undefined;
+    // The acknowledgement of the ping awaited, or of one that already raised the banner, shows the
+    // art director receives events; a repeated one for an earlier ping says nothing.
+    const current = this.ping?.id === id;
+    if (current || this.late.has(id as number)) {
+      if (this.ping && current) clearTimeout(this.ping.timer);
+      if (current) this.ping = undefined;
+      this.late.clear();
       this.delivery = 'ok';
       this.changed();
     }
@@ -178,17 +183,22 @@ export class Bridge {
     clearTimeout(this.pingTimer);
     this.pingTimer = setTimeout(() => {
       if (this.closed) return;
-      if (this.ping) clearTimeout(this.ping.timer);
-      for (const e of this.store.pending()) if (e.kind === 'ping') this.store.ack(e.id);
-      const event = this.store.addEvent('ping', {});
-      const timer = setTimeout(() => {
-        if (this.ping?.id === event.id) {
-          this.delivery = 'failing';
-          this.changed();
-        }
-      }, this.options.pingTimeoutMs ?? 60_000);
-      this.ping = { id: event.id, timer };
-      this.deliver(event);
+      try {
+        if (this.ping) clearTimeout(this.ping.timer);
+        for (const e of this.store.pending()) if (e.kind === 'ping') this.store.ack(e.id);
+        const event = this.store.addEvent('ping', {});
+        const timer = setTimeout(() => {
+          if (this.ping?.id === event.id) {
+            this.late.add(event.id);
+            this.delivery = 'failing';
+            this.changed();
+          }
+        }, this.options.pingTimeoutMs ?? 60_000);
+        this.ping = { id: event.id, timer };
+        this.deliver(event);
+      } catch {
+        // the event log cannot be written: no ping, the banner stays as it was
+      }
     }, this.options.pingDelayMs ?? 1000);
   }
 

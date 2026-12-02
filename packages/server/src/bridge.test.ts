@@ -334,4 +334,19 @@ describe('the bridge (LIV §4)', () => {
       [3, 'three'],
     ]);
   });
+
+  test('a repeated acknowledgement of an earlier ping does not hide the warning of the next', async () => {
+    const studio = await start(repo(), { pingTimeoutMs: 80 });
+    const stream = await sse(studio.port, '/agent/stream', agent(studio));
+    await postJson(studio.port, '/agent/hello', agent(studio), {});
+    const first = await stream.wait((m) => m.event === 'event');
+    const firstId = (first.data as { id: number }).id;
+    await postJson(studio.port, '/agent/ack', agent(studio), { id: firstId });
+    await postJson(studio.port, '/agent/hello', agent(studio), {});
+    await stream.wait((m) => m.event === 'event' && (m.data as { id: number }).id !== firstId);
+    await postJson(studio.port, '/agent/ack', agent(studio), { id: firstId });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect((await state(studio.port, owner(studio))).delivery).toBe('failing');
+    stream.close();
+  });
 });

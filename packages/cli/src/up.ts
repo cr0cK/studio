@@ -174,15 +174,20 @@ export async function runUp(args: string[], io: Io): Promise<number> {
   }
   let agent: { done: Promise<number>; stop: () => void } | undefined;
   let agentRunning = false;
+  let finished = false;
   // Ctrl-C belongs to the art director while its session runs; the studio then stops on SIGTERM only.
   const onSigint = () => {
-    if (!agentRunning) finish(EXIT.ok);
+    if (agentRunning) return;
+    finished = true;
+    finish(EXIT.ok);
   };
   const onSigterm = () => {
+    finished = true;
     agent?.stop();
     finish(EXIT.ok);
   };
   const onAbort = () => {
+    finished = true;
     agent?.stop();
     finish(EXIT.ok);
   };
@@ -198,7 +203,7 @@ export async function runUp(args: string[], io: Io): Promise<number> {
   }
 
   try {
-    if (!noAgent) {
+    if (!noAgent && !finished) {
       const studioDir = studioDirOf(root);
       writeFileReplacing(join(studioDir, 'mcp.json'), MCP_CONFIG);
       writeFileReplacing(join(studioDir, 'settings.json'), SETTINGS);

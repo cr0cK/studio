@@ -49,12 +49,15 @@ function Question({ item, disabled }: { item: ChatItem; disabled: boolean }) {
 /** The `Chat` panel: free messages to the art director and its replies, in order (LIV §3.4). */
 export function Chat({ items, disabled }: { items: ChatItem[]; disabled: boolean }) {
   const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const message = text.trim();
-    if (message === '') return;
+    if (message === '' || sending) return;
+    setSending(true);
     // The draft stays when the studio refuses the message.
     void post('/api/chat', { text: message }).then((ok) => {
+      setSending(false);
       if (ok) setText((now) => (now === text ? '' : now));
     });
   };
@@ -81,7 +84,7 @@ export function Chat({ items, disabled }: { items: ChatItem[]; disabled: boolean
           disabled={disabled}
           onChange={(e) => setText(e.target.value)}
         />
-        <button type="submit" disabled={disabled || text.trim() === ''}>
+        <button type="submit" disabled={disabled || sending || text.trim() === ''}>
           Send
         </button>
       </form>
