@@ -21,7 +21,7 @@ export interface InboxIo {
  */
 export async function runInbox(io: InboxIo): Promise<number> {
   try {
-    await assertUntrackedStore(dirname(dirname(io.studioDir)));
+    await assertUntrackedStore(dirname(dirname(io.studioDir)), 'studio inbox');
   } catch (error) {
     io.stderr(`studio: ${error instanceof Error ? error.message : String(error)}\n`);
     return 2;

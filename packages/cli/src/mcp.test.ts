@@ -22,6 +22,12 @@ function trackedSessionRepo(): string {
   return root;
 }
 
+function unreadableIndexRepo(): string {
+  const root = repo();
+  writeFileSync(join(root, '.git', 'index'), 'corrupt index');
+  return root;
+}
+
 const Channel = z.object({
   method: z.literal('notifications/claude/channel'),
   params: z.object({ content: z.string(), meta: z.record(z.string(), z.string()).optional() }),
@@ -224,6 +230,11 @@ describe('studio mcp, driven by a stub session (LIV §4)', () => {
   test.each([
     { when: 'without a running studio', setup: repo, message: 'no studio is running here' },
     { when: 'with a tracked session.json', setup: trackedSessionRepo, message: 'tracked by git' },
+    {
+      when: 'with an unreadable git index',
+      setup: unreadableIndexRepo,
+      message: 'studio mcp needs a git checkout. The tracked-store check could not run.',
+    },
   ])('refuses to start $when and writes nothing to stdout', async ({ setup, message }) => {
     const child = spawn(process.execPath, [BIN, 'mcp'], { cwd: setup() });
     let out = '';
@@ -381,5 +392,13 @@ describe('studio inbox, the stub in inbox mode (LIV §4)', () => {
     expect(code).toBe(2);
     expect(out).toBe('');
     expect(err).toMatch(/^studio: .*tracked by git/);
+  });
+
+  test('names studio inbox when git cannot read the index', async () => {
+    expect(await inbox(unreadableIndexRepo())).toEqual({
+      code: 2,
+      out: '',
+      err: 'studio: studio inbox needs a git checkout. The tracked-store check could not run.\n',
+    });
   });
 });

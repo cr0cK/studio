@@ -97,7 +97,7 @@ async function* readSse(
  */
 export async function runMcp(io: McpIo): Promise<number> {
   try {
-    await assertUntrackedStore(dirname(dirname(io.studioDir)));
+    await assertUntrackedStore(dirname(dirname(io.studioDir)), 'studio mcp');
   } catch (error) {
     io.stderr(`studio: ${error instanceof Error ? error.message : String(error)}\n`);
     return 2;

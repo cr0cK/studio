@@ -7,16 +7,17 @@ const run = promisify(execFile);
 export class StudioStartError extends Error {}
 
 /** Refuses a tracked store before Studio reads or writes its local state. */
-export async function assertUntrackedStore(root: string): Promise<void> {
-  await assertUntrackedPath(root, ':(icase)design/.studio', []);
+export async function assertUntrackedStore(root: string, commandName: string): Promise<void> {
+  await assertUntrackedPath(root, ':(icase)design/.studio', [], commandName);
   // The root index does not list the contents of a nested repository or submodule.
-  await assertUntrackedPath(root, ':(icase).studio', ['-C', 'design']);
+  await assertUntrackedPath(root, ':(icase).studio', ['-C', 'design'], commandName);
 }
 
 async function assertUntrackedPath(
   root: string,
   pathspec: string,
   gitOptions: string[],
+  commandName: string,
 ): Promise<void> {
   const args = [...gitOptions, 'ls-files', '-z', '--', pathspec];
   let tracked: string;
@@ -24,7 +25,7 @@ async function assertUntrackedPath(
     tracked = (await run('git', args, { cwd: root })).stdout;
   } catch (cause) {
     throw new StudioStartError(
-      'studio up needs a git checkout. The tracked-store check could not run.',
+      `${commandName} needs a git checkout. The tracked-store check could not run.`,
       { cause },
     );
   }

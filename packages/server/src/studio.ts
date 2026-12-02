@@ -127,8 +127,15 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
     if (stats.isSymbolicLink()) throw new StudioStartError(`${dir} is a link`);
     if (!stats.isDirectory()) throw new StudioStartError(`${dir} is not a directory`);
   }
-  await assertUntrackedStore(o.root);
-  mkdirSync(studioDir, { recursive: true });
+  await assertUntrackedStore(o.root, 'studio up');
+  try {
+    mkdirSync(studioDir, { recursive: true });
+  } catch (cause) {
+    const { code, path } = cause as NodeJS.ErrnoException;
+    throw new StudioStartError(`cannot create ${path ?? studioDir} (${code ?? String(cause)})`, {
+      cause,
+    });
+  }
   let locked: LockResult;
   try {
     locked = await acquireLock(studioDir, {
@@ -163,9 +170,13 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
   let store: Store;
   try {
     store = new Store(studioDir);
-  } catch (error) {
+  } catch (cause) {
     await lock.release(); // an unreadable log: the studio does not start, and the lock is not kept
-    throw error;
+    const { code, path } = cause as NodeJS.ErrnoException;
+    throw new StudioStartError(
+      `cannot open store at ${path ?? studioDir} (${code ?? String(cause)})`,
+      { cause },
+    );
   }
   const bridge = new Bridge(store, {
     mode: o.mode,

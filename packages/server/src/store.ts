@@ -38,9 +38,13 @@ type Record_ =
 /** Opens a log without following a link and only when it is a regular file: studio never writes through one. */
 function openLog(file: string, flags: number): number {
   const fd = openSync(file, flags | constants.O_NOFOLLOW, 0o600);
-  if (!fstatSync(fd).isFile()) {
+  const stats = fstatSync(fd);
+  if (!stats.isFile()) {
     closeSync(fd);
-    throw new Error(`${file} is not a regular file`);
+    throw Object.assign(new Error(`${file} is not a regular file`), {
+      code: stats.isDirectory() ? 'EISDIR' : undefined,
+      path: file,
+    });
   }
   return fd;
 }

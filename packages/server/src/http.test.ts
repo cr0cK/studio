@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -293,12 +294,16 @@ describe('start (LIV §1)', () => {
     expect(() => statSync(join(dir, 'lock'))).toThrow();
   });
 
-  test('an unreadable log fails the start and leaves no lock', async () => {
+  test('a directory in place of a log fails the start and leaves no lock', async () => {
     const root = repo();
-    const { mkdirSync } = await import('node:fs');
-    mkdirSync(join(root, 'design', '.studio', 'acks.jsonl'), { recursive: true });
-    await expect(start(root)).rejects.toThrow();
-    expect(() => statSync(join(root, 'design', '.studio', 'lock'))).toThrow();
+    const dir = join(root, 'design', '.studio');
+    const log = join(dir, 'events.jsonl');
+    mkdirSync(log, { recursive: true });
+
+    const starting = start(root);
+    await expect(starting).rejects.toThrow(StudioStartError);
+    await expect(starting).rejects.toThrow(`cannot open store at ${log} (EISDIR)`);
+    expect(() => statSync(join(dir, 'lock'))).toThrow();
   });
 
   test('a link at a store file or at .studio is never written through', async () => {
@@ -355,6 +360,22 @@ describe('start (LIV §1)', () => {
     await expect(starting).rejects.toThrow(StudioStartError);
     await expect(starting).rejects.toThrow(`cannot inspect ${join(root, 'design')} (ENOTDIR)`);
   });
+
+  test.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
+    'reports the path and code when creating the store directory fails',
+    async () => {
+      const root = repo();
+      const design = join(root, 'design');
+      chmodSync(design, 0o555);
+      try {
+        const starting = start(root);
+        await expect(starting).rejects.toThrow(StudioStartError);
+        await expect(starting).rejects.toThrow(`cannot create ${join(design, '.studio')} (EACCES)`);
+      } finally {
+        chmodSync(design, 0o755);
+      }
+    },
+  );
 
   test('reports the path and code when acquiring the lock fails', async () => {
     const root = repo();
