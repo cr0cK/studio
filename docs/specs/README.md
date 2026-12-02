@@ -28,4 +28,4 @@ tracking issue. -->
 
 - `FND` (2026-12-02): the design model, its schemas, seed catalog, web renderer, critic and CLI, the
   agents' instructions, and herdr-anywhere's `NAV` rebuilt; #3.
-- `LIV` (2026-12-02): the studio page: server, canvas, annotations, iterations, history, and the agent bridge; tracking issue to come.
+- `LIV` (2026-12-02): the studio page: server, canvas, annotations, iterations, history, and the agent bridge; #4.
