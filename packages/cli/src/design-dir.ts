@@ -3,6 +3,7 @@ import {
   closeSync,
   fchmodSync,
   lstatSync,
+  mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -224,8 +225,99 @@ export function readHeadFiles(root: string): Record<string, string> {
     .filter(Boolean);
   const files: Record<string, string> = {};
   for (const name of names) {
-    const path = name.startsWith(prefix) ? name.slice(prefix.length) : name;
+    // `ls-tree` names are relative to `root`, the directory that holds `design/`.
+    const path = name;
+    if (!path.startsWith('design/')) throw new Error(`unexpected path ${JSON.stringify(name)}`);
     files[path] = TEXT.test(path) ? git(root, ['show', `HEAD:${prefix}${path}`]) : '';
   }
   return files;
+}
+
+/** The commit `rev` names, as a full hash, or undefined when it names none. */
+export function resolveCommit(root: string, rev: string): string | undefined {
+  try {
+    const out = execFileSync(
+      'git',
+      ['rev-parse', '--verify', '-q', '--end-of-options', `${rev}^{commit}`],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
+    ).trim();
+    return out === '' ? undefined : out;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The path a tree entry takes under `dest`: refused when a segment is empty, `.`, `..` or `.git`,
+ * when it holds a backslash, or when it would land outside `dest`.
+ */
+export function safeEntryPath(dest: string, path: string): string {
+  const bad =
+    path.includes('\\') ||
+    path.split('/').some((s) => s === '' || s === '.' || s === '..' || s.toLowerCase() === '.git');
+  const full = resolve(dest, path);
+  if (bad || path.startsWith('/') || !full.startsWith(resolve(dest) + sep)) {
+    throw new Error(`the tree holds an unsafe path: ${JSON.stringify(path)}`);
+  }
+  return full;
+}
+
+/** The files of `design/` at a commit, written under `dest` (no git needed to read them after). */
+export function extractDesignAt(root: string, commit: string, dest: string): number {
+  const entries = execFileSync('git', ['ls-tree', '-r', '-z', commit, '--', 'design'], {
+    cwd: root,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    maxBuffer: 1 << 28,
+  })
+    .toString('utf8')
+    .split('\0')
+    .filter(Boolean);
+  let count = 0;
+  for (const entry of entries) {
+    const m = /^(\d+) (\w+) ([0-9a-f]+)\t([\s\S]*)$/.exec(entry);
+    // A file only: a link or a submodule of `design/` is not read.
+    if (m?.[2] !== 'blob' || m[1] === '120000') continue;
+    const name = m[4] as string;
+    // `ls-tree` names are relative to `root`, the directory that holds `design/`.
+    const path = name;
+    if (!path.startsWith('design/')) throw new Error(`unexpected path ${JSON.stringify(name)}`);
+    const content = execFileSync('git', ['cat-file', 'blob', m[3] as string], {
+      cwd: root,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer: 1 << 28,
+    });
+    const full = safeEntryPath(dest, path);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, content);
+    count++;
+  }
+  return count;
+}
+
+/**
+ * The files under `design/` that git ignores, outside the export and render outputs: a bundle built
+ * from them is not what a commit holds. `undefined` when git cannot say.
+ */
+export function ignoredFiles(root: string): string[] | undefined {
+  try {
+    return git(root, [
+      'ls-files',
+      '-o',
+      '-i',
+      '--exclude-standard',
+      '-z',
+      '--',
+      'design',
+      ':(exclude)design/.export',
+      ':(exclude)design/.render',
+    ])
+      .split('\0')
+      .filter(Boolean);
+  } catch {
+    return undefined;
+  }
 }

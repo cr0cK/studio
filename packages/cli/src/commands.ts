@@ -16,6 +16,7 @@ import {
   withoutDerivedSets,
 } from '@studio/core';
 import * as realCritic from '@studio/critic';
+import type { PublishHooks } from './bundle-dir.js';
 import {
   changedFiles,
   findDesignRoot,
@@ -36,6 +37,8 @@ export interface Io {
   critic?: Critic;
   /** Where the seed catalog is read from; the one of `packages/core/seed/` by default. */
   seedDir?: string;
+  /** Test seam of `studio export`: runs between the two renames that publish a bundle. */
+  exportHooks?: PublishHooks;
   stdout: (text: string) => void;
   stderr: (text: string) => void;
 }
@@ -109,31 +112,23 @@ function changedPages(root: string, model: Model): string[] | undefined {
   return [...ids].filter((id) => existing.has(id)).sort();
 }
 
-/** `studio check [<page>...] [--changed] [--quick] [--json]` (FND §4). */
-export async function runCheck(args: string[], io: Io): Promise<number> {
-  const pages: string[] = [];
-  let json = false;
-  let changed = false;
-  let quick = false;
-  for (const arg of args) {
-    if (arg === '--json') json = true;
-    else if (arg === '--changed') changed = true;
-    else if (arg === '--quick') quick = true;
-    else if (arg.startsWith('-')) return cannotRun(io, `unknown option ${arg}`);
-    else pages.push(arg);
-  }
-  const where = locate(io);
-  if ('error' in where) return cannotRun(io, where.error);
-  const files = readDesignFiles(where.root);
-  let selected: string[] | undefined = pages.length > 0 ? pages : undefined;
-  if (changed) {
-    const loaded = loadModel(files);
-    if (loaded.fatal) return cannotRun(io, loaded.fatal.message);
-    const impacted = changedPages(where.root, loaded.model);
-    if (impacted) selected = selected ? impacted.filter((id) => selected?.includes(id)) : impacted;
-  }
+/**
+ * The model checks, then the render checks, of a map of `design/…` paths to contents (FND §4):
+ * what `studio check` and the gate of `studio export` run. `error` is why it could not run.
+ */
+export async function checkFiles(
+  input: {
+    files: Record<string, string>;
+    fonts: Record<string, string>;
+    /** Only these pages (and the shared files). */
+    selected?: string[] | undefined;
+    quick?: boolean;
+  },
+  io: Io,
+): Promise<{ findings: Finding[]; model: Model } | { error: string }> {
+  const { files, fonts, selected, quick } = input;
   const result = checkModel(files, { pages: selected });
-  if (result.fatal) return cannotRun(io, result.fatal.message);
+  if (result.fatal) return { error: result.fatal.message };
   const findings = [...result.findings];
   const model = result.model as Model;
   const targets = renderTargets(model, selected);
@@ -158,19 +153,48 @@ export async function runCheck(args: string[], io: Io): Promise<number> {
           ...(await (io.critic ?? realCritic).runRenderChecks({
             model,
             files,
-            fonts: readFonts(where.root),
+            fonts,
             pages: targets.pages,
             layout: targets.layout,
             withLayout: stageAtLeast(model.studio?.stage ?? 'pages', 'layout'),
-            quick,
+            quick: quick === true,
           })),
         );
       } catch (error) {
-        if (error instanceof realCritic.BrowserUnavailable) return cannotRun(io, error.message);
+        if (error instanceof realCritic.BrowserUnavailable) return { error: error.message };
         throw error;
       }
     }
   }
+  return { findings, model };
+}
+
+/** `studio check [<page>...] [--changed] [--quick] [--json]` (FND §4). */
+export async function runCheck(args: string[], io: Io): Promise<number> {
+  const pages: string[] = [];
+  let json = false;
+  let changed = false;
+  let quick = false;
+  for (const arg of args) {
+    if (arg === '--json') json = true;
+    else if (arg === '--changed') changed = true;
+    else if (arg === '--quick') quick = true;
+    else if (arg.startsWith('-')) return cannotRun(io, `unknown option ${arg}`);
+    else pages.push(arg);
+  }
+  const where = locate(io);
+  if ('error' in where) return cannotRun(io, where.error);
+  const files = readDesignFiles(where.root);
+  let selected: string[] | undefined = pages.length > 0 ? pages : undefined;
+  if (changed) {
+    const loaded = loadModel(files);
+    if (loaded.fatal) return cannotRun(io, loaded.fatal.message);
+    const impacted = changedPages(where.root, loaded.model);
+    if (impacted) selected = selected ? impacted.filter((id) => selected?.includes(id)) : impacted;
+  }
+  const checked = await checkFiles({ files, fonts: readFonts(where.root), selected, quick }, io);
+  if ('error' in checked) return cannotRun(io, checked.error);
+  const { findings } = checked;
   if (json) io.stdout(`${JSON.stringify(findings, null, 2)}\n`);
   else {
     for (const f of findings) io.stdout(`${formatFinding(f)}\n`);

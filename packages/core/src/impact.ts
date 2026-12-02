@@ -139,28 +139,7 @@ class Reach {
   }
 
   private mapImports(): void {
-    const files = Object.keys(this.model.files).filter((f) =>
-      /^design\/kit\/web\/.+\.(tsx?|css)$/.test(f),
-    );
-    const imports = new Map<string, string[]>();
-    for (const file of files) {
-      const found: string[] = [];
-      const text = this.model.files[file] ?? '';
-      // Source files are parsed as the kit check parses them; a stylesheet has `@import`.
-      const specs = file.endsWith('.css')
-        ? [
-            ...text
-              .replace(/\/\*[\s\S]*?\*\//g, (c) => ' '.repeat(c.length))
-              .matchAll(/@import\s*(?:url\(\s*)?(?:"([^"]+)"|'([^']+)'|([^'"\s)]+))/g),
-          ].map((m) => (m[1] ?? m[2] ?? m[3]) as string)
-        : moduleSpecifiers(file, text);
-      for (const spec of specs) {
-        if (!/^\.{1,2}\//.test(spec)) continue;
-        const target = resolveRelative(file, spec, files);
-        if (target) found.push(target);
-      }
-      imports.set(file, found);
-    }
+    const imports = kitImportGraph(this.model.files);
     for (const name of Object.keys(this.model.kit)) {
       const seen = new Set<string>();
       const stack = [`design/kit/web/${name}.tsx`, `design/kit/web/${name}.css`];
@@ -276,6 +255,34 @@ class Reach {
     }
     return [...out].sort();
   }
+}
+
+/**
+ * The relative imports of each file of `design/kit/web/` (`.ts`, `.tsx`, `.css`), each resolved to
+ * a file of that directory. Source files are parsed as the kit check parses them; a stylesheet
+ * has `@import`.
+ */
+export function kitImportGraph(modelFiles: Record<string, string>): Map<string, string[]> {
+  const files = Object.keys(modelFiles).filter((f) => /^design\/kit\/web\/.+\.(tsx?|css)$/.test(f));
+  const imports = new Map<string, string[]>();
+  for (const file of files) {
+    const found: string[] = [];
+    const text = modelFiles[file] ?? '';
+    const specs = file.endsWith('.css')
+      ? [
+          ...text
+            .replace(/\/\*[\s\S]*?\*\//g, (c) => ' '.repeat(c.length))
+            .matchAll(/@import\s*(?:url\(\s*)?(?:"([^"]+)"|'([^']+)'|([^'"\s)]+))/g),
+        ].map((m) => (m[1] ?? m[2] ?? m[3]) as string)
+      : moduleSpecifiers(file, text);
+    for (const spec of specs) {
+      if (!/^\.{1,2}\//.test(spec)) continue;
+      const target = resolveRelative(file, spec, files);
+      if (target) found.push(target);
+    }
+    imports.set(file, found);
+  }
+  return imports;
 }
 
 function composeLayout(model: Model): CNode[][] {
