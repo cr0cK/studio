@@ -722,13 +722,13 @@ describe('the paths of a commit tree', () => {
   test('--commit exports a project that sits in a subdirectory of the repository', async () => {
     const repo = mkdtempSync(join(tmpdir(), 'studio-xp-'));
     made.push(repo);
-    mkdirSync(join(repo, 'app'));
-    cpSync(FIXTURE, join(repo, 'app', 'design'), { recursive: true });
+    mkdirSync(join(repo, 'design'));
+    cpSync(FIXTURE, join(repo, 'design', 'design'), { recursive: true });
     git(repo, 'init', '-q');
     git(repo, 'config', 'user.email', 'a@b.c');
     git(repo, 'config', 'user.name', 'a');
     commit(repo);
-    const { code } = await run(join(repo, 'app'), [
+    const { code } = await run(join(repo, 'design'), [
       'export',
       'notes',
       '--commit',
@@ -737,6 +737,6 @@ describe('the paths of a commit tree', () => {
       'out',
     ]);
     expect(code).toBe(0);
-    expect(existsSync(join(repo, 'app', 'out', 'HANDOFF.md'))).toBe(true);
+    expect(existsSync(join(repo, 'design', 'out', 'HANDOFF.md'))).toBe(true);
   });
 });
