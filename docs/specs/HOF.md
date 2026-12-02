@@ -23,14 +23,16 @@ lists what it changes from the architecture.
 - Without `--commit` it reads the working tree, and adds `/.export/` to `design/.gitignore`
   when missing. With `--commit` it extracts `design/` at that commit into a temporary directory
   and checks, renders and exports from it alone, writing nothing into `design/` but the
-  destination; an unknown commit exits 2. The temporary directory is removed on exit, on error
+  destination; an unknown commit exits 2. There, the check runs on the extracted directory
+  through studio's own modules, without git. The temporary directory is removed on exit, on error
   and on SIGINT.
 - **Destination**: `<dir>`, resolved with `realpath` on its nearest existing ancestor, must not
   contain, nor be inside, `design/` (other than a directory under `design/.export/`), and must be
   missing, empty, or a previous bundle of the same feature, recognized by its `bundle.json`, that
   holds no file the export would not write. Otherwise export exits 2 and writes nothing.
 - **Lock**: export creates `<dir>.lock` exclusively, holding its pid, and removes it at the end;
-  a lock naming a live process exits 2, a stale one is replaced.
+  a lock naming a live process exits 2; a stale one (a dead pid, or empty and older than 10 s) is
+  taken over as LIV §1 takes over its lock.
 - **Gate**: it runs the full `studio check` on the feature's pages and the shared files. With
   any error it exits 1 and prints the findings; when the check cannot run it exits 2; an unknown
   feature exits 2. In each case nothing is written. An extra viewport whose name does not match
@@ -38,10 +40,10 @@ lists what it changes from the architecture.
 - **Atomic**: the bundle is built in a sibling directory `<dir>.tmp-<pid>`. To publish it, the
   previous bundle is renamed to `<dir>.old-<pid>`, the new one renamed to `<dir>`, then the old
   one removed. A failure before the second rename renames the old bundle back. An export that
-  finds `<dir>` missing and a `<dir>.old-*` left by an interrupted run renames it back first; it
-  removes a `<dir>.tmp-<pid>` or `<dir>.old-<pid>` whose pid is not alive and which holds a
-  `bundle.json` of the same feature, once `<dir>` exists; with several `<dir>.old-*`, the newest
-  is renamed back and the others removed. Leftovers are touched only while holding the lock. A
+  finds `<dir>` missing renames back a `<dir>.old-<pid>` left by an interrupted run first. Only a
+  `<dir>.tmp-<pid>` or `<dir>.old-<pid>` whose pid is not alive and which holds a `bundle.json`
+  of the same feature is a leftover; among several `.old` leftovers the newest by modification
+  time is renamed back; once `<dir>` exists, the leftovers are removed. Leftovers are touched only while holding the lock. A
   kill between the two renames leaves `<dir>` missing until the next export repairs it.
 - **Writes**: export writes only `<dir>`, its lock and its two siblings, the `/.export/` line of
   `design/.gitignore`, and, with `--commit`, a temporary directory under the system's temporary
@@ -54,7 +56,8 @@ lists what it changes from the architecture.
   states by id and edges by `from`, `via`, `kind`, `to`; `manifest.json` by state, theme,
   viewport), and lists copied from the model keep their order; the render worker runs with
   `TZ=UTC`, and before it loads the kit it replaces `Date` with a clock fixed at
-  2026-01-01T12:00:00Z, and `Math.random`, `crypto.randomUUID` and `crypto.getRandomValues` with
+  2026-01-01T12:00:00Z, `Intl.DateTimeFormat` with a version whose `format()` without a date
+  formats that instant, and `Math.random`, `crypto.randomUUID` and `crypto.getRandomValues` with
   generators seeded with 1.
 - Kit code runs as FND §3 and LIV §2 say: trusted product code, in the render worker. A kit
   component that throws or suspends during export is a `render` error, so export fails.
@@ -73,14 +76,15 @@ lists what it changes from the architecture.
 | `kit/<Name>.json`, `kit/web/` | The contracts of the components in the closure (below), and their web implementations, as a reference |
 | `patterns/` | The patterns whose `component` is in the closure, and every family file |
 | `archetypes/`, `layers.json`, `entities.json`, `layout/` | The feature's archetypes, all layers, its entities, the layout whole |
-| `data/` | For each entity of the bundle, `typical` and every set the feature's states name, as `studio fixtures` wrote them; a missing set is a `fixture` error |
+| `data/` | For each entity of the bundle, `typical`, and every set the feature's states name for a binding of that entity, as `studio fixtures` wrote them; a missing set is a `fixture` error |
 | `pages/<page>.json`, `pages/<page>.md` | Each page tree, and its intent (§3) |
 | `flows.json` | The navigation graph (§5) |
 | `reference/` | Every state drawn (§6) |
 | `DESIGN.md` | The decisions, as in `design/` |
 
 - **The closure** of a feature: every node of its pages' trees, states and overlays, and of the
-  layout, with the layout's navigation icons; for each node that is a component, its contract,
+  layout, with the layout's navigation icons; for each node that is a component, its contract and
+  the nodes and icons of its `examples`,
   and the components of its `adapt.as` and `adapt.overflow.into`, recursively; for each
   `Entity`, `Collection`, `groupBy` or `ref` target, the entity, its icon, its four views and
   their nodes, recursively; for each kit implementation, the files under `kit/web/` it imports.
@@ -126,7 +130,9 @@ lists what it changes from the architecture.
   `elevation`, `type`) becomes lower camel case, each `.` or `-` starting a new word
   (`color.on-surface` is `onSurface`, `size.icon.md` is `iconMd`); a name that starts with a
   digit gets the segment's initial (`space.4` is `s4`, `radius.2` is `r2`, `elevation.1` is
-  `e1`); a Dart or Swift keyword, `light` or `dark` gets a final `_`. Two paths that give the same name in one class
+  `e1`); a Dart or Swift keyword, `light`, `dark`, or a member of Dart's `Object` or of Swift's
+  standard protocols (`hashCode`, `runtimeType`, `toString`, `noSuchMethod`, `hashValue`,
+  `description`) gets a final `_`. Two paths that give the same name in one class
   are a `token-name` error, and export fails.
 - **Values**: a color is read from `components` and `alpha` (FND §2.3), each channel scaled to
   0-255 and rounded half up for Dart; CSS and Swift keep the alpha as a number from 0 to 1, with
@@ -195,7 +201,8 @@ lists what it changes from the architecture.
 ## 7. `studio compare`
 
 - `studio compare <bundle> <shots> [--states <ids>] [--themes <list>] [--viewports <ids>]
-  [--max-diff <percent>] [--json]` runs without a `design/`.
+  [--max-diff <percent>] [--json]` runs without a `design/`: like `init`, it is exempt from FND
+  §5's search for one.
 - The selection is the references of `manifest.json` that match the filters. An empty selection,
   an unknown state, theme or viewport, or a reference file missing from the bundle exits 2.
 - Each selected reference is compared with `<shots>/<STATE>.<theme>.<viewport id>.png`. A missing
@@ -243,8 +250,9 @@ lists what it changes from the architecture.
   component (absent); a state using `long` exports that set; two exports are byte-identical;
   export refuses a stage before `pages`, a check error, a check that cannot run, an unknown
   feature, a bad viewport name, each forbidden destination and a live lock, leaving a previous
-  bundle intact; a failure injected between the two renames, and an interrupted run, leave the
-  previous bundle in place; `--commit` exports a commit while the working tree differs, and
+  bundle intact; a failure injected between the two renames leaves the previous bundle at
+  `<dir>`, and a run killed there leaves it at `<dir>.old-<pid>`, from where the next export
+  restores it; `--commit` exports a commit while the working tree differs, and
   leaves `design/` untouched; golden-file tests for the three token files, with an alpha color,
   a layered shadow, a shadow aliasing a role, a keyword name and a name collision; `tokens.dart`
   passes `flutter analyze` in a small Flutter package that uses each class, generated into a
@@ -259,11 +267,13 @@ lists what it changes from the architecture.
   the light theme. Measured on the list state: the faithful pair, and three regressions (row 3
   missing, `primary` swapped with `danger`, the list shifted down by 8 px); and the faithful pair
   of the dialog state. Pass when the faithful pair differs by at most
-  2 % and each regression by more. Otherwise, when the faithful pair is below every regression by
-  at least 0.5 point, the default `--max-diff` becomes the midpoint between the faithful pair and
-  the smallest regression. Otherwise the comparison becomes tiled (16 × 16 px tiles, a tile
-  differs when more than 25 % of its pixels differ, `ratio` and `--max-diff` count the percent
-  of tiles), and the prototype runs again with the same rules; when that does not separate them
+  2 % and each regression by more; "the faithful pair" is the larger of the two faithful
+  measures. Otherwise, when the faithful pair is below every regression by at least 0.5 point,
+  the default `--max-diff` becomes the midpoint between the faithful pair and the smallest
+  regression. Otherwise the comparison becomes tiled: pixelmatch runs once on the whole image,
+  its differing pixels are counted per tile of 16 × 16 image pixels (an edge tile counts against
+  its own size), a tile differs when more than 25 % of its pixels differ, and `ratio` and
+  `--max-diff` count the percent of tiles; the prototype runs again with the same rules; when that does not separate them
   either, the plan is blocked. The PR and `evals/hof-prototype.md` record every measurement.
 - **Scope**: §6, §7, the acceptance section of `HANDOFF.md`.
 - **Acceptance**: references produced for the demo model with the sizes of §6; an HTML file
@@ -277,8 +287,9 @@ lists what it changes from the architecture.
 ### HOF-P3: A fresh agent implements one herdr page
 
 - **Scope**: export herdr's feature holding the page whose route is `/feed`, at the herdr commit
-  FND-P6's report names. The agent works in a copy of herdr's repository at that commit, with
-  `design/` removed, and the bundle next to it. It is a fresh headless Claude Code session:
+  FND-P6's report names. The agent works in a new git repository holding herdr's files at that
+  commit without `design/` (`git archive`, then one commit), so no history holds the model, and
+  the bundle next to it. It is a fresh headless Claude Code session:
   `claude -p --strict-mcp-config --mcp-config '{"mcpServers":{}}' --setting-sources ""
   --tools "Read,Write,Edit,Glob,Grep,Bash" --permission-mode dontAsk --allowedTools
   "Read,Write,Edit,Glob,Grep,Bash(flutter:*),Bash(dart:*),Bash(studio compare:*)"`, so any other
