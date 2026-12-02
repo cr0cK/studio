@@ -217,7 +217,7 @@ const cssFamily = (value: unknown): string =>
     .map((name) =>
       GENERIC.has(name)
         ? name
-        : `"${Array.from(name, (c) => (c === '"' || c === '\\' || (c.codePointAt(0) as number) < 0x20 ? ' ' : c)).join('')}"`,
+        : `"${Array.from(name, (c) => (c === '"' || c === '\\' ? `\\${c}` : (c.codePointAt(0) as number) < 0x20 ? ' ' : c)).join('')}"`,
     )
     .join(', ');
 

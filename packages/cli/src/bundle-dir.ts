@@ -177,19 +177,11 @@ export function acquireLock(lock: string): () => void {
 
   const takeover = `${lock}.takeover`;
   if (!tryCreate(takeover)) {
-    // Another taker is at work, or died at it: a dead or old empty takeover file goes, and we retry later.
-    try {
-      const text = readFileSync(takeover, 'utf8');
-      const pid = pidOf(text);
-      const dead =
-        pid !== undefined
-          ? !alive(pid)
-          : text.trim() === '' && Date.now() - statSync(takeover).mtimeMs > STALE_EMPTY_MS;
-      if (dead) rmSync(takeover, { force: true });
-    } catch {
-      // gone
-    }
-    throw new ExportRefused(`${lock} is being taken over by another export; run it again`);
+    // Another taker is at work, or died in the few lines below; that file is never removed here,
+    // since removing it blindly could take another taker's.
+    throw new ExportRefused(
+      `${lock} is being taken over by another export; run it again (if it stays, remove ${takeover})`,
+    );
   }
   try {
     const again = staleness();
@@ -227,7 +219,8 @@ function leftoversOf(dir: string, feature: string): Leftover[] {
     if (!m) continue;
     const pid = Number(m[2]);
     const path = join(parent, entry);
-    if (alive(pid) || bundleFeature(path) !== feature) continue;
+    // With the lock held, this process's own pid is a reused one: its leftovers are dead runs'.
+    if ((alive(pid) && pid !== process.pid) || bundleFeature(path) !== feature) continue;
     out.push({ path, kind: m[1] as 'tmp' | 'old', mtime: statSync(path).mtimeMs });
   }
   return out;
@@ -284,15 +277,20 @@ export interface PublishHooks {
  * Builds the bundle in `<dir>.tmp-<pid>`, then renames the previous one to `<dir>.old-<pid>` and
  * the new one to `<dir>`; a failure before the second rename puts the previous one back.
  */
-export function publishBundle(dir: string, files: BundleFiles, hooks: PublishHooks = {}): void {
+export function publishBundle(
+  dir: string,
+  feature: string,
+  files: BundleFiles,
+  hooks: PublishHooks = {},
+): void {
   const tmp = `${dir}.tmp-${process.pid}`;
   const old = `${dir}.old-${process.pid}`;
   // `<dir>.tmp-<pid>` and `<dir>.old-<pid>` of this pid can only be a pid reused by an earlier run:
-  // they go when they are a bundle (of this feature's export), and stop the export when they are not.
+  // they go when they are a bundle of this feature, and stop the export when they are not.
   for (const leftover of [tmp, old]) {
     if (lstatOrUndefined(leftover) === undefined) continue;
-    if (bundleFeature(leftover) === undefined) {
-      throw new ExportRefused(`${leftover} exists and is not a bundle; remove it`);
+    if (bundleFeature(leftover) !== feature) {
+      throw new ExportRefused(`${leftover} exists and is not a bundle of ${feature}; remove it`);
     }
     rmSync(leftover, { recursive: true, force: true });
   }

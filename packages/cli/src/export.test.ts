@@ -510,6 +510,41 @@ describe('what the export must not touch', () => {
     expect(readFileSync(join(dir, `out.tmp-${process.pid}`, 'keep.txt'), 'utf8')).toBe('mine');
   });
 
+  test('a bundle of another feature at <dir>.tmp-<pid> is not deleted', async () => {
+    const dir = project();
+    const other = join(dir, `out.tmp-${process.pid}`);
+    mkdirSync(other);
+    writeFileSync(join(other, 'bundle.json'), '{"format":1,"feature":"settings"}');
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(2);
+    expect(existsSync(join(other, 'bundle.json'))).toBe(true);
+  });
+
+  test('a previous bundle at <dir>.old-<own pid> comes back before anything is deleted', async () => {
+    const dir = project();
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+    const before = tree(join(dir, 'out'));
+    renameSync(join(dir, 'out'), join(dir, `out.old-${process.pid}`));
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+    expect(tree(join(dir, 'out'))).toEqual(before);
+    expect(leftovers(dir)).toEqual([]);
+  });
+
+  test('a new directory under a parent that became a link is not created in design/', async () => {
+    const dir = project();
+    mkdirSync(join(dir, 'scratch'));
+    const critic: Critic = {
+      ...NO_BROWSER,
+      runRenderChecks: async () => {
+        rmSync(join(dir, 'scratch'), { recursive: true });
+        symlinkSync(join(dir, 'design', 'tokens'), join(dir, 'scratch'));
+        return [];
+      },
+    };
+    const { code } = await run(dir, ['export', 'notes', '--out', 'scratch/new/out'], { critic });
+    expect(code).toBe(2);
+    expect(existsSync(join(dir, 'design', 'tokens', 'new'))).toBe(false);
+  });
+
   test('a parent that becomes a link into design/ during the gate is refused', async () => {
     const dir = project();
     mkdirSync(join(dir, 'scratch'));

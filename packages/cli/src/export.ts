@@ -54,7 +54,9 @@ function isDirty(root: string): boolean {
   if (!changes) return true;
   const own = (f: string) => f.startsWith('design/.export/') || f.startsWith('design/.render/');
   // An ignored file (a font under an ignored `design/fonts/`) goes into the bundle but not the commit.
-  return [...changes.present, ...changes.removed, ...ignoredFiles(root)].some((f) => !own(f));
+  const ignored = ignoredFiles(root);
+  if (!ignored) return true;
+  return [...changes.present, ...changes.removed, ...ignored].some((f) => !own(f));
 }
 
 /** Adds `/.export/` to `design/.gitignore` when it is missing (HOF §1). */
@@ -252,6 +254,7 @@ async function exportFrom(input: {
       throw new ExportRefused(`${dest} changed while it was checked`);
     checkDestination(dest, join(root, 'design'));
   };
+  recheck();
   mkdirSync(dirname(dest), { recursive: true });
   recheck();
   const release = acquireLock(`${dest}.lock`);
@@ -259,7 +262,7 @@ async function exportFrom(input: {
     recheck();
     restoreInterrupted(dest, feature);
     checkDestinationContent(dest, feature, paths);
-    publishBundle(dest, bundle, io.exportHooks);
+    publishBundle(dest, feature, bundle, io.exportHooks);
     removeLeftovers(dest, feature);
     if (input.commit === undefined) ignoreExports(root);
   } finally {

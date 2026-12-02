@@ -135,17 +135,24 @@ function collect(model: Model, pages: PageEntry[], withLayout: boolean): Closure
         if (!own(own(model.data, binding.entity)?.sets, set)) {
           missingSets.push({ entity: binding.entity, set, page: entry.id, state: state.id });
         }
-        // A grouped collection joins the records of a custom set to the same set of the entity a
-        // `key` points to (compose.ts): that set travels with it, when the target has one.
-        if (set !== 'typical' && !(DERIVED_SET_NAMES as readonly string[]).includes(set)) {
-          const fields = Object.values(own(model.entities, binding.entity)?.fields ?? {});
-          for (const field of fields) {
-            const target = field.ref;
-            if (target === undefined || !entities.has(target)) continue;
-            const targetList = sets[target] as string[];
-            if (!targetList.includes(set) && own(own(model.data, target)?.sets, set)) {
-              targetList.push(set);
-            }
+      }
+    }
+  }
+  // A grouped collection joins the records of a custom set to the same set of the entity a `key`
+  // points to (compose.ts); that set travels with it, and so on down the references.
+  const custom = (set: string) =>
+    set !== 'typical' && !(DERIVED_SET_NAMES as readonly string[]).includes(set);
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const name of entities) {
+      for (const set of [...(sets[name] ?? [])].filter(custom)) {
+        for (const field of Object.values(own(model.entities, name)?.fields ?? {})) {
+          const target = field.ref;
+          if (target === undefined || !entities.has(target)) continue;
+          const list = sets[target] as string[];
+          if (!list.includes(set) && own(own(model.data, target)?.sets, set)) {
+            list.push(set);
+            changed = true;
           }
         }
       }

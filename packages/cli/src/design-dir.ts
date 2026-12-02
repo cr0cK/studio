@@ -284,13 +284,26 @@ export function extractDesignAt(root: string, commit: string, dest: string): num
   return count;
 }
 
-/** The files under `design/` that git ignores: a bundle built from them is not what a commit holds. */
-export function ignoredFiles(root: string): string[] {
+/**
+ * The files under `design/` that git ignores, outside the export and render outputs: a bundle built
+ * from them is not what a commit holds. `undefined` when git cannot say.
+ */
+export function ignoredFiles(root: string): string[] | undefined {
   try {
-    return git(root, ['ls-files', '-o', '-i', '--exclude-standard', '-z', '--', 'design'])
+    return git(root, [
+      'ls-files',
+      '-o',
+      '-i',
+      '--exclude-standard',
+      '-z',
+      '--',
+      'design',
+      ':(exclude)design/.export',
+      ':(exclude)design/.render',
+    ])
       .split('\0')
       .filter(Boolean);
   } catch {
-    return [];
+    return undefined;
   }
 }
