@@ -76,7 +76,8 @@ export function moduleSpecifiers(file: string, text: string): string[] {
 
 export function tsxFindings(model: Model, file: string, text: string): Finding[] {
   const out: Finding[] = [];
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
   const at = (node: ts.Node) => ({
     line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1,
   });

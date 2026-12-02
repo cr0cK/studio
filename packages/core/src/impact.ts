@@ -148,9 +148,11 @@ class Reach {
       const text = this.model.files[file] ?? '';
       // Source files are parsed as the kit check parses them; a stylesheet has `@import`.
       const specs = file.endsWith('.css')
-        ? [...text.matchAll(/@import(?:\s|\/\*[\s\S]*?\*\/)*(?:url\()?\s*['"]([^'"]+)['"]/g)].map(
-            (m) => m[1] as string,
-          )
+        ? [
+            ...text
+              .replace(/\/\*[\s\S]*?\*\//g, (c) => ' '.repeat(c.length))
+              .matchAll(/@import(?:\s|\/\*[\s\S]*?\*\/)*(?:url\(\s*)?['"]?([^'"\s)]+)['"]?/g),
+          ].map((m) => m[1] as string)
         : moduleSpecifiers(file, text);
       for (const spec of specs) {
         if (!/^\.{1,2}\//.test(spec)) continue;

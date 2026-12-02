@@ -329,3 +329,14 @@ describe('import forms in helpers', () => {
     expect(states.find((x) => x.id === 'NOTES-LIST')?.flags?.which).not.toBe('note-1-1');
   });
 });
+
+test('a css import by url() with a comment, and a commented-out import', () => {
+  const files = notesModel();
+  files['design/kit/web/shared.css'] = '.s { color: red; }\n';
+  files['design/kit/web/Switch.css'] =
+    `@import /* t */ url(./shared.css);\n${files['design/kit/web/Switch.css']}`;
+  expect(impactOf(load(files), 'design/kit/web/shared.css').pages).toContain('settings');
+  files['design/kit/web/Switch.css'] =
+    `/* @import './shared.css'; */\n${(files['design/kit/web/Switch.css'] as string).replace(/@import[^\n]*\n/, '')}`;
+  expect(impactOf(load(files), 'design/kit/web/shared.css').pages).not.toContain('settings');
+});

@@ -57,23 +57,21 @@ export function measure(args: MeasureArgs): RawFinding[] {
     // of flowing content never is.
     if (axis === 'height' && value.includes('%')) return 0;
     const cs = getComputedStyle(el);
-    const rect = el.getBoundingClientRect();
-    // A transform scales what getBoundingClientRect reads, not the layout the gap is resolved in.
-    const layoutSize =
-      axis === 'width' ? (el as HTMLElement).offsetWidth : (el as HTMLElement).offsetHeight;
-    const scale = layoutSize > 0 ? rect[axis] / layoutSize : 1;
-    const box =
-      axis === 'width'
-        ? rect.width / scale -
-          px(cs.paddingLeft) -
-          px(cs.paddingRight) -
-          px(cs.borderLeftWidth) -
-          px(cs.borderRightWidth)
-        : rect.height -
-          px(cs.paddingTop) -
-          px(cs.paddingBottom) -
-          px(cs.borderTopWidth) -
-          px(cs.borderBottomWidth);
+    // Computed width and height are layout pixels, whatever transform the element sits under.
+    const outer = px(axis === 'width' ? cs.width : cs.height);
+    const inset =
+      cs.boxSizing === 'border-box'
+        ? axis === 'width'
+          ? px(cs.paddingLeft) +
+            px(cs.paddingRight) +
+            px(cs.borderLeftWidth) +
+            px(cs.borderRightWidth)
+          : px(cs.paddingTop) +
+            px(cs.paddingBottom) +
+            px(cs.borderTopWidth) +
+            px(cs.borderBottomWidth)
+        : 0;
+    const box = outer - inset;
     // Percentages read the content box: write them as pixels, so the probe's padding box is moot.
     const resolved = value.replace(
       /(-?[\d.]+)%/g,
@@ -85,7 +83,7 @@ export function measure(args: MeasureArgs): RawFinding[] {
     const probe = document.createElement('div');
     probe.style.cssText = `position:absolute;visibility:hidden;padding:0;border:0;margin:0;${axis}:${value}`;
     el.appendChild(probe);
-    const used = probe.getBoundingClientRect()[axis] / scale;
+    const used = px(getComputedStyle(probe)[axis]);
     probe.remove();
     (el as HTMLElement).style.position = before;
     return used;

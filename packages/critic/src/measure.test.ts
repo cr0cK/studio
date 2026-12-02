@@ -136,3 +136,8 @@ test('a percentage gap under a transform is read in layout pixels', async () => 
   // 4% of 200 px is 8 px, on the scale, scaled or not
   expect(ids(await run(body))).not.toContain('off-scale-spacing');
 });
+
+test('a percentage gap under a rotation is read in layout pixels', async () => {
+  const body = `<h1>t</h1><div style="display:flex;width:200px;height:100px;gap:4%;transform:rotate(45deg)"><span>a</span><span>b</span></div>`;
+  expect(ids(await run(body))).not.toContain('off-scale-spacing');
+});
