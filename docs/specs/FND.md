@@ -60,7 +60,7 @@ the sdp interface are `MCP`. §10 lists what FND changes or defers from the arch
 | `design/pages/<feature>/<page>.json` | A page tree and its states |
 | `design/IA.md` | The information architecture, generated (§8) |
 | `design/extract/` | What `studio init --extract` found, and the debt report (§6) |
-| `design/.gitignore` | Lists `/.render/`, written by `studio init` |
+| `design/.gitignore` | Lists `/.render/` and `/.export/`, written by `studio init` |
 
 - `packages/core` holds one zod schema per JSON file. Every schema is strict: an unknown field is
   an error, except under a `$extensions` key, which any object of a token file may hold and which
@@ -123,7 +123,7 @@ the sdp interface are `MCP`. §10 lists what FND changes or defers from the arch
   - `icon` is an icon of `design/icons/`; `hue` is a color role.
   - `fields` maps a field name to `{ type: "string" | "number" | "boolean" | "date" | "enum",
     values? (enum), optional?, key?, unique?, ref? }`. Every entity has an `id` field, `string`,
-    `unique`. `key: true` marks a field used to join or group (a workspace id on an agent);
+    `unique`. `unique` is allowed on `string`, `number` and `date` fields only. `key: true` marks a field used to join or group (a workspace id on an agent);
     `ref` names the entity a key points to.
   - `views` has `ref` (inline chip), `row`, `card` and `header`, each a node tree (§2.7) in which
     a prop value may be `{ "bind": "<field>" }`. Only entity views may bind fields.
@@ -135,12 +135,14 @@ the sdp interface are `MCP`. §10 lists what FND changes or defers from the arch
     spaces, until it is at least three times its length and at least 40 characters, then its
     first 40 characters have their spaces replaced by `-`;
   - `many`: 500 records, cycling through `typical`; `id` and each `unique` field get the suffix
-    `-<n>`; other fields, `key` fields included, keep their values, so groups and joins hold;
+    `-<n>`, or `+ n` for a `number` and `+ n` days for a `date`; other fields, `key` fields
+    included, keep their values, so groups and joins hold;
   - `sparse`: every optional field removed;
   - `i18n`: each `string` field not `key`, not `unique` and not `id` made 30 % longer (rounded
     up) by appending `àéîõü` repeated, with its own words kept.
-- A record that fails its entity's fields, or a `ref` key that names no record of the same set
-  name in the target entity's data, is a `fixture` finding.
+- A record that fails its entity's fields, or a `ref` key that names no record of the target
+  entity's set of the same name (for a derived set, of its `typical` set), is a `fixture`
+  finding.
 
 ### 2.5 Kit
 
@@ -169,6 +171,7 @@ the sdp interface are `MCP`. §10 lists what FND changes or defers from the arch
   `kit/web/<Name>.css`, which the renderer loads. It is trusted code of the product repo, run by
   studio's render process (§3). Its rules, checked from the source (`studio check`, no render):
   - imports only `react` and files under `design/kit/web/` (`kit-import`);
+  - renders synchronously: no `Suspense`, `lazy` or `use(` (`kit-suspense`);
   - no JSX `style` attribute (`kit-inline-style`);
   - CSS values: `var(--…)` with no fallback, `calc()` of those and numbers, keywords, `0`,
     percentages, unitless numbers; any literal color, length, or z-index is `kit-literal`;
@@ -218,7 +221,9 @@ the sdp interface are `MCP`. §10 lists what FND changes or defers from the arch
 
 ### 2.7 Pages and states
 
-- A page is `{ id, archetype, title, route, data, tree, states, intent?, provenance }`.
+- A page is `{ id, archetype, title, route, data, tree, states, intent?, sample?, provenance }`.
+  - `sample: true` marks the direction's sample page (§8): exactly one page has it from
+    `stage: direction` on (`sample` finding otherwise); the flag then stays, with no other effect.
   - `intent` is `{ summary, patterns: [{ pattern, why }] }`: what the page is for, and why each
     pattern it uses was chosen, written by the page worker.
   - `route` is a path (`/keys/:id`); query and fragment are not part of a route.
@@ -289,9 +294,12 @@ the sdp interface are `MCP`. §10 lists what FND changes or defers from the arch
   `Collection` item).
 - The output is semantic HTML: landmarks from the layout zones, `button` and `a` for actions,
   labeled fields, headings from `Section` depth.
-- **Actions in a static preview**: an action with a `to` is a link to that state's file
-  (`<STATE>.<theme>.<width>.html`) in the same output directory; a `confirm` links to its state;
-  an action with no `to` is a `button` that does nothing.
+- **Viewport ids**: `375`, `768` and `1280` for the default viewports, the name for an extra
+  viewport. Every rendered file is named `<STATE>.<theme>.<viewport id>.html` and `.png`.
+- **Actions in a static preview**: every action with a `to` or a `confirm` carries
+  `data-studio-to`. It is a link to its target's file at the same viewport and theme when that
+  file is part of the same output, else to the target's `375` file when that one is, else an
+  inert `a` with `aria-disabled="true"`. An action with no `to` is a `button` that does nothing.
 - **Overlays**: an overlay is drawn open, on its layer, over the page, with the layer's scrim, as
   an element with `role="dialog"` and `aria-modal="true"` for the `modal` layer. Focus trapping,
   keyboard and dismissal behavior are not exercised in a static preview; they are specified by the
@@ -320,7 +328,8 @@ of the elements at fault.
 | `schema` | A file is not valid JSON (with its line), fails its schema (one finding per issue; an unknown key is reported at the key's pointer), or an alias does not resolve |
 | `fixture`, `design-md`, `pattern` | §2.4, §2.2, §2.6 |
 | `token-contrast`, `space-grid`, `type-roles` | §2.3 |
-| `kit-import`, `kit-inline-style`, `kit-literal`, `kit-position`, `status-role-scope`, `status-cue` | §2.5 |
+| `kit-import`, `kit-suspense`, `kit-inline-style`, `kit-literal`, `kit-position`, `status-role-scope`, `status-cue` | §2.5 |
+| `sample` | §2.7 |
 | `unknown-ref` | A node, view, action `to`, `confirm`, `groupBy`, `ref`, or `viewports` entry names something that does not exist |
 | `states-required` | §2.7 |
 | `primary-action` | More than one `Button` of variant `primary` can be drawn in one state on the base layer, or in one overlay; or an archetype with `primaryAction: "one"` has a state with none |
@@ -390,7 +399,7 @@ command but `init` exits 2 with "no design/ found; run studio init".
 | `studio fixtures` | Rewrites the derived fixture sets of §2.4 |
 | `studio ia` | Rewrites `design/IA.md` from the model: entities with their fields, pages with route, archetype and bindings, navigation |
 | `studio check [<page>...] [--changed] [--quick] [--json]` | §4 |
-| `studio render <page>[#<STATE>] [--width <px>] [--theme light\|dark] [--out <dir>]` | Writes `<STATE>.<theme>.<width>.html` and `.png` per state; by default every state of the page, at 375, 768 and 1280 and its extra viewports, in both themes, into `design/.render/` |
+| `studio render <page>[#<STATE>] [--viewport <id>] [--theme light\|dark] [--out <dir>]` | Writes `<STATE>.<theme>.<viewport id>.html` and `.png` per state (§3); by default every state of the page, at 375, 768 and 1280 and its extra viewports, in both themes, into `design/.render/` |
 | `studio render --all [--out <dir>]` | Every state of every page, plus an `index.html` contact sheet, grouped by feature and page, each state at its widths |
 | `studio impact <target> [--json]` | The pages that use a component, a token path, an entity, an archetype, a pattern, the layout, or a file under `design/`, one per line |
 | `studio up` | Prints "studio up arrives with LIV" and exits 2 |
@@ -446,8 +455,8 @@ command but `init` exits 2 with "no design/ found; run studio init".
   of the 57 mockup states becomes a state with the same id. The mockup's landscape (844 × 390) and
   tablet (1024 × 768) states use the extra viewports `landscape` and `tablet`.
 - **Output**: herdr's `design/`, with `minTarget` 48 (herdr's dense controls grow to it; no
-  exception), its tokens and contracts extracted from its design system, and its pages. It is
-  proposed to herdr-anywhere as a pull request that adds `design/` and changes nothing else.
+  exception), its tokens and contracts extracted from its design system, and its pages, on a
+  herdr-anywhere branch that adds `design/` and changes nothing else.
 - **What it must remove**: at most the 7 type roles; every spacing on the scale; each entity
   (host, key, agent, shell, workspace, pane) drawn only through its views; a status never by color
   alone; one dismissal control per overlay; zero error findings over every state and viewport.
@@ -608,9 +617,10 @@ command but `init` exits 2 with "no design/ found; run studio init".
   this repository, holds `evals/herdr-nav/report.md`: the drift metrics before and after, the
   times of §4.3, the time per page worker, the fidelity deviations, and the defects of studio
   found by the run. A defect that blocks this acceptance is fixed in this PR; any other is a new
-  issue. herdr's `design/` is the run's output, proposed to herdr-anywhere in its own pull
-  request, which the owner reviews outside this plan.
+  issue. herdr's `design/` is the run's output: it is committed on a herdr-anywhere branch
+  `studio/nav-model`, pushed, and the report names that branch and its commit, which LIV-P4 and
+  HOF-P3 use. Proposing it to herdr-anywhere as a pull request is a step outside this plan.
 - **Acceptance**: every one of the 57 state ids is a state of herdr's model; `studio check` on it
   returns no error; the metrics of §7 hold; every dropped content is restored or listed as a
-  deviation; the times of §4.3 hold; the herdr pull request is open, with the contact sheet and
-  the proposed decisions in its description.
+  deviation; the times of §4.3 hold; the report names the pushed herdr commit, the contact sheet
+  and the proposed decisions.
