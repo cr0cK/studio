@@ -106,7 +106,9 @@ export function pinItem(pin: AnnotationTarget): string | undefined {
 }
 
 export function isLiveDrawing(pathname: string): boolean {
-  return /^\/draw\/(?:layout|(?:state|kit|entity)\/[^/]+)$/.test(pathname);
+  return /^\/draw\/(?:layout|(?:state|kit|entity)\/[^/]+|iteration\/\d+\/after\/[^/]+)$/.test(
+    pathname,
+  );
 }
 
 export function pinElement(

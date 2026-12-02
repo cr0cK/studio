@@ -133,6 +133,26 @@ async function readHead(root: string, options: GitOptions): Promise<GitHead> {
 export const gitHead = (root: string, options: GitOptions = {}): Promise<GitResult<GitHead>> =>
   result(() => readHead(root, options));
 
+/** Materialize a design tree without touching the checkout or its index. */
+export async function extractDesign(
+  root: string,
+  source: { commit: string | null } | { snapshot: string | null },
+  destination: string,
+  options: GitOptions,
+): Promise<string | null> {
+  const tree = 'commit' in source ? await entry(root, source.commit, options) : source.snapshot;
+  if (tree === null) return null;
+  const index = join(destination, 'index');
+  await git(root, ['read-tree', tree], options, index);
+  await git(
+    root,
+    ['checkout-index', '--all', `--prefix=${join(destination, 'design')}/`],
+    options,
+    index,
+  );
+  return tree;
+}
+
 async function entry(
   root: string,
   tree: string | null,

@@ -6,7 +6,8 @@ import { Chat } from './Chat';
 
 test('renders the three tabs', () => {
   const html = renderToString(<App />);
-  for (const tab of TABS) expect(html).toContain(tab);
+  for (const tab of [...TABS, 'Chat', 'Activity', 'Findings']) expect(html).toContain(tab);
+  expect(html).not.toContain('History');
 });
 
 const snapshot = (over: Partial<Snapshot> = {}): Snapshot => ({
@@ -19,6 +20,10 @@ const snapshot = (over: Partial<Snapshot> = {}): Snapshot => ({
   annotations: [],
   annotationAsks: {},
   revision: null,
+  iteration: null,
+  recentIterations: [],
+  dirtyDesign: null,
+  findings: { snapshot: null, outdated: false, findings: [] },
   ...over,
 });
 

@@ -560,3 +560,51 @@ test('checkpoint links serve IA as text and the FND direction sample in a sandbo
   symlinkSync(join(root, 'design/IA.md'), sample);
   expect((await get('/draw/direction/2')).status).toBe(404);
 });
+
+test('iteration drawings carry the immutable before and after trees for the current review', async () => {
+  const root = demo();
+  git(root, 'add', '--', 'design');
+  git(root, 'commit', '-qm', 'initial');
+  const baseline = git(root, 'rev-parse', 'HEAD:design');
+  const { get, studio } = await open(root, { agent: true, mode: 'inbox' });
+  const plan = await postJson(studio.port, '/agent/plan', agent(studio), {
+    level: 'page',
+    targets: ['overview'],
+    reason: 'Update the overview',
+  });
+  expect(plan.status, plan.body).toBe(200);
+  const { iteration } = JSON.parse(plan.body);
+  const file = join(root, OVERVIEW);
+  const original = readFileSync(file, 'utf8');
+  writeFileSync(file, original.replace('Storage used', 'Space remaining'));
+  const done = await postJson(studio.port, '/agent/ready', agent(studio), {
+    iteration,
+    summary: 'Updated overview',
+  });
+  expect(done.status, done.body).toBe(200);
+  const { snapshot } = JSON.parse((await get('/api/state')).body).iteration;
+  expect(snapshot).not.toBe(baseline);
+  const query = new URLSearchParams({ iteration: String(iteration), snapshot });
+  const manifest = await get(`/api/iteration/review?${query}`);
+  expect(manifest.status, manifest.body).toBe(200);
+  expect(JSON.parse(manifest.body)).toMatchObject({
+    snapshot,
+    states: expect.arrayContaining([{ id: 'OVERVIEW', label: 'Overview' }]),
+  });
+
+  const draw = (side: string, hash = snapshot) =>
+    get(`/draw/iteration/${iteration}/${side}/state%3AOVERVIEW?snapshot=${hash}&viewport=375`);
+  const [before, after] = await Promise.all([
+    check(draw('before'), 200),
+    check(draw('after'), 200),
+  ]);
+  expect(before).toContain(`<meta name="studio-snapshot" content="${baseline}">`);
+  expect(before).toContain('Storage used');
+  expect(after).toContain(`<meta name="studio-snapshot" content="${snapshot}">`);
+  expect(after).toContain('Space remaining');
+  await check(draw('after', baseline), 409);
+  expect(git(root, 'diff', '--cached', '--name-only')).toBe('');
+  expect(readFileSync(file, 'utf8')).toContain('Space remaining');
+  await studio.close();
+  expect(readFileSync(file, 'utf8')).toContain('Space remaining');
+});

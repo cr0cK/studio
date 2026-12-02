@@ -1,5 +1,6 @@
 import { type FormEvent, useRef, useState } from 'react';
-import { type Annotation, type ChatItem, post } from './api';
+import { type Annotation, type ChatItem, type CheckpointItem, post } from './api';
+import { CheckpointCard } from './Checkpoint';
 
 const time = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -105,11 +106,15 @@ export function Chat({
   disabled,
   answers,
   orphaned,
+  checkpointsDisabled = disabled,
+  openDirection = () => {},
 }: {
-  items: ChatItem[];
+  items: (ChatItem | CheckpointItem)[];
   disabled: boolean;
   answers: AnswerControls;
   orphaned: readonly Annotation[];
+  checkpointsDisabled?: boolean;
+  openDirection?: (href: string, label: string) => void;
 }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -126,10 +131,18 @@ export function Chat({
   };
   return (
     <section className="chat" aria-label="Chat">
-      <h2>Chat</h2>
       <ol>
         {items.map((item) =>
-          item.kind === 'ask' ? (
+          item.kind === 'checkpoint' ? (
+            <li key={item.n} className="chat-item agent">
+              <CheckpointCard
+                item={item.checkpoint}
+                disabled={checkpointsDisabled}
+                openDirection={openDirection}
+              />
+              <time>{time(item.at)}</time>
+            </li>
+          ) : item.kind === 'ask' ? (
             <li key={item.n} className="chat-item agent ask">
               <Question item={item} disabled={disabled} answers={answers} />
               <time>{time(item.at)}</time>

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnnotateButton, type AnnotationControls, AnnotationOverlay } from './AnnotationOverlay';
 import { annotationKey, type DrawingContext, isLiveDrawing, sizeClassOf } from './annotations';
-import type { ModelSnapshot } from './api';
+import type { Iteration, ModelSnapshot, Side } from './api';
+import type { Preview } from './Findings';
 
 export const SIZES = [
   { label: 'Compact', id: '375', width: 375, height: 812 },
@@ -28,6 +29,14 @@ interface DrawingProps {
   valid: boolean;
   navigate: (id: string) => void;
   annotations: AnnotationControls;
+  review?:
+    | {
+        id: Iteration['id'];
+        snapshot: Iteration['snapshot'];
+        side: Side;
+        onFrameLoad: (viewport: string, snapshot: string | null | undefined) => void;
+      }
+    | undefined;
 }
 
 function pathFor(item: string): string {
@@ -43,6 +52,10 @@ function dimensions(viewport: Viewport) {
 
 const GAP = 16;
 
+export function frameIds(size: Size, extra: string): readonly string[] {
+  return extra ? [extra] : size === 'all' ? SIZES.map(({ id }) => id) : [size];
+}
+
 export function Drawing({
   item,
   size,
@@ -53,11 +66,15 @@ export function Drawing({
   valid,
   navigate,
   annotations,
+  review,
 }: DrawingProps) {
   const region = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [annotating, setAnnotating] = useState(false);
-  const path = pathFor(item);
+
+  const path = review
+    ? `/draw/iteration/${review.id}/${review.side}/${encodeURIComponent(item)}`
+    : pathFor(item);
   const enabled = annotations.enabled && isLiveDrawing(path);
   const mode = enabled && annotating;
   const toggle = useCallback(() => setAnnotating((active) => !active), []);
@@ -66,9 +83,7 @@ export function Drawing({
   const extraSize = viewports[extra];
   const frames = extraSize
     ? [{ id: extra, label: extra, ...extraSize }]
-    : compared
-      ? SIZES
-      : SIZES.filter(({ id }) => id === size);
+    : SIZES.filter(({ id }) => frameIds(size, extra).includes(id));
 
   useEffect(() => {
     const element = region.current;
@@ -95,7 +110,9 @@ export function Drawing({
       <div className="drawing-region" ref={region}>
         <div className="drawings" style={{ gap: GAP }}>
           {frames.map((viewport) => {
-            const url = `${path}?viewport=${encodeURIComponent(viewport.id)}&theme=${theme}`;
+            const query = new URLSearchParams({ viewport: viewport.id, theme });
+            if (review) query.set('snapshot', review.snapshot ?? '');
+            const url = `${path}?${query}`;
             const { width, height } = dimensions(viewport);
             return (
               <div className="drawing" key={url} style={{ width: width * scale }}>
@@ -107,7 +124,6 @@ export function Drawing({
                     height,
                     scale,
                     revision,
-                    valid,
                     navigate,
                     annotations,
                     mode,
@@ -115,6 +131,10 @@ export function Drawing({
                     toggle,
                     close,
                   }}
+                  valid={!review && valid}
+                  onFrameLoad={
+                    review ? (snapshot) => review.onFrameLoad(viewport.id, snapshot) : undefined
+                  }
                   {...{ item, theme }}
                   viewportWidth={viewport.width}
                   all={compared}
@@ -123,6 +143,53 @@ export function Drawing({
               </div>
             );
           })}
+        </div>
+      </div>
+    </>
+  );
+}
+
+const noop = () => {};
+
+export function PreviewDrawing({
+  preview,
+  back,
+  annotations,
+}: {
+  preview: Preview;
+  back: () => void;
+  annotations: AnnotationControls;
+}) {
+  const { href, title, width, height } = preview;
+  return (
+    <>
+      <div className="preview-toolbar">
+        <strong>{title}</strong>
+        <button type="button" onClick={back}>
+          Back to canvas
+        </button>
+      </div>
+      <AnnotateButton disabled />
+      <div className="drawing-region">
+        <div className="drawings">
+          <div className="drawing diagnostic-drawing" style={{ width }}>
+            <Frame
+              url={href}
+              {...{ title, width, height, annotations }}
+              scale={1}
+              revision={0}
+              valid={false}
+              navigate={noop}
+              item=""
+              theme="light"
+              viewportWidth={width}
+              all={false}
+              mode={false}
+              enabled={false}
+              toggle={noop}
+              close={noop}
+            />
+          </div>
         </div>
       </div>
     </>
@@ -162,6 +229,7 @@ interface FrameProps {
   enabled: boolean;
   toggle: () => void;
   close: () => void;
+  onFrameLoad?: ((snapshot: string | null | undefined) => void) | undefined;
 }
 
 function Frame({
@@ -182,14 +250,15 @@ function Frame({
   enabled,
   toggle,
   close,
+  onFrameLoad,
 }: FrameProps) {
   const iframe = useRef<HTMLIFrameElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const [loaded, setLoaded] = useState<{ doc: Document }>();
   const drawn = useRef(revision);
   const [, redraw] = useState(0);
-  const latest = useRef({ navigate, mode, enabled, toggle, close });
-  latest.current = { navigate, mode, enabled, toggle, close };
+  const latest = useRef({ navigate, mode, enabled, toggle, close, onFrameLoad });
+  latest.current = { navigate, mode, enabled, toggle, close, onFrameLoad };
   const context = useMemo<DrawingContext>(
     () => ({ item, theme, width: viewportWidth, all }),
     [item, theme, viewportWidth, all],
@@ -197,7 +266,10 @@ function Frame({
 
   function load() {
     const doc = iframe.current?.contentDocument;
-    setLoaded(doc && doc.URL !== 'about:blank' ? { doc } : undefined);
+    if (doc?.URL === 'about:blank') return;
+    setLoaded(doc ? { doc } : undefined);
+    const marker = doc?.querySelector<HTMLMetaElement>('meta[name="studio-snapshot"]');
+    onFrameLoad?.(marker ? marker.content || null : undefined);
   }
 
   useEffect(() => {
@@ -232,6 +304,7 @@ function Frame({
       win?.removeEventListener('pagehide', unload);
     }
     function unload() {
+      latest.current.onFrameLoad?.(undefined);
       detach();
       setLoaded((current) => (current === loaded ? undefined : current));
     }

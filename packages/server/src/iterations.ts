@@ -763,10 +763,15 @@ export class Iterations {
   abandon(id: number): Promise<IterationResult<Decision>> {
     return this.run(async () => {
       const record = this.currentRecord;
-      if (record?.id !== id || !canAbandon.includes(record.outcome)) return ignored;
+      if (
+        record?.id !== id ||
+        (!canAbandon.includes(record.outcome) && record.outcome !== 'refusing')
+      )
+        return ignored;
       const head = await this.currentBaseline(record);
       if (head.ok) {
         if (record.outcome !== 'failed' && !this.options.sessionEnded?.()) return ignored;
+        if (record.outcome === 'refusing' && !this.error) return ignored;
         const restored = await this.restore(record, head.value);
         if (!restored.ok) return restored;
       } else if (head.error.code !== 'changed-since-review') {

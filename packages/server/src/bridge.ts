@@ -409,7 +409,12 @@ export class Bridge {
   }
 
   async decide(action: (typeof decisions)[number], body: Record<string, unknown>) {
-    if (action === 'commit' || action === 'discard' || action === 'retry') this.requireAgent();
+    if (
+      action === 'commit' ||
+      action === 'discard' ||
+      (action === 'retry' && this.iterations.current?.outcome !== 'refusing')
+    )
+      this.requireAgent();
     if (action === 'commit' || action === 'discard') {
       fields(body, ['iteration']);
       // The dirty baseline has no open iteration and is presented with a null id.
@@ -436,6 +441,13 @@ export class Bridge {
     fields(body, ['iteration', 'snapshot']);
     const snapshot = gitId(body.snapshot, 'snapshot');
     return value(await this.iterations[action](id, snapshot));
+  }
+
+  reviewIteration(id: number): IterationRecord | undefined {
+    const record = this.iterations.current;
+    if (record?.id === id && ['ready', 'accepting', 'refusing'].includes(record.outcome)) {
+      return record;
+    }
   }
 
   checkpointArtifact(id: number, index: number): { path: string; data: Buffer } | undefined {

@@ -171,6 +171,11 @@ export function createHandler(o: HttpOptions) {
       DRAW_HEADERS,
     );
 
+  const review = (id: string, url: URL) => {
+    const record = bridge.reviewIteration(Number(id));
+    if (record && url.searchParams.get('snapshot') === (record.snapshot ?? '')) return record;
+  };
+
   async function route(
     req: IncomingMessage,
     res: ServerResponse,
@@ -180,6 +185,26 @@ export function createHandler(o: HttpOptions) {
     const { pathname } = url;
     const method = req.method ?? 'GET';
     if (pathname.startsWith('/draw/')) {
+      if (pathname.startsWith('/draw/iteration/')) {
+        const match = /^\/draw\/iteration\/([1-9]\d*)\/(before|after)\/([^/]+)$/.exec(pathname);
+        const id = match?.[1];
+        const side = match?.[2];
+        const encoded = match?.[3];
+        if (!id || (side !== 'before' && side !== 'after') || !encoded)
+          return sendDrawing(res, 400, 'Invalid iteration drawing');
+        let item: string;
+        try {
+          item = decodeURIComponent(encoded);
+        } catch {
+          return sendDrawing(res, 400, 'Invalid iteration drawing');
+        }
+        if (!/^(?:empty|layout|(?:state|kit|entity):[^/]+)$/.test(item))
+          return sendDrawing(res, 400, 'Invalid iteration drawing');
+        const record = review(id, url);
+        if (!record) return sendDrawing(res, 409, 'The review changed');
+        const { status, html } = await canvas.drawReview(record, side, item, url);
+        return sendDrawing(res, status, html);
+      }
       if (pathname.startsWith('/draw/direction/')) {
         const number = /^\/draw\/direction\/([1-9]\d*)$/.exec(pathname)?.[1];
         if (!number || url.search) return sendDrawing(res, 400, 'Invalid direction');
@@ -229,11 +254,33 @@ export function createHandler(o: HttpOptions) {
       });
       const routes: Record<string, Route> = {
         '/api/model': { method: 'GET', run: () => json(res, 200, canvas.snapshot()) },
+        '/api/iteration/review': {
+          method: 'GET',
+          run: async () => {
+            const record = review(url.searchParams.get('iteration') ?? '', url);
+            if (!record) throw new ApiError('changed-since-review', 'The review changed', 409);
+            let states: Awaited<ReturnType<Canvas['reviewStates']>>;
+            try {
+              states = await canvas.reviewStates(record);
+            } catch (error) {
+              const reason = error instanceof Error ? error.message : String(error);
+              throw new ApiError('review-drawing', `Could not load review: ${reason}`, 500);
+            }
+            json(res, 200, states);
+          },
+        },
         [fontPath]: {
           method: 'GET',
-          run: () => {
+          run: async () => {
             const path = url.searchParams.get('path') ?? '';
-            const data = canvas.font(path);
+            const id = url.searchParams.get('iteration');
+            const record = id !== null && review(id, url);
+            const data =
+              id === null
+                ? canvas.font(path)
+                : record
+                  ? await canvas.reviewFont(record, url.searchParams.get('side') ?? '', path)
+                  : undefined;
             if (data === undefined) return send(res, 404, 'Font not found');
             const type = FONT_TYPE[extname(path)] ?? 'application/octet-stream';
             return send(res, 200, Buffer.from(data, 'base64'), type);

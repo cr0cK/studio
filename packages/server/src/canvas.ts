@@ -1,3 +1,4 @@
+import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   FILES,
@@ -16,6 +17,9 @@ import { describeThrown, entityPage, kitSheetPage, sizeClassOf } from '@studio/r
 import { readArtifact } from './checkpoints.js';
 import { readDesignFiles, readFonts } from './design-files.js';
 import type { Findings } from './findings.js';
+import { extractDesign } from './iteration-git.js';
+import type { IterationRecord } from './iterations.js';
+import { studioDirOf } from './session.js';
 import { type DesignChange, watchDesign } from './watch.js';
 
 export interface DesignEvent {
@@ -31,6 +35,46 @@ interface GoodDesign {
 }
 
 export const fontPath = '/api/design-font';
+const reviewSide = ['before', 'after'] as const;
+type ReviewSide = (typeof reviewSide)[number];
+type ReviewDesign = {
+  snapshot: string | null;
+  files: Record<string, string>;
+  fonts: Record<string, string>;
+  model?: Model;
+  error?: string;
+  worker?: KitWorker;
+};
+type Review = {
+  id: number;
+  snapshot: string | null;
+  abort: AbortController;
+  designs: Promise<Record<ReviewSide, ReviewDesign>>;
+};
+
+function modelErrors({ model, findings, fatal }: ReturnType<typeof loadModel>) {
+  const errors = findings
+    .filter(
+      ({ check, file }) =>
+        check === 'schema' &&
+        !(
+          // LIV has an empty IA canvas before there is a layout to draw.
+          file === FILES.layout &&
+          model.files[file] === undefined &&
+          model.states.size === 0 &&
+          model.studio !== undefined &&
+          !stageAtLeast(model.studio.stage, 'layout')
+        ),
+    )
+    .map(({ file, message }) => ({ file, message }));
+  if (fatal) errors.push({ file: FILES.studio, message: fatal.message });
+  return errors;
+}
+
+function reviewDocument(html: string, snapshot: string | null) {
+  return html.replace('<head>', `<head><meta name="studio-snapshot" content="${snapshot ?? ''}">`);
+}
+
 const CODE_FILE = /\.(?:tsx?|jsx?|mjs|cjs)$/;
 const MAX_DRAW_ATTEMPTS = 5;
 type Drawing = { status: number; html: string };
@@ -207,6 +251,9 @@ export class Canvas {
   private warmed = new Map<string, Promise<Drawing>>();
   private generation = 0;
   private closed = false;
+  private review: Review | undefined;
+  private reviewCloseError: unknown;
+  private readonly retiredReviews = new Set<Promise<void>>();
 
   constructor(
     private readonly root: string,
@@ -261,22 +308,9 @@ export class Canvas {
     this.warmed = new Map();
     try {
       const files = readDesignFiles(this.root);
-      const { model, findings, fatal } = loadModel(files);
-      const errors = findings
-        .filter(
-          ({ check, file }) =>
-            check === 'schema' &&
-            !(
-              // LIV has an empty IA canvas before there is a layout to draw.
-              file === FILES.layout &&
-              files[file] === undefined &&
-              model.states.size === 0 &&
-              model.studio !== undefined &&
-              !stageAtLeast(model.studio.stage, 'layout')
-            ),
-        )
-        .map(({ file, message }) => ({ file, message }));
-      if (fatal) errors.push({ file: FILES.studio, message: fatal.message });
+      const loaded = loadModel(files);
+      const { model } = loaded;
+      const errors = modelErrors(loaded);
       if (errors.length > 0) {
         this.findings?.render('read', []);
         this.notify([], errors);
@@ -370,6 +404,184 @@ export class Canvas {
 
   font(name: string): string | undefined {
     return own(this.good?.fonts, name);
+  }
+
+  private async loadReviewDesign(
+    source: Parameters<typeof extractDesign>[1],
+    signal: AbortSignal,
+  ): Promise<ReviewDesign> {
+    const dir = await mkdtemp(join(studioDirOf(this.root), 'review-'));
+    try {
+      const snapshot = await extractDesign(this.root, source, dir, { signal });
+      if (snapshot === null) return { snapshot, files: {}, fonts: {} };
+      const files = readDesignFiles(dir);
+      const fonts = readFonts(dir);
+      const loaded = loadModel(files);
+      const errors = modelErrors(loaded);
+      return {
+        snapshot,
+        files,
+        fonts,
+        model: loaded.model,
+        ...(errors[0] && { error: `${errors[0].file} — ${errors[0].message}` }),
+      };
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  private retireReview(): void {
+    const review = this.review;
+    if (!review) return;
+    this.review = undefined;
+    review.abort.abort();
+    const retired = review.designs.then(
+      ({ before, after }) => {
+        try {
+          before.worker?.close();
+        } finally {
+          after.worker?.close();
+        }
+      },
+      () => undefined,
+    );
+    this.retiredReviews.add(retired);
+    void retired.then(
+      () => this.retiredReviews.delete(retired),
+      (error: unknown) => {
+        this.reviewCloseError ??= error;
+        this.retiredReviews.delete(retired);
+      },
+    );
+  }
+
+  private async reviewDesigns(record: IterationRecord) {
+    if (this.closed) throw new Error('The studio is closing');
+    let review = this.review;
+    if (review?.id !== record.id || review.snapshot !== record.snapshot) {
+      this.retireReview();
+      const abort = new AbortController();
+      const designs = (async () => {
+        const [before, after] = await Promise.allSettled([
+          this.loadReviewDesign({ commit: record.baseline }, abort.signal),
+          this.loadReviewDesign({ snapshot: record.snapshot }, abort.signal),
+        ]);
+        if (before.status === 'rejected') throw before.reason;
+        if (after.status === 'rejected') throw after.reason;
+        return { before: before.value, after: after.value };
+      })();
+      review = { id: record.id, snapshot: record.snapshot, abort, designs };
+      this.review = review;
+    }
+    try {
+      const designs = await review.designs;
+      review.abort.signal.throwIfAborted();
+      return designs;
+    } catch (error) {
+      if (this.review === review) this.retireReview();
+      throw error;
+    }
+  }
+
+  async reviewStates(record: IterationRecord) {
+    const { before, after } = await this.reviewDesigns(record);
+    const changed = [
+      ...changedKeys(before.files, after.files),
+      ...changedKeys(before.fonts, after.fonts).map((path) => `design/fonts/${path}`),
+    ];
+    const states = (design: ReviewDesign) =>
+      design.model
+        ? impactedItems(design.model, changed).filter((id) => id.startsWith('state:'))
+        : [];
+    return {
+      snapshot: after.snapshot,
+      states: [...new Set([...states(before), ...states(after)])].map((item) => {
+        const id = item.slice('state:'.length);
+        const model = after.model?.states.has(id) ? after.model : before.model;
+        const where = model?.states.get(id);
+        const state = model?.pages.find(({ id }) => id === where?.page)?.page.states[
+          where?.index ?? -1
+        ];
+        return { id, label: state?.label ?? id };
+      }),
+      viewports: {
+        before: before.model?.studio?.viewports ?? {},
+        after: after.model?.studio?.viewports ?? {},
+      },
+    };
+  }
+
+  async reviewFont(record: IterationRecord, side: string, name: string) {
+    if (side !== 'before' && side !== 'after') return;
+    return own((await this.reviewDesigns(record))[side].fonts, name);
+  }
+
+  async drawReview(
+    record: IterationRecord,
+    side: ReviewSide,
+    item: string,
+    url: URL,
+  ): Promise<Drawing> {
+    try {
+      const designs = await this.reviewDesigns(record);
+      const { model, fonts, snapshot, error } = designs[side];
+      if (error) return { status: 409, html: `Could not draw: ${error}` };
+      const colon = item.indexOf(':');
+      const path =
+        colon < 0
+          ? `/draw/${item}`
+          : `/draw/${item.slice(0, colon)}/${encodeURIComponent(item.slice(colon + 1))}`;
+      const job = model && pageJob(model, path);
+      if (!job || !model) {
+        const message =
+          item === 'empty'
+            ? 'Nothing to draw yet'
+            : side === 'before'
+              ? 'No earlier version'
+              : 'No later version';
+        return {
+          status: 200,
+          html: reviewDocument(
+            `<!doctype html><html><head><meta charset="utf-8"></head><body><p>${message}</p></body></html>`,
+            snapshot,
+          ),
+        };
+      }
+      const viewportId = url.searchParams.get('viewport') ?? '1280';
+      const other = designs[side === 'before' ? 'after' : 'before'].model;
+      const viewport = viewportOf(model, viewportId) ?? (other && viewportOf(other, viewportId));
+      const theme = url.searchParams.get('theme') ?? 'light';
+      if (!viewport || (theme !== 'light' && theme !== 'dark'))
+        return { status: 400, html: 'Unknown viewport or theme' };
+      const design = designs[side];
+      // The extracted files have been read into memory. The worker needs only those bytes.
+      if (this.closed || this.review?.snapshot !== record.snapshot || this.review.id !== record.id)
+        return { status: 409, html: 'The review changed' };
+      design.worker ??= new KitWorker(design.files, fonts, 10_000);
+      const { html } = await design.worker.render({
+        ...job,
+        viewport,
+        theme,
+        frame: sizeClassOf(viewport.width) === 'compact',
+        hrefs: Object.fromEntries(
+          [...model.states.keys()].map((id) => [id, `/draw/state/${encodeURIComponent(id)}`]),
+        ),
+        fontUrls: Object.fromEntries(
+          Object.keys(fonts).map((name) => {
+            const query = new URLSearchParams({
+              iteration: String(record.id),
+              side,
+              path: name,
+              snapshot: record.snapshot ?? '',
+            });
+            return [name, `${fontPath}?${query}`];
+          }),
+        ),
+      });
+      return { status: 200, html: reviewDocument(html, snapshot) };
+    } catch (error) {
+      return { status: 500, html: `Could not draw: ${describeThrown(error)}` };
+    }
   }
 
   async draw(url: URL): Promise<Drawing> {
@@ -523,12 +735,21 @@ export class Canvas {
     });
   }
 
-  close(): void {
+  async close(): Promise<void> {
     this.closed = true;
-    this.watcher?.close();
-    this.good?.worker.close();
+    this.retireReview();
     this.visible.clear();
     this.warmed.clear();
+    try {
+      this.watcher?.close();
+    } finally {
+      try {
+        this.good?.worker.close();
+      } finally {
+        await Promise.allSettled(this.retiredReviews);
+      }
+    }
+    if (this.reviewCloseError !== undefined) throw this.reviewCloseError;
   }
 }
 
