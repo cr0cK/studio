@@ -32,8 +32,8 @@ sessions' Chromium); run 1's times were taken on a quiet machine, on a different
 
 - **Two `design-md` errors**: the director struck `D7` with `~~` around the rule only and its tags after the closing `~~`, which the checker refuses (the strike must
   cover the whole bullet), and it said "clean" without re-running `studio check` after its last `DESIGN.md` edit. Fixed in the plugin (below); the model was not edited by hand.
-- **10 text styles**: three come from kit CSS that mixes role tokens or relies on a browser default: `banner__title--code` (the code family at 12.5 px 600), a
-  `monospace` 11 px text in the destructive-confirmation dialogs (the browser's default font for an element that sets none), and one more Inter/JetBrains pairing.
+- **10 text styles** (7 roles expected): two of the extra ones are traced: `banner__title--code` (JetBrains Mono at 12.5 px 600, the code family with another role's size)
+  and a `monospace` 11 px text in the destructive-confirmation dialogs (the browser's default font for an element that sets none); the third was not traced.
   `type-roles` checks the tokens, not the drawn combinations, so no check caught it: a Follow-up.
 - **43 px**: `margin-left: auto` on `section-header__chevron`, resolved by layout; not a spacing choice (the metric keeps values up to 64 px).
 - **feed 51.5 s**: the largest page is 28+ states; old code is already at 47 s on this model, and page recycling costs about 7 % (below).
