@@ -1,6 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import {
+  closeSync,
   existsSync,
+  fchmodSync,
+  lstatSync,
+  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -66,12 +70,21 @@ export function writeFileReplacing(path: string, content: string): void {
   const temp = `${path}.${process.pid}.tmp`;
   let mode: number | undefined;
   try {
-    mode = statSync(path).mode & 0o777;
+    const stat = lstatSync(path);
+    // Only a regular file lends its mode; a link gets the default.
+    if (stat.isFile()) mode = stat.mode & 0o777;
   } catch {
     // a new file keeps the default mode
   }
-  writeFileSync(temp, content, { flag: 'wx', ...(mode === undefined ? {} : { mode }) });
+  // `wx` throws before creating anything when the name is taken, so a colliding file is never removed.
+  const fd = openSync(temp, 'wx');
   try {
+    try {
+      writeFileSync(fd, content);
+      if (mode !== undefined) fchmodSync(fd, mode);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(temp, path);
   } catch (error) {
     rmSync(temp, { force: true });

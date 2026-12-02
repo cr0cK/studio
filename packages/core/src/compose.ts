@@ -69,7 +69,7 @@ function isVisible(when: Node['when'], env: Env): boolean {
       const binding = parseBinding(env.state ? own(env.state.data, key.slice(1)) : undefined);
       actual =
         binding === undefined ? undefined : binding.kind === 'set' ? binding.set : binding.kind;
-    } else actual = env.state?.flags?.[key];
+    } else actual = env.state?.flags ? own(env.state.flags, key) : undefined;
     if (actual === undefined) return false;
     const list = Array.isArray(expected) ? expected : [expected];
     return list.some((v) => String(v) === String(actual));

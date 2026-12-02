@@ -1026,15 +1026,28 @@ describe('review regressions, round 2', () => {
 });
 
 describe('review regressions, round 3', () => {
-  test('a binding or slot named after an Object.prototype member never crashes', () => {
-    const files = editJson(base, P, (j) => {
-      j.tree.list.push({
-        type: 'Text',
-        when: { bind: '@constructor' },
-        props: { role: 'body', text: 'x' },
-      });
-      j.tree.list.push({ type: 'Stack', slots: { constructor: [] }, children: [] });
-    });
+  test('a binding key, a flag and a kit slot named like Object.prototype members never crash', () => {
+    const files = editJson(
+      editJson(base, 'design/kit/Sheet.json', (j) => {
+        j.slots.constructor = { accepts: ['Text'], required: false, many: true };
+      }),
+      P,
+      (j) => {
+        j.tree.list.push({
+          type: 'Text',
+          when: { '@constructor': 'typical', constructor: true },
+          props: { role: 'body', text: 'x' },
+        });
+        j.tree.list.push({
+          type: 'Sheet',
+          props: { title: 'x' },
+          slots: {
+            body: [{ type: 'Text', props: { role: 'body', text: 'x' } }],
+            actions: [{ type: 'Button', props: { label: 'Ok' } }],
+          },
+        });
+      },
+    );
     expect(() => checkModel(files)).not.toThrow();
   });
 
@@ -1049,6 +1062,9 @@ describe('review regressions, round 3', () => {
       );
     only(add('.list-item[data-variant="destructiveness"]'), 'status-role-scope');
     only(add('.list-item[title=".destructive"]'), 'status-role-scope');
+    only(add('.list-item--destructiveness'), 'status-role-scope');
+    only(add(`.list-item[title='[data-variant="destructive"]']`), 'status-role-scope');
+    expect(run(add('.list-item[data-variant~="destructive"]'))).toEqual([]);
   });
 
   test('asset: line breaks inside svg attribute values', () => {
@@ -1063,6 +1079,28 @@ describe('review regressions, round 3', () => {
         ),
       ),
     ).toEqual([]);
+  });
+});
+
+describe('adapt.as icon', () => {
+  test('a missing icon in a replacement is unknown-ref at the prop', () => {
+    const files = editJson(
+      editJson(
+        editJson(base, 'design/kit/Dialog.json', (j) => {
+          j.props.icon = { type: 'string', required: false };
+        }),
+        'design/kit/Sheet.json',
+        (j) => {
+          j.props.icon = { type: 'icon', required: false };
+        },
+      ),
+      P,
+      (j) => {
+        j.states[5].overlay.props.icon = 'missing-icon';
+      },
+    );
+    const found = only(files, 'unknown-ref');
+    at(found, P, { pointer: '/states/5/overlay/props/icon' });
   });
 });
 

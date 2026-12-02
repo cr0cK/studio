@@ -205,12 +205,25 @@ describe('studio ia', () => {
     expect(lstatSync(join(dir, 'design/IA.md')).isSymbolicLink()).toBe(false);
   });
 
-  test('keeps the mode of IA.md and a stale temp file of the same name', () => {
+  test('keeps the mode of a regular IA.md despite the umask, gives a link the default', () => {
     const dir = project();
     expect(run(dir, 'ia').code).toBe(0);
-    chmodSync(join(dir, 'design/IA.md'), 0o600);
-    expect(run(dir, 'ia').code).toBe(0);
-    expect(statSync(join(dir, 'design/IA.md')).mode & 0o777).toBe(0o600);
+    chmodSync(join(dir, 'design/IA.md'), 0o664);
+    const umask = process.umask(0o077);
+    try {
+      expect(run(dir, 'ia').code).toBe(0);
+    } finally {
+      process.umask(umask);
+    }
+    expect(statSync(join(dir, 'design/IA.md')).mode & 0o777).toBe(0o664);
+  });
+
+  test('a stale temp file of the same name is neither removed nor followed', () => {
+    const dir = project();
+    const temp = join(dir, `design/IA.md.${process.pid}.tmp`);
+    writeFileSync(temp, 'stale');
+    expect(() => run(dir, 'ia')).toThrow(/EEXIST/);
+    expect(readFileSync(temp, 'utf8')).toBe('stale');
   });
 
   test('does not write when the model does not load, and exits 2 outside a model', () => {

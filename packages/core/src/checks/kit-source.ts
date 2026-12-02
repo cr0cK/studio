@@ -274,10 +274,24 @@ export function literalProblems(prop: string, value: string): string[] {
 /** Every alternative of the selector names a destructive variant, outside any :not(). */
 function isDestructiveSelector(selector: string): boolean {
   const positive = selector.replace(/:not\([^)]*\)/gi, '');
-  const attr =
-    /\[\s*(?:data-studio-variant|data-variant|variant)\s*=\s*(?:"destructive"|'destructive'|destructive)\s*\]/i;
-  const variantSelector = (alt: string) =>
-    attr.test(alt) || /\.[\w-]*destructive/i.test(alt.replace(/\[[^\]]*\]/g, ''));
+  const variantSelector = (alt: string) => {
+    let variant = false;
+    // Attribute selectors first: a quoted value never counts as a class or a nested attribute.
+    const rest = alt.replace(
+      /\[\s*([\w-]+)\s*(?:([~|^$*]?=)\s*("[^"]*"|'[^']*'|[^\]\s]*)\s*[is]?)?\s*\]/gi,
+      (_m, name: string, op?: string, value?: string) => {
+        const bare = (value ?? '').replace(/^["']|["']$/g, '').toLowerCase();
+        if (
+          /^(?:data-studio-variant|data-variant|variant)$/i.test(name) &&
+          (op === '=' || op === '~=') &&
+          bare === 'destructive'
+        )
+          variant = true;
+        return '';
+      },
+    );
+    return variant || /\.[\w-]*destructive(?![\w-])/i.test(rest);
+  };
   return positive.split(',').every(variantSelector);
 }
 

@@ -1,5 +1,5 @@
 import { type CNode, composeState, walkComposed } from '../compose.js';
-import { type Finding, finding } from '../finding.js';
+import { escapePointer, type Finding, finding } from '../finding.js';
 import { FILES, type Model, type PageEntry, walkPage } from '../model.js';
 import { own } from '../own.js';
 import { SIZE_CLASSES, type SizeClass } from '../schema/common.js';
@@ -284,7 +284,17 @@ function stateFindings(
             : t === 'icon'
               ? typeof v === 'string' && Object.hasOwn(model.icons ?? {}, v)
               : typeof v === t);
-      if (!ok)
+      if (!ok && t === 'icon' && typeof v === 'string')
+        out.push({
+          ...finding(
+            'unknown-ref',
+            n.origin.file,
+            `${n.sourceType} is drawn as ${n.type} at ${cls}: icon ${v} does not exist`,
+            { ...where(n), pointer: `${n.origin.pointer}/props/${escapePointer(name)}` },
+          ),
+          sizeClass: cls,
+        });
+      else if (!ok)
         add(
           'schema',
           n,
