@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
 const TEXT = /\.(json|md|tsx?|css|svg)$/;
@@ -48,4 +56,18 @@ export function readDesignFiles(root: string): Record<string, string> {
   };
   walk(join(root, 'design'));
   return files;
+}
+
+/**
+ * Writes a file by renaming a temporary file over it: a symbolic link at the target is replaced,
+ * never followed, so the file it points to stays untouched.
+ */
+export function writeFileReplacing(path: string, content: string): void {
+  const temp = `${path}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temp, content, { flag: 'wx' });
+    renameSync(temp, path);
+  } finally {
+    rmSync(temp, { force: true });
+  }
 }

@@ -1,7 +1,11 @@
-import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkModel, type Finding, hasErrors, loadModel, renderIA } from '@studio/core';
-import { findDesignRoot, inGitRepository, readDesignFiles } from './design-dir.js';
+import {
+  findDesignRoot,
+  inGitRepository,
+  readDesignFiles,
+  writeFileReplacing,
+} from './design-dir.js';
 
 export interface Io {
   cwd: string;
@@ -78,7 +82,7 @@ export function runIa(args: string[], io: Io): number {
     io.stderr('studio: the model does not load; fix it before generating design/IA.md\n');
     return EXIT.errors;
   }
-  writeFileSync(join(where.root, 'design', 'IA.md'), renderIA(model));
+  writeFileReplacing(join(where.root, 'design', 'IA.md'), renderIA(model));
   io.stdout('wrote design/IA.md\n');
   return EXIT.ok;
 }

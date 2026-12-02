@@ -1,5 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -181,6 +190,17 @@ describe('studio ia', () => {
     expect(run(dir, 'ia').code).toBe(0);
     expect(readFileSync(join(dir, 'design/IA.md'), 'utf8')).toBe(ia);
     expect(run(dir, 'check').code).toBe(0);
+  });
+
+  test('replaces a symbolic link at design/IA.md instead of following it', () => {
+    const dir = project();
+    const outside = join(dir, 'outside.txt');
+    writeFileSync(outside, 'keep');
+    symlinkSync(outside, join(dir, 'design/IA.md'));
+    expect(run(dir, 'ia').code).toBe(0);
+    expect(readFileSync(outside, 'utf8')).toBe('keep');
+    expect(readFileSync(join(dir, 'design/IA.md'), 'utf8')).toContain('# Information architecture');
+    expect(lstatSync(join(dir, 'design/IA.md')).isSymbolicLink()).toBe(false);
   });
 
   test('does not write when the model does not load, and exits 2 outside a model', () => {
