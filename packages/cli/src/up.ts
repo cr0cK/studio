@@ -151,7 +151,13 @@ function writeAgentConfig(root: string, studioDir: string, paths: ClaudeConfigPa
     permissions: {
       allow: [
         'mcp__studio__*',
-        'Bash(studio:*)',
+        'Bash(studio check:*)',
+        'Bash(studio render:*)',
+        'Bash(studio impact:*)',
+        'Bash(studio fixtures:*)',
+        'Bash(studio ia:*)',
+        'Bash(studio extract:*)',
+        'Bash(studio inbox:*)',
         'Read',
         'Glob',
         'Grep',
@@ -166,7 +172,7 @@ function writeAgentConfig(root: string, studioDir: string, paths: ClaudeConfigPa
           : []),
       ],
       deny: [
-        // Deny overrides Bash(studio:*). Keep the owner URL and session controls out of the agent.
+        // Keep the owner URL and session controls out of the agent.
         'Bash(studio url:*)',
         'Bash(studio down:*)',
         'Bash(studio up:*)',

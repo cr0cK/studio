@@ -102,7 +102,13 @@ const STUDIO_SERVER = { command: 'studio', args: ['mcp'] };
 const STUDIO_PERMISSIONS = {
   allow: [
     'mcp__studio__*',
-    'Bash(studio:*)',
+    'Bash(studio check:*)',
+    'Bash(studio render:*)',
+    'Bash(studio impact:*)',
+    'Bash(studio fixtures:*)',
+    'Bash(studio ia:*)',
+    'Bash(studio extract:*)',
+    'Bash(studio inbox:*)',
     'Read',
     'Glob',
     'Grep',
@@ -394,6 +400,54 @@ describe('studio up: the art director session (LIV §1)', () => {
     expect(statSync(join(studioDir(root), 'mcp.json')).mode & 0o777).toBe(0o666 & ~process.umask());
     run.stop();
     expect(await run.code).toBe(0);
+  });
+
+  test('allows the plugin commands except init and excludes owner commands', async () => {
+    const root = project();
+    const run = up(root, ['--inbox']);
+    try {
+      await run.url();
+      const { permissions } = JSON.parse(
+        readFileSync(join(studioDir(root), 'settings.json'), 'utf8'),
+      ) as {
+        permissions: { allow: string[] };
+      };
+      const { allow } = permissions;
+      const prefixes = allow.flatMap((rule) => {
+        const prefix = /^Bash\((.+):\*\)$/.exec(rule)?.[1];
+        return prefix ? [prefix] : [];
+      });
+      const matchesAllowRule = (command: string) =>
+        allow.includes('Bash') ||
+        allow.includes(`Bash(${command})`) ||
+        prefixes.some((prefix) => command === prefix || command.startsWith(`${prefix} `));
+
+      expect(allow).not.toContain('Bash(studio:*)');
+      for (const cmd of ['url', 'down', 'up', 'init']) {
+        expect(matchesAllowRule(`studio ${cmd}`), cmd).toBe(false);
+      }
+
+      const plugin = fileURLToPath(new URL('../../../plugin', import.meta.url));
+      const agents = join(plugin, 'agents');
+      const files = [
+        join(plugin, 'skills/direct/SKILL.md'),
+        ...readdirSync(agents)
+          .filter((name) => name.endsWith('.md'))
+          .map((name) => join(agents, name)),
+      ];
+      for (const file of files) {
+        const text = readFileSync(file, 'utf8');
+        for (const [span] of text.matchAll(/`studio [^`]*`/g)) {
+          for (const [command] of span.matchAll(/\bstudio [a-z][a-z0-9-]*/g)) {
+            if (command !== 'studio init')
+              expect(matchesAllowRule(command), `${file}: ${command}`).toBe(true);
+          }
+        }
+      }
+    } finally {
+      run.stop();
+      expect(await run.code).toBe(0);
+    }
   });
 
   test.each(['channel', 'inbox'])(
