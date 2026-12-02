@@ -277,21 +277,18 @@ export class History {
       }
       const [sha, entry] = idle;
       this.evicting = (async () => {
-        const design = await entry.loaded;
+        const design = await entry.loaded.catch(() => undefined);
         try {
-          design.worker?.close();
+          design?.worker?.close();
         } catch (reason) {
           this.evictionFailure ??= { reason };
         }
-        await rm(join(this.dir, sha), { recursive: true, force: true });
-      })()
-        .catch((reason: unknown) => {
-          this.evictionFailure ??= { reason };
-        })
-        .finally(() => {
-          this.cache.delete(sha);
-          this.evicting = undefined;
-        });
+        // Shutdown retries cleanup of the whole cache directory.
+        await rm(join(this.dir, sha), { recursive: true, force: true }).catch(() => undefined);
+      })().finally(() => {
+        this.cache.delete(sha);
+        this.evicting = undefined;
+      });
     }
   }
 

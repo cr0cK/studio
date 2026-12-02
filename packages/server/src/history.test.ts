@@ -733,6 +733,37 @@ test('evicts the least recently used design, including its worker and its extrac
   );
 });
 
+test('evicts a rejected extraction without reporting it again at shutdown', async () => {
+  const root = demo();
+  const first = commit(root, 'design: baseline');
+  const later = [];
+  for (let i = 1; i <= 8; i++) {
+    writeFileSync(join(root, 'design/note.txt'), String(i));
+    later.push(commit(root, `design: note ${i}`));
+  }
+  const history = new History(root);
+  // biome-ignore lint/complexity/useLiteralKeys: Access the private cache to retain the failed slot for eviction.
+  const cache = history['cache'];
+  vi.spyOn(cache, 'delete').mockReturnValueOnce(false);
+  const failure = new Error('injected extraction failure');
+  vi.spyOn(iterationGit, 'extractDesign').mockRejectedValueOnce(failure);
+  const font = (sha: string) => history.font(sha, 'after', 'missing.woff2');
+  const dir = join(root, HISTORY);
+  try {
+    await expect(font(first)).rejects.toBe(failure);
+    expect(cache.get(first)?.users).toBe(0);
+    mkdirSync(join(dir, first), { recursive: true });
+
+    for (const sha of later) await font(sha);
+    expect(cache.has(first)).toBe(false);
+    expect(existsSync(join(dir, first))).toBe(false);
+    await expect(history.close()).resolves.toBeUndefined();
+    expect(existsSync(dir)).toBe(false);
+  } finally {
+    await history.close().catch(() => undefined);
+  }
+});
+
 test('evicts a design whose worker close throws and reports the error at shutdown', async () => {
   const root = demo();
   const first = commit(root, 'design: baseline');
