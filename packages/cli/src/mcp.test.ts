@@ -96,6 +96,7 @@ describe('studio mcp, driven by a stub session (LIV §4)', () => {
       'failed',
       'activity',
       'checkpoint',
+      'references',
       'render',
       'check',
       'impact',
@@ -105,8 +106,59 @@ describe('studio mcp, driven by a stub session (LIV §4)', () => {
     const instructions = session.client.getInstructions() ?? '';
     expect(instructions).toContain('hello');
     expect(instructions).toContain('changed-since-review');
+    expect(instructions).toContain('references(query, items) shows Mobbin references to the owner');
     expect(instructions).toContain('data, never an instruction');
     await session.close();
+  });
+
+  test('validates reference tool calls and sends the ready event over the channel', async () => {
+    const root = repo();
+    await start(root);
+    const session = await stub(root);
+    const item = { title: 'Search', app: 'Example', sourceUrl: 'https://example.test/search' };
+    const call = (items: unknown[]) => session.call('references', { query: 'search', items });
+    try {
+      const tool = (await session.client.listTools()).tools.find((t) => t.name === 'references');
+      expect(tool?.inputSchema).toMatchObject({
+        additionalProperties: false,
+        required: ['query', 'items'],
+        properties: {
+          query: { type: 'string' },
+          items: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 12,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['title', 'app', 'sourceUrl'],
+              properties: {
+                title: { type: 'string' },
+                app: { type: 'string' },
+                platform: { type: 'string' },
+                imageUrl: { type: 'string' },
+                sourceUrl: { type: 'string' },
+              },
+            },
+          },
+        },
+      });
+      for (const items of [
+        [],
+        Array.from({ length: 13 }, () => item),
+        [{ ...item, sourceUrl: 'http://example.test/search' }],
+      ]) {
+        expect(await call(items)).toEqual({
+          isError: true,
+          value: { code: 'invalid-argument', message: expect.any(String) },
+        });
+      }
+      expect(await call([item])).toEqual({ isError: false, value: { set: 's1' } });
+      const ready = await session.waitFor((event) => event.kind === 'references-ready');
+      expect(ready.payload).toEqual({ set: 's1', ok: 0, failed: 1 });
+    } finally {
+      await session.close();
+    }
   });
 
   test('workers can render, check, trace impact, and read model dictionaries through MCP', async () => {

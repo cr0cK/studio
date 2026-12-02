@@ -14,11 +14,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, posix } from 'node:path';
-import { ApiError, object, text } from './arguments.js';
+import { ApiError, fields, object, text } from './arguments.js';
 import { downloadImage, imageType, MAX_IMAGE_BYTES, mapLimit } from './reference-download.js';
 
-const setId = /^s[1-9]\d*$/;
-const itemId = /^i([1-9]|1[0-2])$/;
+export const referenceSetId = /^s[1-9]\d*$/;
+export const referenceItemId = /^i([1-9]|1[0-2])$/;
 const extension = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 
 type ReferenceInput = {
@@ -70,6 +70,7 @@ function inputs(items: unknown): ReferenceInput[] {
   }
   return Array.from(items, (value) => {
     const item = object(value, 'reference item');
+    fields(item, ['title', 'app', 'platform', 'imageUrl', 'sourceUrl']);
     if (item.platform !== undefined && typeof item.platform !== 'string') {
       throw new ApiError('invalid-argument', 'platform must be a string');
     }
@@ -222,14 +223,14 @@ export class References {
     const ids = hasDirectory(this.dir) ? readdirSync(this.dir) : [];
     const sequenceFile = join(this.studioDir, 'references.sequence');
     const remembered = readRegular(sequenceFile)?.toString('utf8');
-    if (remembered !== undefined && !setId.test(remembered)) {
+    if (remembered !== undefined && !referenceSetId.test(remembered)) {
       throw new Error('invalid reference set sequence');
     }
     const sets = new Map<string, ReferenceSet>();
     const remove: string[] = [];
     let highest = remembered ?? 's0';
     for (const id of ids) {
-      if (!setId.test(id)) continue;
+      if (!referenceSetId.test(id)) continue;
       const dir = join(this.dir, id);
       const stats = statIfPresent(dir);
       if (!stats) continue;
@@ -348,11 +349,13 @@ export class References {
   }
 
   get(set: string): ReferenceSet | undefined {
-    return setId.test(set) ? this.sets.get(set) : undefined;
+    return referenceSetId.test(set) ? this.sets.get(set) : undefined;
   }
 
   item(set: string, id: string): ReferenceItem | undefined {
-    return itemId.test(id) ? this.get(set)?.items.find((item) => item.id === id) : undefined;
+    return referenceItemId.test(id)
+      ? this.get(set)?.items.find((item) => item.id === id)
+      : undefined;
   }
 
   private imageFile(set: string, id: string): { path: string; name: string } | undefined {

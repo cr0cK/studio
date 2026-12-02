@@ -20,6 +20,8 @@ import {
   planLevels,
   workerStates,
 } from './iterations.js';
+import type { downloadImage } from './reference-download.js';
+import { type ReferenceSet, References, referenceItemId, referenceSetId } from './references.js';
 import { studioDirOf } from './session.js';
 import type { ChatItem, Store, StudioEvent } from './store.js';
 
@@ -57,6 +59,7 @@ export interface Snapshot {
   revision: Annotation['revision'] | null;
   dirtyDesign: { files: string[]; canDiscard: boolean; iteration: null } | null;
   findings: FindingsSnapshot;
+  references: ReferenceSet[];
 }
 
 export interface BridgeOptions {
@@ -69,6 +72,7 @@ export interface BridgeOptions {
   root: string;
   product: () => string;
   findings?: () => FindingsSnapshot;
+  referenceDownload?: typeof downloadImage;
   onIterationChange?: (review: IterationRecord | undefined) => void;
 }
 
@@ -104,6 +108,7 @@ export class Bridge {
   /** Pings that raised the banner. */
   private readonly late = new Set<number>();
   private readonly annotations: Annotations;
+  private readonly referenceSets: References;
   private readonly publishedPins = new Set<number>();
   private annotationError: string | undefined;
   private readonly iterations: Iterations;
@@ -121,7 +126,19 @@ export class Bridge {
   ) {
     // A ping of an earlier run means nothing now.
     for (const e of store.pending()) if (e.kind === 'ping') store.ack(e.id);
-    this.annotations = new Annotations(studioDirOf(options.root));
+    const studioDir = studioDirOf(options.root);
+    this.annotations = new Annotations(studioDir);
+    this.referenceSets = new References(studioDir, {
+      ...(options.referenceDownload && { download: options.referenceDownload }),
+      onReady: (ready) => {
+        try {
+          this.deliver(store.addEvent('references-ready', ready));
+        } catch {
+          // Keep the published set visible if the event log cannot be written.
+        }
+        this.changed();
+      },
+    });
     for (const event of store.events) {
       if (event.kind === 'annotation' && typeof event.payload.id === 'number') {
         this.publishedPins.add(event.payload.id);
@@ -268,6 +285,12 @@ export class Bridge {
     return { id };
   }
 
+  references(args: Record<string, unknown>): { set: string } {
+    this.requireAgent();
+    fields(args, ['query', 'items']);
+    return { set: this.referenceSets.create(args.query, args.items).id };
+  }
+
   ack(id: unknown): Record<string, never> {
     if (!Number.isInteger(id)) throw new ApiError('invalid-argument', 'id must be an integer');
     if (!this.store.ack(id as number)) throw new ApiError('unknown-event', `no event ${id}`);
@@ -315,6 +338,13 @@ export class Bridge {
   }
 
   // ---- calls of the page ----
+
+  referenceImage(set: string, item: string) {
+    if (!referenceSetId.test(set) || !referenceItemId.test(item)) {
+      throw new ApiError('invalid-argument', 'invalid reference set or item id');
+    }
+    return this.referenceSets.image(set, item);
+  }
 
   private requireAgent(): void {
     const state = this.agentState();
@@ -652,6 +682,20 @@ export class Bridge {
       agent: { state: this.agentState(), mode: this.options.mode },
       delivery: this.delivery,
       findings: this.options.findings?.() ?? { snapshot: null, outdated: false, findings: [] },
+      references: this.referenceSets.list().map(({ id: set, query, at, items }) => ({
+        id: set,
+        query,
+        at,
+        items: items.map(({ id, title, app, platform, sourceUrl, image, error }) => ({
+          id,
+          title,
+          app,
+          platform,
+          sourceUrl,
+          image: image === null ? null : `/api/references/${set}/${id}/image`,
+          error,
+        })),
+      })),
       chat,
       annotations: this.annotations.pins.map((pin) => ({
         ...pin,
@@ -753,6 +797,7 @@ export class Bridge {
     this.pageStreams.clear();
     await Promise.allSettled([
       this.iterations.close(),
+      this.referenceSets.close(),
       this.writing,
       this.publishing,
       ...this.reads,

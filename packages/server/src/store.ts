@@ -10,10 +10,18 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 
-/** An owner action, or a `ping`, as the art director receives it (LIV §4). */
+/** An event as the art director receives it (LIV §4). */
 export interface StudioEvent {
   id: number;
-  kind: 'message' | 'answer' | 'annotation' | 'checkpoint' | 'ping' | 'iteration';
+  kind:
+    | 'message'
+    | 'answer'
+    | 'annotation'
+    | 'checkpoint'
+    | 'ping'
+    | 'iteration'
+    | 'references-ready'
+    | 'reference';
   at: string;
   iteration?: number;
   payload: Record<string, unknown>;
