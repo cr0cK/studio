@@ -115,44 +115,50 @@ const VIEWER = {
 async function before(browser, out, theme) {
   const perState = {};
   const ctx = await browser.newContext({ viewport: VIEWER.phone, deviceScaleFactor: 1 });
-  const page = await ctx.newPage();
-  for (const s of parseStates()) {
-    await page.setViewportSize(VIEWER[s.vp]);
-    await page.goto(`file://${NAV}#/@${encodeURIComponent(s.id)}`);
-    await page.reload();
-    await page.click(`[data-act=${theme}]`);
-    if (s.vp !== 'phone') await page.click(`[data-act=vp-${s.vp}]`);
-    await page.waitForFunction(() => document.querySelector('iframe')?.contentDocument?.body);
-    await page.waitForTimeout(150);
-    const frame = page.frames().find((f) => f !== page.mainFrame());
-    await frame.evaluate(() => document.fonts.ready);
-    perState[s.id] = await frame.evaluate(measureDocument);
-    if (out) await page.locator('iframe').screenshot({ path: join(out, `${s.id}.png`) });
+  try {
+    const page = await ctx.newPage();
+    for (const s of parseStates()) {
+      await page.setViewportSize(VIEWER[s.vp]);
+      await page.goto(`file://${NAV}#/@${encodeURIComponent(s.id)}`);
+      await page.reload();
+      await page.click(`[data-act=${theme}]`);
+      if (s.vp !== 'phone') await page.click(`[data-act=vp-${s.vp}]`);
+      await page.waitForFunction(() => document.querySelector('iframe')?.contentDocument?.body);
+      await page.waitForTimeout(150);
+      const frame = page.frames().find((f) => f !== page.mainFrame());
+      await frame.evaluate(() => document.fonts.ready);
+      perState[s.id] = await frame.evaluate(measureDocument);
+      if (out) await page.locator('iframe').screenshot({ path: join(out, `${s.id}.png`) });
+    }
+  } finally {
+    await ctx.close();
   }
-  await ctx.close();
   return perState;
 }
 
 async function after(browser, dir, theme) {
   const perState = {};
   const ctx = await browser.newContext({ deviceScaleFactor: 1 });
-  const page = await ctx.newPage();
-  const files = readdirSync(dir).filter((f) => f.endsWith('.html'));
-  const wanted = new Map(parseStates().map((s) => [s.id, s.vp === 'phone' ? '375' : s.vp]));
-  for (const [id, vp] of wanted) {
-    const f = `${id}.${theme}.${vp}.html`;
-    if (!files.includes(f)) {
-      perState[id] = { missing: true, styles: [], spacing: [] };
-      continue;
+  try {
+    const page = await ctx.newPage();
+    const files = readdirSync(dir).filter((f) => f.endsWith('.html'));
+    const wanted = new Map(parseStates().map((s) => [s.id, s.vp === 'phone' ? '375' : s.vp]));
+    for (const [id, vp] of wanted) {
+      const f = `${id}.${theme}.${vp}.html`;
+      if (!files.includes(f)) {
+        perState[id] = { missing: true, styles: [], spacing: [] };
+        continue;
+      }
+      const w = vp === '375' ? 375 : vp === 'landscape' ? 844 : 1024;
+      const h = vp === '375' ? 812 : vp === 'landscape' ? 390 : 768;
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto(`file://${resolve(dir, f)}`);
+      await page.evaluate(() => document.fonts.ready);
+      perState[id] = await page.evaluate(measureDocument);
     }
-    const w = vp === '375' ? 375 : vp === 'landscape' ? 844 : 1024;
-    const h = vp === '375' ? 812 : vp === 'landscape' ? 390 : 768;
-    await page.setViewportSize({ width: w, height: h });
-    await page.goto(`file://${resolve(dir, f)}`);
-    await page.evaluate(() => document.fonts.ready);
-    perState[id] = await page.evaluate(measureDocument);
+  } finally {
+    await ctx.close();
   }
-  await ctx.close();
   return perState;
 }
 
