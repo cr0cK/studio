@@ -157,7 +157,10 @@ export interface Snapshot {
   product: string;
   branch: string | null;
   warnings: string[];
-  agent: { state: 'none' | 'waiting' | 'connected' | 'ended'; mode: 'channel' | 'inbox' };
+  agent: {
+    state: 'none' | 'waiting' | 'connected' | 'ended';
+    mode: 'channel' | 'inbox' | 'detached';
+  };
   delivery: 'ok' | 'failing';
   chat: (ChatItem | CheckpointItem)[];
   annotations: Annotation[];

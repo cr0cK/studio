@@ -849,6 +849,23 @@ export class Iterations {
     });
   }
 
+  /** Give a running Git action time to finish before shutdown aborts it. */
+  async settle(ms: number): Promise<void> {
+    const task = this.task;
+    if (!task) return;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        task.catch(() => undefined),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, ms);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** Stop new actions and wait for Git to close before its temporary index can be removed. */
   async close(): Promise<void> {
     this.closed = true;

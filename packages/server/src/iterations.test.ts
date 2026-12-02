@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { type IterationOptions, type IterationResult, Iterations } from './iterations.js';
 import { appendLine, readLines, Store } from './store.js';
 import { cleanup, git, iterationRepo } from './test-support.js';
@@ -67,6 +67,29 @@ test('accepts only design, preserves outside staging, and ignores duplicate and 
   expect(store.events).toMatchObject([
     { iteration: id, payload: { outcome: 'accepted', commit: head } },
   ]);
+});
+
+test('settle waits for a Git task and returns at its deadline without aborting it', async () => {
+  const root = iterationRepo();
+  const { iterations } = open(root);
+  const id = await reviewed(root, iterations);
+  let completed = false;
+  const accepting = iterations.accept(id).then((result) => {
+    completed = true;
+    return result;
+  });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const deadline = iterations.settle(5);
+    vi.advanceTimersByTime(5);
+    await deadline;
+    expect(completed).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+  await iterations.settle(3000);
+  expect(completed).toBe(true);
+  expect(value(await accepting)).toEqual({ applied: true });
 });
 
 test('processes activity, ready and owner decisions in the order they arrive', async () => {

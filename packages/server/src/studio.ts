@@ -7,6 +7,7 @@ import { AgentTools } from './agent-tools.js';
 import { Bridge, type Mode } from './bridge.js';
 import { Canvas } from './canvas.js';
 import { Commands } from './commands.js';
+import { DetachedAgent } from './detached-agent.js';
 import { type CheckRunner, Findings } from './findings.js';
 import { createHandler } from './http.js';
 import { acquireLock, type LockHandle, type LockResult } from './lock.js';
@@ -31,6 +32,7 @@ export interface StartOptions {
   mode: Mode;
   /** False with `--no-agent`. */
   agent: boolean;
+  detached?: { command?: string; env?: NodeJS.ProcessEnv; killGraceMs?: number };
   /** Studio's entry script, to tell a live studio from an unrelated process (LIV §1). */
   entry: string;
   /** The built page (`apps/web/dist`). */
@@ -54,6 +56,7 @@ export interface RunningStudio {
   port: number;
   token: string;
   bridge: Bridge;
+  agent?: DetachedAgent;
   /** Marks the art director's session as ended. */
   agentEnded(): void;
   /** Closes every connection, removes the lock and `session.json`. */
@@ -151,6 +154,8 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
   const token = randomBytes(32).toString('base64url');
   const commands = new Commands(o.root, o.entry, o.commandTimeoutMs);
   const tools = new AgentTools(o.root, commands);
+  const detached = o.mode === 'detached';
+  let agent: DetachedAgent | undefined;
   let bridge: Bridge;
   let canvas: Canvas;
   const findings = new Findings(o.root, o.checkRunner ?? (() => tools.checkChanged()), () =>
@@ -160,6 +165,7 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
     bridge = new Bridge(new Store(studioDir), {
       mode: o.mode,
       agent: o.agent,
+      ...(detached && { detachedAgent: () => agent }),
       root: o.root,
       product: () => productOf(o.root),
       findings: () => findings.snapshot(),
@@ -192,15 +198,19 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
 
   const close = (): Promise<void> => {
     closing ??= (async () => {
+      const agentStopped = Promise.allSettled([agent?.stop(o.detached?.killGraceMs)]);
       stop.abort();
       for (const t of timers) clearInterval(t);
       timers = [];
+      const bridgeClosed = bridge.close(detached ? { graceMs: 10_000 } : undefined);
+      if (detached) await bridgeClosed.catch(() => undefined);
       const servicesClosed = Promise.allSettled([
         Promise.resolve().then(() => canvas.close()),
-        bridge.close(),
+        bridgeClosed,
         findings.close(),
         commands.close(),
       ]);
+      let agentResult: PromiseSettledResult<void>;
       try {
         if (server) {
           const closed = new Promise<void>((resolve) => server?.close(() => resolve()));
@@ -213,7 +223,9 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
         if (failed) throw failed.reason;
       } finally {
         await lock.release();
+        [agentResult] = await agentStopped;
       }
+      if (agentResult.status === 'rejected') throw agentResult.reason;
     })();
     return closing;
   };
@@ -234,7 +246,33 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
     if (!(await lock.holds())) {
       throw new StudioStartError('another studio holds the lock; run studio up again');
     }
-    writeSession(studioDir, { port, token, pid });
+    const session = {
+      port,
+      token,
+      pid,
+      ...(detached && { mode: 'detached' as const, pgid: pid }),
+    };
+    writeSession(studioDir, session);
+    if (detached && o.agent) {
+      const { command, env } = o.detached ?? {};
+      agent = new DetachedAgent(o.root, bridge.store, {
+        ...(command !== undefined && { command }),
+        ...(env !== undefined && { env }),
+        onSession: (info) => {
+          if (stop.signal.aborted || readSession(studioDir)?.token !== token) return;
+          try {
+            writeSession(studioDir, { ...session, ...info });
+          } catch (error) {
+            console.error('studio: cannot update session.json', error);
+            void close().catch(() => undefined);
+          }
+        },
+        onStateChange: () => bridge.agentChanged(),
+        onEnded: () => bridge.agentEnded(),
+      });
+      bridge.setEventSink(agent.deliver.bind(agent));
+      agent.start();
+    }
   } catch (error) {
     await close();
     throw error;
@@ -261,6 +299,7 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
     port,
     token,
     bridge,
+    ...(agent && { agent }),
     agentEnded: () => bridge.agentEnded(),
     close,
   };

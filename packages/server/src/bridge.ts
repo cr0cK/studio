@@ -10,6 +10,7 @@ import {
   directionNumber,
   readArtifact,
 } from './checkpoints.js';
+import type { DetachedAgent } from './detached-agent.js';
 import type { FindingsSnapshot } from './findings.js';
 import { designChanges, gitHead, matchesBaseline } from './iteration-git.js';
 import {
@@ -26,7 +27,7 @@ import { type ReferenceSet, References, referenceItemId, referenceSetId } from '
 import { studioDirOf } from './session.js';
 import type { ChatItem, Store, StudioEvent } from './store.js';
 
-export type Mode = 'channel' | 'inbox';
+export type Mode = 'channel' | 'inbox' | 'detached';
 export type AgentState = 'none' | 'waiting' | 'connected' | 'ended';
 
 type PresentedIteration = IterationRecord & {
@@ -70,6 +71,7 @@ export interface BridgeOptions {
   mode: Mode;
   /** False with `--no-agent`. */
   agent: boolean;
+  detachedAgent?: () => DetachedAgent | undefined;
   /** Time from `hello` to the `ping`, and from the `ping` to the banner. */
   pingDelayMs?: number;
   pingTimeoutMs?: number;
@@ -106,6 +108,8 @@ export class Bridge {
   private readonly pageStreams = new Set<ServerResponse>();
   private readonly waiters = new Set<() => void>();
   private ended = false;
+  private saidHello = false;
+  private eventSink: ((event: StudioEvent) => void) | undefined;
   private delivery: 'ok' | 'failing' = 'ok';
   private ping: { id: number; timer: NodeJS.Timeout } | undefined;
   private pingTimer: NodeJS.Timeout | undefined;
@@ -189,7 +193,23 @@ export class Bridge {
   agentState(): AgentState {
     if (!this.options.agent) return 'none';
     if (this.ended) return 'ended';
+    if (this.mode === 'detached') {
+      const agent = this.options.detachedAgent?.();
+      return agent?.pid !== undefined && agent.helloReceived ? 'connected' : 'waiting';
+    }
     return this.agentStreams.size > 0 ? 'connected' : 'waiting';
+  }
+
+  agentStatus(): { mode: Mode; agent: AgentState; hello: boolean } {
+    return { mode: this.mode, agent: this.agentState(), hello: this.saidHello };
+  }
+
+  setEventSink(sink: ((event: StudioEvent) => void) | undefined): void {
+    this.eventSink = sink;
+  }
+
+  agentChanged(): void {
+    this.changed();
   }
 
   /** The art director's session ended (`studio up` saw `claude` exit). */
@@ -206,7 +226,12 @@ export class Bridge {
   async hello(args: Record<string, unknown> = {}) {
     fields(args, []);
     await this.resumeDelivery();
-    if (this.options.mode === 'channel' && !this.ended && !this.closed) this.schedulePing();
+    this.saidHello = true;
+    if (this.mode === 'detached') {
+      this.options.detachedAgent?.()?.hello();
+      this.agentChanged();
+    }
+    if (this.mode === 'channel' && !this.ended && !this.closed) this.schedulePing();
     return {
       mode: this.options.mode,
       pending: this.store.pending().map((e) => e.id),
@@ -680,6 +705,10 @@ export class Bridge {
   }
 
   private deliver(event: StudioEvent): void {
+    if (this.mode === 'detached') {
+      this.eventSink?.(event);
+      return;
+    }
     for (const res of this.agentStreams) {
       if (this.options.mode === 'channel') writeSse(res, 'event', event);
     }
@@ -703,6 +732,7 @@ export class Bridge {
 
   /** Inbox mode: the first event not acknowledged, waiting up to `waitMs` for one. */
   async next(waitMs: number, aborted: AbortSignal): Promise<StudioEvent | undefined> {
+    if (this.mode === 'detached') return undefined;
     await this.resumeDelivery();
     const deadline = Date.now() + waitMs;
     for (;;) {
@@ -928,8 +958,9 @@ export class Bridge {
     for (const res of [...this.agentStreams, ...this.pageStreams]) res.write(': keep-alive\n\n');
   }
 
-  async close(): Promise<void> {
+  async close(options?: { graceMs?: number }): Promise<void> {
     this.closed = true;
+    if (options?.graceMs !== undefined) await this.iterations.settle(options.graceMs);
     this.controller.abort();
     clearTimeout(this.pingTimer);
     if (this.ping) clearTimeout(this.ping.timer);

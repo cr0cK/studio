@@ -302,6 +302,7 @@ export function createHandler(o: HttpOptions) {
           method: 'GET',
           run: async () => json(res, 200, await bridge.snapshot()),
         },
+        '/api/status': { method: 'GET', run: () => json(res, 200, bridge.agentStatus()) },
         '/api/stream': {
           method: 'GET',
           run: () => stream(res, () => bridge.attachPage(res, () => canvas.initialError())),

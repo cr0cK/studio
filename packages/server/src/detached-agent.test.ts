@@ -1,0 +1,327 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, expect, test, vi } from 'vitest';
+import { DETACHED_PROMPT, DetachedAgent } from './index.js';
+import { readSession, studioDirOf } from './session.js';
+import { Store } from './store.js';
+import type { RunningStudio } from './studio.js';
+import {
+  agent,
+  cleanup,
+  git,
+  http,
+  iterationRepo,
+  owner,
+  postJson,
+  sse,
+  start,
+} from './test-support.js';
+
+const command = fileURLToPath(new URL('../fixtures/fake-claude.mjs', import.meta.url));
+const args = [
+  '-p',
+  '--input-format',
+  'stream-json',
+  '--output-format',
+  'stream-json',
+  '--verbose',
+  '--mcp-config',
+  'design/.studio/mcp.json',
+  '--strict-mcp-config',
+  '--settings',
+  'design/.studio/settings.json',
+  '--permission-mode',
+  'dontAsk',
+  '--tools',
+  'Read,Glob,Grep,Edit,Write,Bash,Agent,Skill',
+];
+
+interface FixtureRecord {
+  pid: number;
+  type: string;
+  args?: string[];
+  id?: number;
+  kind?: string;
+}
+
+function fixture(root = iterationRepo()) {
+  const dir = studioDirOf(root);
+  const path = join(root, 'claude-control.json');
+  const log = join(dir, 'fake-claude.jsonl');
+  return {
+    root,
+    dir,
+    start: (killGraceMs = 100) =>
+      start(root, {
+        mode: 'detached',
+        detached: {
+          command,
+          env: { ...process.env, FAKE_CLAUDE_CONTROL: path, FAKE_CLAUDE_LOG: log },
+          killGraceMs,
+        },
+      }),
+    control(settings: Record<string, unknown>) {
+      writeFileSync(`${path}.tmp`, JSON.stringify(settings));
+      renameSync(`${path}.tmp`, path);
+    },
+    records: (type: string): FixtureRecord[] =>
+      existsSync(log)
+        ? readFileSync(log, 'utf8')
+            .trim()
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => JSON.parse(line) as FixtureRecord)
+            .filter((record) => record.type === type)
+        : [],
+  };
+}
+
+async function status(studio: RunningStudio, headers: Record<string, string> = agent(studio)) {
+  const res = await http(studio.port, { path: '/api/status', headers });
+  expect(res.status).toBe(200);
+  return JSON.parse(res.body);
+}
+
+function groupOf(studio: RunningStudio): number {
+  const pgid = studio.agent?.pgid;
+  if (pgid === undefined) throw new Error('expected a detached process group');
+  return pgid;
+}
+
+function expectGroupGone(pgid: number) {
+  expect(() => process.kill(-pgid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+}
+
+afterEach(cleanup);
+
+test('exchanges chat, an ask and its answer over stream-json and acknowledges each event', async () => {
+  const fake = fixture();
+  const studio = await fake.start();
+  const text = 'Draw a "page"\nwith two states';
+  const chat = await postJson(studio.port, '/api/chat', owner(studio), { text });
+  expect(chat.status).toBe(200);
+  const { id } = JSON.parse(chat.body);
+  await expect.poll(() => studio.bridge.store.isAcked(id)).toBe(true);
+  expect((await studio.bridge.snapshot()).chat).toContainEqual(
+    expect.objectContaining({ kind: 'reply', text: `Received message ${id}` }),
+  );
+  expect(fake.records('event')).toMatchObject([{ id, kind: 'message', payload: { text } }]);
+
+  const { id: request } = studio.bridge.chat({ text: 'ask' });
+  await expect.poll(() => studio.bridge.store.isAcked(request)).toBe(true);
+  const ask = (await studio.bridge.snapshot()).chat.find((item) => item.kind === 'ask');
+  expect(ask).toMatchObject({ text: 'Choose a direction', options: ['A', 'B'] });
+  expect(studio.bridge.answer({ ask: ask?.n, answer: 'B' })).toEqual({ accepted: true });
+  const answer = studio.bridge.store.events.at(-1)?.id ?? -1;
+  await expect.poll(() => studio.bridge.store.isAcked(answer)).toBe(true);
+  expect(fake.records('event')).toMatchObject([
+    { id, kind: 'message' },
+    { id: request, kind: 'message' },
+    { id: answer, kind: 'answer', payload: { answer: 'B', ask: ask?.n } },
+  ]);
+});
+
+test('status transitions at hello, uses existing authentication and leaves SSE without events', async () => {
+  const fake = fixture();
+  fake.control({ holdHello: true });
+  const studio = await fake.start();
+  expect((await http(studio.port, { path: '/api/status' })).status).toBe(401);
+  const { id } = studio.bridge.chat({ text: 'Before hello' });
+  const stream = await sse(studio.port, '/agent/stream', agent(studio));
+  try {
+    await stream.wait(({ event }) => event === 'mode');
+    expect(await status(studio, { cookie: owner(studio).cookie })).toEqual({
+      mode: 'detached',
+      agent: 'waiting',
+      hello: false,
+    });
+    const { id: live } = studio.bridge.chat({ text: 'After connecting to SSE' });
+    expect((await http(studio.port, { path: '/agent/next', headers: agent(studio) })).status).toBe(
+      204,
+    );
+    fake.control({});
+    await expect.poll(() => studio.bridge.store.isAcked(live)).toBe(true);
+    expect(await status(studio)).toEqual({ mode: 'detached', agent: 'connected', hello: true });
+    expect(fake.records('hello')).toMatchObject([{ mode: 'detached', pending: [id, live] }]);
+    expect(fake.records('prompt')).toMatchObject([{ text: DETACHED_PROMPT }]);
+    expect(stream.messages).toEqual([{ event: 'mode', data: { mode: 'detached' } }]);
+    expect(studio.bridge.store.events.map((event) => event.kind)).toEqual(['message', 'message']);
+  } finally {
+    stream.close();
+    await stream.closed;
+  }
+});
+
+test('resumes once, replays unacknowledged events in order, and reports ended after the second exit', async () => {
+  const fake = fixture();
+  const studio = await fake.start();
+  const { id: acked } = studio.bridge.chat({ text: 'Ack this' });
+  await expect.poll(() => studio.bridge.store.isAcked(acked)).toBe(true);
+  const first = groupOf(studio);
+  const sessionId = `studio-test-${first}`;
+  expect(studio.agent?.sessionId).toBe(sessionId);
+  fake.control({ holdEvent: acked + 1 });
+  const { id: pending } = studio.bridge.chat({ text: 'Leave unacknowledged' });
+  const { id: queued } = studio.bridge.chat({ text: 'Leave queued' });
+  await expect.poll(() => fake.records('event').map(({ id }) => id)).toEqual([acked, pending]);
+  process.kill(first, 'SIGKILL');
+  await expect
+    .poll(() => fake.records('start'))
+    .toMatchObject([{ pid: first, args }, { args: [...args, '--resume', sessionId] }]);
+  const second = groupOf(studio);
+  expect(second).not.toBe(first);
+  expectGroupGone(first);
+  expect(readSession(fake.dir)).toMatchObject({ agentPgid: second, sessionId });
+  fake.control({});
+  await expect.poll(() => studio.bridge.store.isAcked(queued)).toBe(true);
+  expect(studio.bridge.store.isAcked(pending)).toBe(true);
+  expect(
+    fake
+      .records('event')
+      .filter(({ pid }) => pid === second)
+      .map(({ id }) => id),
+  ).toEqual([pending, queued]);
+  expect(fake.records('hello')).toHaveLength(1);
+  expect(await status(studio)).toEqual({ mode: 'detached', agent: 'connected', hello: true });
+
+  process.kill(second, 'SIGKILL');
+  await expect.poll(() => studio.bridge.agentState()).toBe('ended');
+  expect((await studio.bridge.snapshot()).agent).toEqual({ mode: 'detached', state: 'ended' });
+  expect(await status(studio)).toEqual({ mode: 'detached', agent: 'ended', hello: true });
+  expect(fake.records('start')).toHaveLength(2);
+  expectGroupGone(second);
+});
+
+test('uses the same single retry budget for a startup exit without a session id', async () => {
+  const fake = fixture();
+  fake.control({ exitOnStartup: true });
+  const studio = await fake.start();
+  await expect.poll(() => studio.bridge.agentState()).toBe('ended');
+  const starts = fake.records('start');
+  expect(starts.map((entry) => entry.args)).toEqual([args, args]);
+  expect(studio.agent?.sessionId).toBeNull();
+  for (const { pid } of starts) expectGroupGone(pid);
+});
+
+test('counts a missing executable as an exit and closes cleanly', async () => {
+  const root = iterationRepo();
+  const studio = await start(root, {
+    mode: 'detached',
+    detached: { command: join(root, 'missing-claude') },
+  });
+  await expect.poll(() => studio.bridge.agentState()).toBe('ended');
+  const log = readFileSync(join(studioDirOf(root), 'agent.log'), 'utf8');
+  expect(log.match(/ENOENT/g)).toHaveLength(2);
+  await studio.close();
+  expect(readSession(studioDirOf(root))).toBeUndefined();
+});
+
+test('stopping an unstarted agent is idempotent and prevents a later launch', async () => {
+  const fake = fixture();
+  const detached = new DetachedAgent(fake.root, new Store(fake.dir), { command });
+  const stop = detached.stop();
+  expect(detached.stop()).toBe(stop);
+  await stop;
+  detached.start();
+  expect(detached.pid).toBeUndefined();
+  expect(existsSync(join(fake.dir, 'agent.log'))).toBe(false);
+});
+
+test.each([false, true])(
+  'close removes the process group and session files (ignore SIGTERM: %s)',
+  async (ignoreSigterm) => {
+    const fake = fixture();
+    fake.control({ ignoreSigterm });
+    const studio = await fake.start(250);
+    await expect.poll(() => studio.bridge.agentState()).toBe('connected');
+    const pgid = groupOf(studio);
+    const close = studio.close();
+    expect(studio.close()).toBe(close);
+    await close;
+    if (ignoreSigterm) expect(fake.records('sigterm')).toHaveLength(1);
+    expectGroupGone(pgid);
+    expect(fake.records('start')).toHaveLength(1);
+    expect(existsSync(join(fake.dir, 'lock'))).toBe(false);
+    expect(existsSync(join(fake.dir, 'session.json'))).toBe(false);
+  },
+);
+
+test('records the session and group ids privately and drains both output pipes', async () => {
+  const fake = fixture();
+  fake.control({ oversizedStdout: true });
+  const studio = await fake.start();
+  await expect.poll(() => studio.bridge.agentState()).toBe('connected');
+  const pgid = groupOf(studio);
+  const sessionId = `studio-test-${pgid}`;
+  expect(studio.agent?.pid).toBe(pgid);
+  expect(studio.agent?.sessionId).toBe(sessionId);
+  expect(readSession(fake.dir)).toEqual({
+    port: studio.port,
+    token: studio.token,
+    pid: process.pid,
+    mode: 'detached',
+    pgid: process.pid,
+    agentPgid: pgid,
+    sessionId,
+  });
+  expect(statSync(join(fake.dir, 'session.json')).mode & 0o777).toBe(0o600);
+  const log = join(fake.dir, 'agent.log');
+  expect(statSync(log).mode & 0o777).toBe(0o600);
+  const output = readFileSync(log, 'utf8');
+  expect(output).toContain('{"session_id":"oversized-line-tail"}\n');
+  expect(output).toContain(`{"type":"system","subtype":"init","session_id":"${sessionId}"}\n`);
+  expect(output).toContain('fake Claude stderr\n');
+});
+
+test('does not abort an accept that is running when the detached studio closes', async () => {
+  const fake = fixture();
+  const studio = await fake.start();
+  const { iteration } = await studio.bridge.plan({
+    level: 'page',
+    targets: ['home'],
+    reason: 'Edit',
+  });
+  writeFileSync(join(fake.root, 'design/keep.txt'), 'reviewed\n');
+  await studio.bridge.ready({ iteration, summary: 'Edit the design' });
+  const snapshot = studio.bridge.reviewIteration()?.snapshot;
+  let entered: () => void;
+  const acceptingStarted = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const reviewIteration = studio.bridge.reviewIteration.bind(studio.bridge);
+  const observed = vi.spyOn(studio.bridge, 'reviewIteration').mockImplementation((id) => {
+    const review = reviewIteration(id);
+    if (review?.outcome === 'accepting') entered();
+    return review;
+  });
+  const accepting = studio.bridge.decide('accept', { iteration, snapshot });
+  try {
+    await Promise.race([
+      acceptingStarted,
+      accepting.then(() => {
+        throw new Error('accept finished without entering accepting');
+      }),
+    ]);
+  } finally {
+    observed.mockRestore();
+  }
+  await studio.close();
+  expect(await accepting).toEqual({ applied: true });
+  expect(git(fake.root, 'show', '-s', '--format=%s', 'HEAD')).toBe('design: Edit the design');
+});
+
+test('the fake Claude exposes the plugin-list output used by CLI preflight', () => {
+  const env = { ...process.env };
+  delete env.FAKE_CLAUDE_PLUGINS;
+  const plugins = (overrides: NodeJS.ProcessEnv) =>
+    JSON.parse(
+      execFileSync(command, ['plugin', 'list', '--json'], {
+        encoding: 'utf8',
+        env: { ...env, ...overrides },
+      }),
+    );
+  expect(plugins({})).toEqual([{ id: 'studio@studio', enabled: true }]);
+  expect(plugins({ FAKE_CLAUDE_PLUGINS: '[]' })).toEqual([]);
+});
