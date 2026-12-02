@@ -59,7 +59,7 @@ the sdp interface are `MCP`. §10 lists what FND changes or defers from the arch
 | `design/pages/<feature>/<page>.json` | A page tree and its states |
 | `design/IA.md` | The information architecture, generated (§8) |
 | `design/extract/` | What `studio init --extract` found, and the debt report (§6) |
-| `design/.gitignore` | Lists `.render/`, written by `studio init` |
+| `design/.gitignore` | Lists `/.render/`, written by `studio init` |
 
 - `packages/core` holds one zod schema per JSON file. Every schema is strict: an unknown field is
   an error, except under a `$extensions` key, which any object of a token file may hold and which
@@ -152,6 +152,10 @@ the sdp interface are `MCP`. §10 lists what FND changes or defers from the arch
     that must be answered or cancelled by its own action; the default is `true`.
   - `adapt` maps a size class to `{ as: <component> }` or `{ variant: {...} }`, the form it
     takes at that class.
+  - `examples` lists `{ label, variant?, state?, props, slots? }`, the instances a kit sheet
+    draws (LIV). Without it, a sheet draws each variant in each state, with string props set to
+    their prop name, icon props to the kit's first icon, and each required slot holding a
+    `Text` that names the slot.
 - The web implementation `kit/web/<Name>.tsx` default-exports a React function component that
   receives `{ variant: Record<axis, value>, state, props, slots: Record<slot, ReactNode> }`, and
   `kit/web/<Name>.css`, which the renderer loads. It is trusted code of the product repo, run by
@@ -271,7 +275,8 @@ the sdp interface are `MCP`. §10 lists what FND changes or defers from the arch
   height.
 - Each element it draws carries `data-studio-page`, `data-studio-state`, `data-studio-node`,
   and, when they apply, `data-studio-component`, `data-studio-variant`,
-  `data-studio-entity`.
+  `data-studio-entity`, and `data-studio-record` (the record id, inside an `Entity` or a
+  `Collection` item).
 - The output is semantic HTML: landmarks from the layout zones, `button` and `a` for actions,
   labeled fields, headings from `Section` depth.
 - **Actions in a static preview**: an action with a `to` is a link to that state's file
@@ -292,9 +297,11 @@ the sdp interface are `MCP`. §10 lists what FND changes or defers from the arch
 ## 4. The critic
 
 `studio check` runs the checks below and returns the findings. A finding is `{ check, severity:
-"error" | "warning", file, pointer?, line?, page?, state?, viewport?, theme?, node?, component?,
-message }`: `pointer` is the JSON Pointer (RFC 6901) of the failing value, `line` its line in a
-non-JSON file or in malformed JSON.
+"error" | "warning", file, pointer?, line?, page?, state?, width?, viewport?, theme?, fixture?,
+nodes?, component?, message }`: `pointer` is the JSON Pointer (RFC 6901) of the failing value,
+`line` its line in a non-JSON file or in malformed JSON, `width` and `viewport` where it was
+rendered, `fixture` the stress set substituted, if any, and `nodes` the `data-studio-node` values
+of the elements at fault.
 
 ### 4.1 Model checks, without rendering
 
@@ -342,6 +349,8 @@ non-JSON file or in malformed JSON.
   shared files; with `--changed`, the pages `impact` gives for every file under `design/` that
   differs from `HEAD`, untracked, renamed and deleted files included. A change to a token, layer,
   layout, archetype, `studio.json`, or a kit file used everywhere reaches every page.
+- `--quick` limits the render checks to the light theme at 360 and 1280, without stress sets;
+  LIV uses it for live feedback, and a worker never ends on it.
 - It writes findings as text, or as one JSON array with `--json`. It exits 0 with no error, 1
   with at least one error, 2 when it could not run (no `design/`, unsupported model, no browser).
 - It renders in one headless Chromium, at most 4 pages at a time, and closes it on exit, on
@@ -370,7 +379,7 @@ command but `init` exits 2 with "no design/ found; run studio init".
 | `studio init [--extract <path>...]` | Writes `design/` with `studio.json` (`stage: ia`, `minTarget: 44`), `.gitignore`, `size-class.json`, the seed catalog, and token files to fill; refuses (exit 2) when `design/` exists. With `--extract`, also runs the scanner of §6 on each path |
 | `studio fixtures` | Rewrites the derived fixture sets of §2.4 |
 | `studio ia` | Rewrites `design/IA.md` from the model: entities with their fields, pages with route, archetype and bindings, navigation |
-| `studio check [<page>...] [--changed] [--json]` | §4 |
+| `studio check [<page>...] [--changed] [--quick] [--json]` | §4 |
 | `studio render <page>[#<STATE>] [--width <px>] [--theme light\|dark] [--out <dir>]` | Writes `<STATE>.<theme>.<width>.html` and `.png` per state; by default every state of the page, at 375, 768 and 1280 and its extra viewports, in both themes, into `design/.render/` |
 | `studio render --all [--out <dir>]` | Every state of every page, plus an `index.html` contact sheet, grouped by feature and page, each state at its widths |
 | `studio impact <target> [--json]` | The pages that use a component, a token path, an entity, an archetype, a pattern, the layout, or a file under `design/`, one per line |
