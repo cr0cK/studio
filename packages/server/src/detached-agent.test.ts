@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test, vi } from 'vitest';
 import { DETACHED_PROMPT, DetachedAgent } from './index.js';
 import { readSession, studioDirOf } from './session.js';
 import { Store } from './store.js';
-import type { RunningStudio } from './studio.js';
+import type { RunningStudio, StartOptions } from './studio.js';
 import {
   agent,
   cleanup,
@@ -53,7 +54,7 @@ function fixture(root = iterationRepo()) {
   return {
     root,
     dir,
-    start: (killGraceMs = 100) =>
+    start: (killGraceMs = 100, idle: Pick<StartOptions, 'idleStopMs' | 'onIdle'> = {}) =>
       start(root, {
         mode: 'detached',
         detached: {
@@ -61,6 +62,7 @@ function fixture(root = iterationRepo()) {
           env: { ...process.env, FAKE_CLAUDE_CONTROL: path, FAKE_CLAUDE_LOG: log },
           killGraceMs,
         },
+        ...idle,
       }),
     control(settings: Record<string, unknown>) {
       writeFileSync(`${path}.tmp`, JSON.stringify(settings));
@@ -95,6 +97,90 @@ function expectGroupGone(pgid: number) {
 }
 
 afterEach(cleanup);
+
+test('idle waits through working and fires once after ready and a new idle period', async () => {
+  const fake = fixture();
+  const onIdle = vi.fn();
+  const studio = await fake.start(100, { idleStopMs: 300, onIdle });
+  await expect.poll(() => studio.agent?.pgid).toBeGreaterThan(1);
+  const pgid = groupOf(studio);
+  const planned = await postJson(studio.port, '/agent/plan', agent(studio), {
+    level: 'page',
+    targets: ['notes'],
+    reason: 'Draw notes',
+  });
+  expect(planned.status).toBe(200);
+  const { iteration } = JSON.parse(planned.body);
+  expect(
+    (
+      await postJson(studio.port, '/agent/activity', agent(studio), {
+        iteration,
+        worker: 'notes',
+        file: 'design/keep.txt',
+        state: 'running',
+      })
+    ).status,
+  ).toBe(200);
+  expect((await studio.bridge.snapshot()).iteration?.state).toBe('working');
+  await delay(500);
+  expect(onIdle).not.toHaveBeenCalled();
+  expect(
+    (
+      await postJson(studio.port, '/agent/ready', agent(studio), {
+        iteration,
+        summary: 'Notes ready',
+      })
+    ).status,
+  ).toBe(200);
+  expect(onIdle).not.toHaveBeenCalled();
+  await expect.poll(() => onIdle.mock.calls.length).toBe(1);
+  await delay(350);
+  expect(onIdle).toHaveBeenCalledTimes(1);
+  await studio.close();
+  expectGroupGone(pgid);
+});
+
+test.each(['owner chat', 'art director tool'])('idle clock resets on %s', async (activity) => {
+  const fake = fixture();
+  // Hold back hello and event replies so only the request under test resets the clock.
+  fake.control({ holdHello: true });
+  const onIdle = vi.fn();
+  const studio = await fake.start(100, { idleStopMs: 400, onIdle });
+  await expect.poll(() => studio.agent?.pgid).toBeGreaterThan(1);
+  const pgid = groupOf(studio);
+  await delay(250);
+  const received =
+    activity === 'owner chat'
+      ? await postJson(studio.port, '/api/chat', owner(studio), { text: 'Draw notes' })
+      : await postJson(studio.port, '/agent/reply', agent(studio), { text: 'Drawing notes' });
+  expect(received.status).toBe(200);
+  await delay(250);
+  expect(onIdle).not.toHaveBeenCalled();
+  await expect.poll(() => onIdle.mock.calls.length).toBe(1);
+  await studio.close();
+  expectGroupGone(pgid);
+});
+
+test('polling and rejected owner requests do not reset the idle clock', async () => {
+  const fake = fixture();
+  fake.control({ holdHello: true });
+  const onIdle = vi.fn();
+  const studio = await fake.start(100, { idleStopMs: 300, onIdle });
+  await expect.poll(() => studio.agent?.pgid).toBeGreaterThan(1);
+  const pgid = groupOf(studio);
+  for (let n = 0; n < 6; n++) {
+    expect((await http(studio.port, { path: '/agent/next', headers: agent(studio) })).status).toBe(
+      204,
+    );
+    expect((await postJson(studio.port, '/api/chat', owner(studio), { text: '' })).status).toBe(
+      400,
+    );
+    await delay(65);
+  }
+  expect(onIdle).toHaveBeenCalledTimes(1);
+  await studio.close();
+  expectGroupGone(pgid);
+});
 
 test('exchanges chat, an ask and its answer over stream-json and acknowledges each event', async () => {
   const fake = fixture();
@@ -256,7 +342,8 @@ test('records the session and group ids privately and drains both output pipes',
   const pgid = groupOf(studio);
   const sessionId = `studio-test-${pgid}`;
   expect(studio.agent?.pid).toBe(pgid);
-  expect(studio.agent?.sessionId).toBe(sessionId);
+  // Hello arrives over HTTP independently of the buffered stream-json output.
+  await expect.poll(() => studio.agent?.sessionId).toBe(sessionId);
   expect(readSession(fake.dir)).toEqual({
     port: studio.port,
     token: studio.token,

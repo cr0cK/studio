@@ -376,7 +376,19 @@ export function createHandler(o: HttpOptions) {
         res.setHeader('allow', entry.method);
         return json(res, 405, { error: { code: 'method', message: `use ${entry.method}` } });
       }
-      return entry.run();
+      if (
+        agent &&
+        pathname.startsWith('/agent/') &&
+        pathname !== '/agent/stream' &&
+        pathname !== '/agent/next'
+      ) {
+        bridge.touch();
+      }
+      await entry.run();
+      if (!agent && method === 'POST' && pathname.startsWith('/api/') && res.statusCode < 400) {
+        bridge.touch();
+      }
+      return;
     }
     if (method !== 'GET') {
       res.setHeader('allow', 'GET');

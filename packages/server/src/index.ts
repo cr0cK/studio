@@ -8,14 +8,17 @@ export {
   PORT_FIRST,
   PORT_LAST,
   readSession,
+  removeSession,
   type Session,
   serverUrl,
   sessionAlive,
   studioDirOf,
 } from './session.js';
 export type { ChatItem, StudioEvent } from './store.js';
+export { openLog } from './store.js';
 export { assertUntrackedStore } from './store-guard.js';
 export {
+  prepareStudioDir,
   type RunningStudio,
   type StartOptions,
   StudioStartError,

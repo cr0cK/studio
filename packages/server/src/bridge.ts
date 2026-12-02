@@ -134,6 +134,7 @@ export class Bridge {
   private publishing: Promise<void> | undefined;
   private snapshotPending = false;
   private closed = false;
+  private lastActivity = Date.now();
 
   constructor(
     readonly store: Store,
@@ -188,6 +189,18 @@ export class Bridge {
 
   get mode(): Mode {
     return this.options.mode;
+  }
+
+  touch(): void {
+    this.lastActivity = Date.now();
+  }
+
+  isIdle(timeoutMs: number): boolean {
+    const current = this.iterations.current;
+    return (
+      (!current || current.outcome === 'ready' || current.outcome === 'failed') &&
+      Date.now() - this.lastActivity >= timeoutMs
+    );
   }
 
   agentState(): AgentState {

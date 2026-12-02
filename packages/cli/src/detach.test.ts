@@ -1,0 +1,390 @@
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { delimiter, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import {
+  ensureGitignore,
+  readSession,
+  type Session,
+  sessionAlive,
+  studioDirOf,
+} from '@studio/server';
+import { afterEach, expect, test, vi } from 'vitest';
+import { BIN, cleanup, repo } from './bridge-support.js';
+import { type Io, main } from './index.js';
+
+const FIXTURE = fileURLToPath(new URL('../../core/fixtures/notes/design', import.meta.url));
+const FAKE_CLAUDE = fileURLToPath(
+  new URL('../../server/fixtures/fake-claude.mjs', import.meta.url),
+);
+const CLI = new URL('../dist/index.js', import.meta.url).href;
+interface Launch {
+  child: ChildProcess;
+  done: Promise<{ code: number | null; stdout: string; stderr: string }>;
+  stdout: () => string;
+}
+const launched: Launch[] = [];
+const projects: string[] = [];
+
+function project() {
+  const root = repo();
+  projects.push(root);
+  cpSync(FIXTURE, join(root, 'design'), { recursive: true });
+  const dir = studioDirOf(root);
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  const claude = join(bin, 'claude');
+  cpSync(FAKE_CLAUDE, claude);
+  chmodSync(claude, 0o755);
+  const control = join(root, 'fake-control.json');
+  const log = join(root, 'fake-claude.jsonl');
+  const env = {
+    ...process.env,
+    PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
+    CLAUDE_CONFIG_DIR: join(root, 'no-user-config'),
+    FAKE_CLAUDE_CONTROL: control,
+    FAKE_CLAUDE_LOG: log,
+    FAKE_CLAUDE_PLUGINS: '[{"id":"studio@studio","enabled":true}]',
+  };
+  return { root, dir, env, control, log };
+}
+
+function launch(cwd: string, args: string[], env = process.env, detached = false): Launch {
+  const child = spawn(process.execPath, args, { cwd, env, detached });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (data) => {
+    stdout += data;
+  });
+  child.stderr.on('data', (data) => {
+    stderr += data;
+  });
+  const done = new Promise<{ code: number | null; stdout: string; stderr: string }>(
+    (resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (code) => resolve({ code, stdout, stderr }));
+    },
+  );
+  const run = { child, done, stdout: () => stdout };
+  launched.push(run);
+  return run;
+}
+
+function local(cwd: string, args: string[], seams: Io['up'] = {}) {
+  let stdout = '';
+  let stderr = '';
+  const done = main(args, {
+    cwd,
+    stdout: (data) => {
+      stdout += data;
+    },
+    stderr: (data) => {
+      stderr += data;
+    },
+    up: { entry: BIN, ...seams },
+  }).then((code) => ({ code, stdout, stderr }));
+  return done;
+}
+
+async function current(dir: string): Promise<Session> {
+  let session: Session | undefined;
+  await expect
+    .poll(
+      () => {
+        session = readSession(dir);
+        return session?.agentPgid;
+      },
+      { timeout: 5000 },
+    )
+    .toBeGreaterThan(1);
+  if (!session) throw new Error('studio did not publish its session');
+  return session;
+}
+
+function groupGone(group: number) {
+  expect(() => process.kill(-group, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+}
+
+async function stopped(dir: string, session: Session) {
+  await expect
+    .poll(
+      () => {
+        groupGone(session.pgid as number);
+        groupGone(session.agentPgid as number);
+        return true;
+      },
+      { timeout: 3000 },
+    )
+    .toBe(true);
+  expect(existsSync(join(dir, 'lock'))).toBe(false);
+  expect(existsSync(join(dir, 'session.json'))).toBe(false);
+}
+
+async function api(
+  session: Session,
+  path: string,
+  { body, agent = false }: { body?: unknown; agent?: boolean } = {},
+) {
+  const origin = `http://127.0.0.1:${session.port}`;
+  const res = await fetch(origin + path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: {
+      ...(agent
+        ? { authorization: `Bearer ${session.token}` }
+        : { cookie: `studio_${session.port}=${session.token}`, origin }),
+      'content-type': 'application/json',
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    signal: AbortSignal.timeout(3000),
+  });
+  const result = await res.json();
+  expect(res.status, JSON.stringify(result)).toBe(200);
+  return result;
+}
+
+afterEach(async () => {
+  try {
+    for (const root of projects.splice(0)) {
+      const session = readSession(studioDirOf(root));
+      if (session?.mode !== 'detached' || !sessionAlive(session.pid)) continue;
+      // Try graceful teardown first so the server can reap Claude. Every pid came from this test's
+      // private checkout, and the foreground/stale fixtures have no detached mode.
+      const server = launched.find(({ child }) => child.pid === session.pid);
+      if (server) {
+        server.child.kill('SIGCONT');
+        server.child.kill('SIGTERM');
+        const result = await Promise.race([server.done, delay(3500)]);
+        if (!result) {
+          if (session.agentPgid) process.kill(-session.agentPgid, 'SIGKILL');
+          server.child.kill('SIGKILL');
+        }
+      } else {
+        await local(root, ['down'], { termGraceMs: 200 });
+      }
+    }
+  } finally {
+    for (const { child, done } of launched.splice(0)) {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      await done.catch(() => undefined);
+    }
+    vi.unstubAllEnvs();
+    await cleanup();
+  }
+}, 15_000);
+
+test('detach returns with a live server and Claude, which handles chat and stops via down', async () => {
+  const { root, dir, env } = project();
+  const sub = join(root, 'bin');
+  const up = launch(sub, [BIN, 'up', '--detach'], env);
+  const result = await up.done;
+  expect(result.code, result.stderr).toBe(0);
+  const url = /^studio is at (\S+)\n$/.exec(result.stdout)?.[1];
+  expect(url).toBeDefined();
+  const session = await current(dir);
+  expect(session.mode).toBe('detached');
+  expect(session.pgid).toBe(session.pid);
+  expect(session.agentPgid).not.toBe(session.pgid);
+  expect(sessionAlive(session.pid)).toBe(true);
+  expect(() => process.kill(-(session.agentPgid as number), 0)).not.toThrow();
+  expect(statSync(join(dir, 'agent.log')).mode & 0o777).toBe(0o600);
+  expect(readFileSync(join(dir, 'agent.log'), 'utf8')).not.toContain(session.token);
+  expect(await api(session, '/api/status', { agent: true })).toEqual({
+    mode: 'detached',
+    agent: 'connected',
+    hello: true,
+  });
+  const { id } = await api(session, '/api/chat', { body: { text: 'Draw a welcome screen' } });
+  await expect
+    .poll(async () => (await api(session, '/api/state')).chat)
+    .toContainEqual(expect.objectContaining({ kind: 'reply', text: `Received message ${id}` }));
+  expect(await launch(sub, [BIN, 'url'], env).done).toMatchObject({ code: 0, stdout: `${url}\n` });
+  const duplicate = await launch(sub, [BIN, 'up', '--detach'], env).done;
+  expect(duplicate.code).toBe(2);
+  expect(duplicate.stderr).toContain(url);
+  expect(await launch(sub, [BIN, 'down'], env).done).toMatchObject({
+    code: 0,
+    stdout: 'studio stopped\n',
+  });
+  await stopped(dir, session);
+  expect(await launch(sub, [BIN, 'down'], env).done).toMatchObject({
+    code: 0,
+    stdout: 'no studio running\n',
+  });
+}, 6000);
+
+test.each(['--no-agent', '--inbox', '--open'])(
+  'detach refuses %s before starting',
+  async (flag) => {
+    const { root, dir, env } = project();
+    const { code, stderr } = await launch(root, [BIN, 'up', '--detach', flag], env).done;
+    expect(code).toBe(2);
+    expect(stderr).toContain('--detach cannot be combined');
+    expect(existsSync(dir)).toBe(false);
+  },
+);
+
+test('detach reports a startup failure with the last 20 log lines', async () => {
+  const { root, dir, env, log } = project();
+  mkdirSync(join(dir, 'mcp.json'), { recursive: true });
+  const agentLog = join(dir, 'agent.log');
+  writeFileSync(agentLog, Array.from({ length: 25 }, (_, i) => `old line ${i}\n`).join(''), {
+    mode: 0o600,
+  });
+  const result = await launch(root, [BIN, 'up', '--detach'], env).done;
+  expect(result).toEqual({
+    code: 2,
+    stdout: '',
+    stderr: `${readFileSync(agentLog, 'utf8').trimEnd().split('\n').slice(-20).join('\n')}\nstudio: the detached studio exited before the art director connected\n`,
+  });
+  expect(existsSync(log)).toBe(false);
+  expect(readSession(dir)).toBeUndefined();
+  expect(existsSync(join(dir, 'lock'))).toBe(false);
+});
+
+test('down and url treat a dead pid as stale', async () => {
+  const { root, dir } = project();
+  const exited = launch(root, ['-e', '']);
+  await exited.done;
+  mkdirSync(dir);
+  writeFileSync(
+    join(dir, 'session.json'),
+    JSON.stringify({ port: 4600, token: 'stale', pid: exited.child.pid }),
+  );
+  expect(await local(root, ['down'])).toMatchObject({ code: 0, stdout: 'no studio running\n' });
+  expect(await local(root, ['url'])).toMatchObject({
+    code: 2,
+    stderr: 'studio: no studio running\n',
+  });
+});
+
+test('down refuses to stop a live foreground studio', async () => {
+  const { root } = project();
+  const run = launch(root, [BIN, 'up', '--no-agent']);
+  try {
+    await expect.poll(run.stdout).toMatch(/^studio is at /);
+    expect(await local(root, ['down'])).toMatchObject({
+      code: 2,
+      stderr: 'studio: this studio runs in the foreground: stop it with Ctrl-C\n',
+    });
+    expect(sessionAlive(run.child.pid as number)).toBe(true);
+  } finally {
+    run.child.kill('SIGTERM');
+    expect((await run.done).code).toBe(0);
+  }
+  expect(sessionAlive(run.child.pid as number)).toBe(false);
+});
+
+test('down kills both groups and cleans up when a stopped server cannot handle SIGTERM', async () => {
+  const { root, dir, env } = project();
+  const server = launch(root, [BIN, 'up', '--detached-server'], env, true);
+  const session = await current(dir);
+  expect(session.pid).toBe(server.child.pid);
+  expect(() => process.kill(-(session.agentPgid as number), 0)).not.toThrow();
+  server.child.kill('SIGSTOP');
+  expect(await local(root, ['down'], { termGraceMs: 150 })).toMatchObject({
+    code: 1,
+    stderr: 'studio: studio did not stop in 10 s: killed\n',
+  });
+  expect((await server.done).code).toBeNull();
+  expect(server.child.signalCode).toBe('SIGKILL');
+  await stopped(dir, session);
+}, 7000);
+
+test('a hello timeout stops and reaps a real detached child and its Claude group', async () => {
+  const { root, dir, env, control } = project();
+  writeFileSync(control, JSON.stringify({ holdHello: true }));
+  for (const key of [
+    'PATH',
+    'CLAUDE_CONFIG_DIR',
+    'FAKE_CLAUDE_CONTROL',
+    'FAKE_CLAUDE_LOG',
+    'FAKE_CLAUDE_PLUGINS',
+  ] as const) {
+    vi.stubEnv(key, env[key]);
+  }
+  const up = local(root, ['up', '--detach'], { detachTimeoutMs: 1800 });
+  const session = await current(dir);
+  expect(await api(session, '/api/status', { agent: true })).toMatchObject({
+    agent: 'waiting',
+    hello: false,
+  });
+  expect(await up).toMatchObject({
+    code: 2,
+    stderr: 'studio: the art director did not answer in 120 s\n',
+  });
+  await stopped(dir, session);
+}, 7000);
+
+test('idle stop exits by itself and a second start restores the ready iteration and queued reference', async () => {
+  const { root, dir, env } = project();
+  ensureGitignore(root);
+  execFileSync('git', ['add', 'design'], { cwd: root });
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'user.name=Studio Test',
+      '-c',
+      'user.email=studio@example.invalid',
+      'commit',
+      '-qm',
+      'initial',
+    ],
+    { cwd: root },
+  );
+
+  // Exercise the real child CLI path with a short idle timeout supplied through its in-process Io.
+  const source = `
+    import { main } from ${JSON.stringify(CLI)};
+    process.exitCode = await main(process.argv.slice(1), {
+      cwd: process.cwd(), stdout: (text) => process.stdout.write(text),
+      stderr: (text) => process.stderr.write(text),
+      up: { entry: ${JSON.stringify(BIN)}, idleStopMs: 600 }
+    });
+  `;
+  const first = launch(
+    root,
+    ['--input-type=module', '--eval', source, 'up', '--detached-server'],
+    env,
+    true,
+  );
+  const session = await current(dir);
+  const { iteration } = await api(session, '/agent/plan', {
+    agent: true,
+    body: { level: 'page', targets: ['notes'], reason: 'Draw notes' },
+  });
+  const { set } = await api(session, '/agent/references', {
+    agent: true,
+    body: {
+      query: 'Notes',
+      items: [{ title: 'Notebook', app: 'Example', sourceUrl: 'https://example.com' }],
+    },
+  });
+  await expect.poll(async () => (await api(session, '/api/state')).references.length).toBe(1);
+  expect(await api(session, '/api/reference', { body: { set, item: 'i1' } })).toMatchObject({
+    queued: true,
+  });
+  await api(session, '/agent/ready', { agent: true, body: { iteration, summary: 'Notes ready' } });
+  expect(await first.done).toEqual({ code: 0, stdout: '', stderr: '' });
+  await stopped(dir, session);
+  expect(readFileSync(join(dir, 'references.jsonl'), 'utf8')).toContain('"type":"queued"');
+
+  const second = launch(root, [BIN, 'up', '--detached-server'], env, true);
+  const restored = await current(dir);
+  expect(await api(restored, '/api/state')).toMatchObject({
+    iteration: { id: iteration, state: 'ready', restored: true },
+    references: [{ id: set, items: [{ id: 'i1', queued: true }] }],
+  });
+  second.child.kill('SIGTERM');
+  expect((await second.done).code).toBe(0);
+  await stopped(dir, restored);
+}, 8000);

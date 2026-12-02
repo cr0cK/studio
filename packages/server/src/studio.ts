@@ -32,7 +32,15 @@ export interface StartOptions {
   mode: Mode;
   /** False with `--no-agent`. */
   agent: boolean;
-  detached?: { command?: string; env?: NodeJS.ProcessEnv; killGraceMs?: number };
+  detached?: {
+    command?: string;
+    env?: NodeJS.ProcessEnv;
+    killGraceMs?: number;
+    prepare?: () => void;
+  };
+  /** Idle timeout in milliseconds. By default, four hours in detached mode and disabled elsewhere. */
+  idleStopMs?: number;
+  onIdle?: () => void;
   /** Studio's entry script, to tell a live studio from an unrelated process (LIV §1). */
   entry: string;
   /** The built page (`apps/web/dist`). */
@@ -92,15 +100,11 @@ function listenOn(server: Server, port: number): Promise<'listening' | 'in-use'>
   });
 }
 
-/**
- * Starts the studio server (LIV §1): the lock, the port, the token, `session.json`. Throws a
- * `StudioStartError` when it cannot, having left nothing behind.
- */
-export async function startStudio(o: StartOptions): Promise<RunningStudio> {
-  const studioDir = studioDirOf(o.root);
-  const pid = o.pid ?? process.pid;
+/** Checks and creates the local store before either process of `studio up --detach` writes to it. */
+export async function prepareStudioDir(root: string): Promise<string> {
+  const studioDir = studioDirOf(root);
   // Studio writes its files under design/.studio/ and replays its logs: neither may come from a clone.
-  for (const dir of [join(o.root, 'design'), studioDir]) {
+  for (const dir of [join(root, 'design'), studioDir]) {
     let stats: ReturnType<typeof lstatSync>;
     try {
       stats = lstatSync(dir);
@@ -112,7 +116,7 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
     if (stats.isSymbolicLink()) throw new StudioStartError(`${dir} is a link`);
     if (!stats.isDirectory()) throw new StudioStartError(`${dir} is not a directory`);
   }
-  await assertUntrackedStore(o.root, 'studio up');
+  await assertUntrackedStore(root, 'studio up');
   try {
     mkdirSync(studioDir, { recursive: true });
   } catch (cause) {
@@ -121,6 +125,16 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
       cause,
     });
   }
+  return studioDir;
+}
+
+/**
+ * Starts the studio server (LIV §1): the lock, the port, the token, `session.json`. Throws a
+ * `StudioStartError` when it cannot, having left nothing behind.
+ */
+export async function startStudio(o: StartOptions): Promise<RunningStudio> {
+  const studioDir = await prepareStudioDir(o.root);
+  const pid = o.pid ?? process.pid;
   let locked: LockResult;
   try {
     locked = await acquireLock(studioDir, {
@@ -254,7 +268,8 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
     };
     writeSession(studioDir, session);
     if (detached && o.agent) {
-      const { command, env } = o.detached ?? {};
+      const { command, env, prepare } = o.detached ?? {};
+      prepare?.();
       agent = new DetachedAgent(o.root, bridge.store, {
         ...(command !== undefined && { command }),
         ...(env !== undefined && { env }),
@@ -293,6 +308,20 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
   const beat = setInterval(() => bridge.heartbeat(), 15_000);
   beat.unref();
   timers = [check, beat];
+  const idleStopMs = o.idleStopMs ?? (detached ? 4 * 60 * 60 * 1000 : 0);
+  if (idleStopMs > 0) {
+    const idle = setInterval(
+      () => {
+        if (!bridge.isIdle(idleStopMs)) return;
+        clearInterval(idle);
+        if (o.onIdle) o.onIdle();
+        else void close().catch((error) => console.error('studio: idle shutdown failed', error));
+      },
+      Math.min(idleStopMs / 4, 60_000),
+    );
+    idle.unref();
+    timers.push(idle);
+  }
 
   return {
     url: serverUrl(port, token),

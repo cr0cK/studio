@@ -2,25 +2,35 @@ import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import {
   closeSync,
   constants,
+  lstatSync,
   openSync,
   readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { get } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { loadModel } from '@studio/core';
 import {
   ensureGitignore,
+  isStudioProcess,
+  openLog,
+  prepareStudioDir,
   type RunningStudio,
   readDesignFiles,
+  readSession,
+  removeSession,
   runInbox,
   runMcp,
+  type Session,
   type StartOptions,
   StudioStartError,
+  serverUrl,
   startStudio,
   studioDirOf,
 } from '@studio/server';
@@ -51,11 +61,19 @@ export interface UpSeams {
   pingTimeoutMs?: number;
   isStudio?: (pid: number) => Promise<boolean>;
   referenceDownload?: StartOptions['referenceDownload'];
+  detachedCommand?: string;
+  detachTimeoutMs?: number;
+  termGraceMs?: number;
+  idleStopMs?: number;
   /** Called once the server listens. */
   ready?: (studio: RunningStudio) => void;
 }
 
 const WEB_DIST = fileURLToPath(new URL('../../../apps/web/dist', import.meta.url));
+const DETACH_TIMEOUT_MS = 120_000;
+const TERM_GRACE_MS = 10_000;
+
+const entryOf = (seams: UpSeams) => realpathSync(seams.entry ?? process.argv[1] ?? '');
 
 async function defaultPluginList(): Promise<string | undefined> {
   try {
@@ -154,6 +172,8 @@ function writeAgentConfig(root: string, studioDir: string, paths: ClaudeConfigPa
         'Read(design/.studio/mcp.json)',
         'Read(design/.studio/settings.json)',
         'Read(design/.studio/open.html)',
+        'Read(design/.studio/agent.log)',
+        'Read(design/.studio/state.json)',
         'Read(design/.studio/*.tmp)',
         'Read(design/.studio/lock*)',
         'Read(design/.studio/*.jsonl)',
@@ -169,21 +189,245 @@ function writeAgentConfig(root: string, studioDir: string, paths: ClaudeConfigPa
   writeFileReplacing(join(studioDir, 'settings.json'), `${JSON.stringify(settings, null, 2)}\n`);
 }
 
-/** `studio up [--no-agent] [--inbox] [--open]` (LIV §1). */
+async function liveSession(dir: string, entry: string): Promise<Session | undefined> {
+  if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return undefined;
+  const session = readSession(dir);
+  if (session && session.pid > 0 && (await isStudioProcess(session.pid, entry))) return session;
+}
+
+function signal(pid: number, sig: NodeJS.Signals | 0): boolean {
+  try {
+    process.kill(pid, sig);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+    throw error;
+  }
+}
+
+function agentGroup(session: Session | undefined, pid: number): number | undefined {
+  const group = session?.agentPgid;
+  if (session?.pid === pid && group !== undefined && Number.isSafeInteger(group) && group > 1) {
+    return group;
+  }
+}
+
+function removeStoppedFiles(dir: string, pid: number): void {
+  removeSession(dir, pid);
+  const lock = join(dir, 'lock');
+  try {
+    if (Number(readFileSync(lock, 'utf8').trim()) === pid) rmSync(lock, { force: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+}
+
+/** Stops a live detached studio, or the child we just spawned before it publishes its session. */
+async function stopDetached(
+  dir: string,
+  pid: number,
+  entry: string,
+  graceMs: number,
+  session = readSession(dir),
+): Promise<boolean> {
+  let agentPgid = agentGroup(session, pid);
+  signal(pid, 'SIGTERM');
+  const deadline = Date.now() + graceMs;
+  for (;;) {
+    const alive = await isStudioProcess(pid, entry);
+    agentPgid = agentGroup(readSession(dir), pid) ?? agentPgid;
+    if (!alive) break;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      if (agentPgid !== undefined) signal(-agentPgid, 'SIGKILL');
+      // The detached server leads its group, including any Git commands in flight.
+      signal(-pid, 'SIGKILL');
+      removeStoppedFiles(dir, pid);
+      return false;
+    }
+    await delay(Math.min(100, remaining));
+  }
+  if (agentPgid !== undefined && signal(-agentPgid, 0)) signal(-agentPgid, 'SIGKILL');
+  return true;
+}
+
+function detachedStatus(session: Session, timeoutMs: number): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    let status: string | undefined;
+    const req = get(
+      `${serverUrl(session.port)}api/status`,
+      { agent: false, headers: { authorization: `Bearer ${session.token}` } },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('error', () => req.destroy());
+        res.on('end', () => {
+          try {
+            if (res.statusCode === 200) status = JSON.parse(body)?.agent;
+          } catch {
+            // Retry while the server is starting.
+          }
+        });
+      },
+    );
+    const timer = setTimeout(() => req.destroy(), timeoutMs);
+    req.on('error', () => {});
+    req.on('close', () => {
+      clearTimeout(timer);
+      resolve(status);
+    });
+  });
+}
+
+async function startDetached(root: string, entry: string, io: Io, seams: UpSeams): Promise<number> {
+  const dir = await prepareStudioDir(root);
+  const running = await liveSession(dir, entry);
+  if (running) {
+    return cannotRun(
+      io,
+      `a studio is already running here (pid ${running.pid}): ${serverUrl(running.port, running.token)}`,
+    );
+  }
+  const log = join(dir, 'agent.log');
+  let child: ChildProcess;
+  try {
+    const fd = openLog(log, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT);
+    try {
+      child = spawn(process.execPath, [entry, 'up', '--detached-server'], {
+        cwd: root,
+        detached: true,
+        stdio: ['ignore', fd, fd],
+        env: process.env,
+      });
+      child.unref();
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    return cannotRun(io, `cannot launch the detached studio: ${(error as Error).message}`);
+  }
+  let exited = false;
+  const done = new Promise<void>((resolve) => {
+    const markExited = () => {
+      exited = true;
+      resolve();
+    };
+    child.once('error', markExited);
+    child.once('exit', markExited);
+  });
+  const deadline = Date.now() + (seams.detachTimeoutMs ?? DETACH_TIMEOUT_MS);
+  let session: Session | undefined;
+  let failure = 'the art director did not answer in 120 s';
+  while (!exited && Date.now() < deadline) {
+    const nextPoll = Date.now() + 100;
+    const current = readSession(dir);
+    if (current && current.pid === child.pid) {
+      session = current;
+      const status = await detachedStatus(
+        session,
+        Math.min(100, Math.max(1, deadline - Date.now())),
+      );
+      if (!exited && status === 'connected' && Date.now() <= deadline) {
+        io.stdout(`studio is at ${serverUrl(session.port, session.token)}\n`);
+        return EXIT.ok;
+      }
+      if (status === 'ended') {
+        failure = 'the art director session ended before connecting';
+        break;
+      }
+    }
+    if (!exited) await delay(Math.max(0, Math.min(nextPoll, deadline) - Date.now()));
+  }
+  if (exited) {
+    if (child.pid !== undefined) {
+      const group = agentGroup(readSession(dir), child.pid) ?? agentGroup(session, child.pid);
+      if (group !== undefined) signal(-group, 'SIGKILL');
+      signal(-child.pid, 'SIGKILL');
+      removeStoppedFiles(dir, child.pid);
+    }
+    try {
+      const logFd = openLog(log, constants.O_RDONLY);
+      try {
+        const tail = readFileSync(logFd, 'utf8').trimEnd().split('\n').slice(-20).join('\n');
+        if (tail) io.stderr(`${tail}\n`);
+      } finally {
+        closeSync(logFd);
+      }
+    } catch (error) {
+      io.stderr(`studio: cannot read agent.log: ${(error as Error).message}\n`);
+    }
+    failure = 'the detached studio exited before the art director connected';
+  } else if (child.pid !== undefined) {
+    // Keep the child referenced until its exit is reaped, including after a forced stop.
+    child.ref();
+    await stopDetached(dir, child.pid, entry, seams.termGraceMs ?? TERM_GRACE_MS, session);
+    await done;
+  }
+  return cannotRun(io, failure);
+}
+
+/** `studio down` (MCP §2). */
+export async function runDown(args: string[], io: Io): Promise<number> {
+  if (args.length > 0) return cannotRun(io, `down takes no argument, got ${args[0]}`);
+  const where = locate(io);
+  if ('error' in where) return cannotRun(io, where.error);
+  const dir = studioDirOf(where.root);
+  const entry = entryOf(io.up ?? {});
+  const session = await liveSession(dir, entry);
+  if (!session) {
+    io.stdout('no studio running\n');
+    return EXIT.ok;
+  }
+  if (session.mode !== 'detached') {
+    return cannotRun(io, 'this studio runs in the foreground: stop it with Ctrl-C');
+  }
+  if (
+    !(await stopDetached(dir, session.pid, entry, io.up?.termGraceMs ?? TERM_GRACE_MS, session))
+  ) {
+    io.stderr('studio: studio did not stop in 10 s: killed\n');
+    return EXIT.errors;
+  }
+  io.stdout('studio stopped\n');
+  return EXIT.ok;
+}
+
+/** `studio url` (MCP §2). */
+export async function runUrl(args: string[], io: Io): Promise<number> {
+  if (args.length > 0) return cannotRun(io, `url takes no argument, got ${args[0]}`);
+  const where = locate(io);
+  if ('error' in where) return cannotRun(io, where.error);
+  const session = await liveSession(studioDirOf(where.root), entryOf(io.up ?? {}));
+  if (!session) return cannotRun(io, 'no studio running');
+  io.stdout(`${serverUrl(session.port, session.token)}\n`);
+  return EXIT.ok;
+}
+
+/** `studio up [--no-agent] [--inbox] [--open] [--detach]` (LIV §1, MCP §2). */
 export async function runUp(args: string[], io: Io): Promise<number> {
   let noAgent = false;
   let inbox = false;
   let open = false;
+  let detach = false;
+  let detachedServer = false;
   for (const arg of args) {
     if (arg === '--no-agent') noAgent = true;
     else if (arg === '--inbox') inbox = true;
     else if (arg === '--open') open = true;
+    else if (arg === '--detach') detach = true;
+    else if (arg === '--detached-server') detachedServer = true;
     else
       return cannotRun(
         io,
         arg.startsWith('-') ? `unknown option ${arg}` : `unexpected argument ${arg}`,
       );
   }
+  if ((detach || detachedServer) && (noAgent || inbox || open)) {
+    return cannotRun(io, '--detach cannot be combined with --no-agent, --inbox, or --open');
+  }
+  if (detach && detachedServer) return cannotRun(io, 'conflicting detached startup flags');
   if (noAgent && inbox)
     return cannotRun(io, '--inbox needs an art director session; drop --no-agent');
   const seams = io.up ?? {};
@@ -192,40 +436,27 @@ export async function runUp(args: string[], io: Io): Promise<number> {
   const root = where.root;
   const loaded = loadModel(readDesignFiles(root));
   if (loaded.fatal) return cannotRun(io, loaded.fatal.message);
-  if (!noAgent) {
+  if (!noAgent && !detachedServer) {
     const missing = await preflight(seams);
     if (missing) return cannotRun(io, missing);
   }
 
   // The ignore lines come before any file under `.studio/`, `.render/` or `.export/`.
   ensureGitignore(root);
+  const entry = entryOf(seams);
+  if (detach) {
+    try {
+      return await startDetached(root, entry, io, seams);
+    } catch (error) {
+      if (error instanceof StudioStartError) return cannotRun(io, error.message);
+      throw error;
+    }
+  }
   let finish!: (code: number) => void;
   const stopped = new Promise<number>((resolve) => {
     finish = resolve;
   });
-  let studio: RunningStudio;
-  try {
-    studio = await startStudio({
-      root,
-      ...(seams.pid === undefined ? {} : { pid: seams.pid }),
-      mode: inbox ? 'inbox' : 'channel',
-      agent: !noAgent,
-      entry: seams.entry ?? realpathSync(process.argv[1] ?? ''),
-      webDir: seams.webDir ?? WEB_DIST,
-      ...(seams.ports ? { ports: seams.ports } : {}),
-      ...(seams.pingDelayMs === undefined ? {} : { pingDelayMs: seams.pingDelayMs }),
-      ...(seams.pingTimeoutMs === undefined ? {} : { pingTimeoutMs: seams.pingTimeoutMs }),
-      ...(seams.isStudio ? { isStudio: seams.isStudio } : {}),
-      ...(seams.referenceDownload && { referenceDownload: seams.referenceDownload }),
-      onLockLost: () => {
-        io.stderr('studio: another studio took the lock; stopping\n');
-        finish(EXIT.cannotRun);
-      },
-    });
-  } catch (error) {
-    if (error instanceof StudioStartError) return cannotRun(io, error.message);
-    throw error;
-  }
+  let running: RunningStudio | undefined;
   let agent: { done: Promise<number>; stop: () => void } | undefined;
   let agentRunning = false;
   let finished = false;
@@ -241,20 +472,47 @@ export async function runUp(args: string[], io: Io): Promise<number> {
     agent?.stop();
     finish(EXIT.ok);
   };
-  const onAbort = () => {
-    finished = true;
-    agent?.stop();
-    finish(EXIT.ok);
-  };
   process.on('SIGINT', onSigint);
   process.on('SIGTERM', onSigterm);
-  seams.stop?.addEventListener('abort', onAbort);
-  if (seams.stop?.aborted) onAbort();
+  seams.stop?.addEventListener('abort', onSigterm);
+  if (seams.stop?.aborted) onSigterm();
 
   try {
-    io.stdout(`studio is at ${studio.url}\n`);
-    seams.ready?.(studio);
+    if (finished) return await stopped;
     const studioDir = studioDirOf(root);
+    const configPaths = seams.claudeConfig ?? {
+      home: homedir(),
+      configDir: process.env.CLAUDE_CONFIG_DIR,
+    };
+    const studio = await startStudio({
+      root,
+      ...(seams.pid === undefined ? {} : { pid: seams.pid }),
+      mode: detachedServer ? 'detached' : inbox ? 'inbox' : 'channel',
+      agent: !noAgent,
+      entry,
+      webDir: seams.webDir ?? WEB_DIST,
+      ...(detachedServer && {
+        detached: {
+          ...(seams.detachedCommand !== undefined && { command: seams.detachedCommand }),
+          prepare: () => writeAgentConfig(root, studioDir, configPaths),
+        },
+        onIdle: onSigterm,
+      }),
+      ...(seams.idleStopMs === undefined ? {} : { idleStopMs: seams.idleStopMs }),
+      ...(seams.ports ? { ports: seams.ports } : {}),
+      ...(seams.pingDelayMs === undefined ? {} : { pingDelayMs: seams.pingDelayMs }),
+      ...(seams.pingTimeoutMs === undefined ? {} : { pingTimeoutMs: seams.pingTimeoutMs }),
+      ...(seams.isStudio ? { isStudio: seams.isStudio } : {}),
+      ...(seams.referenceDownload && { referenceDownload: seams.referenceDownload }),
+      onLockLost: () => {
+        io.stderr('studio: another studio took the lock; stopping\n');
+        finish(EXIT.cannotRun);
+      },
+    });
+    running = studio;
+    if (!detachedServer) io.stdout(`studio is at ${studio.url}\n`);
+    seams.ready?.(studio);
+    if (detachedServer) return await stopped;
     if (open) {
       let opened: boolean;
       try {
@@ -286,11 +544,7 @@ export async function runUp(args: string[], io: Io): Promise<number> {
       if (!opened) io.stderr('studio: warning: could not open the browser; open the URL above\n');
     }
     if (!noAgent && !finished) {
-      writeAgentConfig(
-        root,
-        studioDir,
-        seams.claudeConfig ?? { home: homedir(), configDir: process.env.CLAUDE_CONFIG_DIR },
-      );
+      writeAgentConfig(root, studioDir, configPaths);
       const prompt = `Use the studio:direct skill: a studio up session${inbox ? ' in inbox mode' : ''}.`;
       // The prompt comes first: the channel flag takes every argument after it.
       const claudeArgs = [
@@ -313,14 +567,26 @@ export async function runUp(args: string[], io: Io): Promise<number> {
       });
     }
     return await stopped;
+  } catch (error) {
+    if (error instanceof StudioStartError) {
+      // The child's stderr goes to agent.log, including when a concurrent start won the lock.
+      return cannotRun(
+        io,
+        detachedServer ? error.message.replace(/\?t=[\w-]+/g, '') : error.message,
+      );
+    }
+    throw error;
   } finally {
-    process.off('SIGINT', onSigint);
-    process.off('SIGTERM', onSigterm);
-    seams.stop?.removeEventListener('abort', onAbort);
     try {
-      if (openFile) rmSync(openFile, { force: true });
+      try {
+        if (openFile) rmSync(openFile, { force: true });
+      } finally {
+        await running?.close();
+      }
     } finally {
-      await studio.close();
+      process.off('SIGINT', onSigint);
+      process.off('SIGTERM', onSigterm);
+      seams.stop?.removeEventListener('abort', onSigterm);
     }
   }
 }

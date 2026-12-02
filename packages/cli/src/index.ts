@@ -10,7 +10,7 @@ import {
 } from './commands.js';
 import { runCompare } from './compare.js';
 import { runExport } from './export.js';
-import { runInboxCommand, runMcpCommand, runUp } from './up.js';
+import { runDown, runInboxCommand, runMcpCommand, runUp, runUrl } from './up.js';
 
 export type { Critic, Io } from './commands.js';
 export { EXIT, formatFinding } from './commands.js';
@@ -34,8 +34,10 @@ Commands:
   compare <bundle> <shots> [--states <ids>] [--themes <list>] [--viewports <ids>]
           [--max-diff <percent>] [--json]
                                Compare screenshots with the references of a bundle (no design/ needed)
-  up [--no-agent] [--inbox] [--open]
+  up [--no-agent] [--inbox] [--open] [--detach]
                                Start the live studio and the art director's Claude Code session
+  down                         Stop a detached studio
+  url                          Print the running studio's owner URL
   mcp                          The studio MCP server on stdio (started by Claude Code)
   inbox [--wait]               Print the first event not acknowledged, as one JSON line
 `;
@@ -58,6 +60,10 @@ export async function main(argv: string[], io: Io): Promise<number> {
       return runImpact(args, io);
     case 'up':
       return runUp(args, io);
+    case 'down':
+      return runDown(args, io);
+    case 'url':
+      return runUrl(args, io);
     case 'mcp':
       return runMcpCommand(args, io);
     case 'inbox':
