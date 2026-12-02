@@ -78,6 +78,8 @@ test('settle waits for a Git task and returns at its deadline without aborting i
     completed = true;
     return result;
   });
+  await Promise.resolve(); // Let Accept start before shutdown closes the queue.
+  const queued = iterations.refuse(id);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   try {
     const deadline = iterations.settle(5);
@@ -90,6 +92,7 @@ test('settle waits for a Git task and returns at its deadline without aborting i
   await iterations.settle(3000);
   expect(completed).toBe(true);
   expect(value(await accepting)).toEqual({ applied: true });
+  expect(await queued).toMatchObject({ error: { code: 'closed' } });
 });
 
 test('processes activity, ready and owner decisions in the order they arrive', async () => {
@@ -437,6 +440,7 @@ test.each(['planned', 'working', undefined, 'unknown'])(
     value(await reopened.resumed);
     const recovered = { id, outcome: 'failed', summary: 'interrupted', feature: null };
     expect(reopened.current).toMatchObject(recovered);
+    expect(reopened.restored).toBe(true);
     expect(readLines(journal(root)).at(-1)).toMatchObject(recovered);
     expect(store.events).toEqual([]);
     expect(value(await reopened.abandon(id))).toEqual({ applied: true });
@@ -546,6 +550,7 @@ test('restores a recorded but unreachable Accept as ready', async () => {
   const { iterations } = open(root);
   await iterations.resumed;
   expect(iterations.current).toMatchObject({ id, outcome: 'ready' });
+  expect(iterations.restored).toBe(true);
   expect(iterations.error?.message).toContain('interrupted');
   expect(git(root, 'rev-parse', 'HEAD')).toBe(head);
   expect(value(await iterations.accept(id))).toEqual({ applied: true });

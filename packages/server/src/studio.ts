@@ -232,12 +232,12 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
           await closed;
         }
         const closed = await servicesClosed;
-        removeSession(studioDir, pid);
         const failed = closed.find((result) => result.status === 'rejected');
         if (failed) throw failed.reason;
       } finally {
-        await lock.release();
         [agentResult] = await agentStopped;
+        removeSession(studioDir, pid);
+        await lock.release();
       }
       if (agentResult.status === 'rejected') throw agentResult.reason;
     })();
@@ -273,10 +273,14 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
       agent = new DetachedAgent(o.root, bridge.store, {
         ...(command !== undefined && { command }),
         ...(env !== undefined && { env }),
-        onSession: (info) => {
-          if (stop.signal.aborted || readSession(studioDir)?.token !== token) return;
+        onSession: ({ agentPgid, sessionId }) => {
+          if (readSession(studioDir)?.token !== token) return;
           try {
-            writeSession(studioDir, { ...session, ...info });
+            writeSession(studioDir, {
+              ...session,
+              sessionId,
+              ...(agentPgid !== null && { agentPgid }),
+            });
           } catch (error) {
             console.error('studio: cannot update session.json', error);
             void close().catch(() => undefined);

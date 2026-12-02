@@ -163,6 +163,10 @@ function writeAgentConfig(root: string, studioDir: string, paths: ClaudeConfigPa
           : []),
       ],
       deny: [
+        // Deny overrides Bash(studio:*). Keep the owner URL and session controls out of the agent.
+        'Bash(studio url:*)',
+        'Bash(studio down:*)',
+        'Bash(studio up:*)',
         'Edit(design/.studio/**)',
         'Write(design/.studio/**)',
         // A recursive Read deny (**) would block the images in design/.studio/references/.
@@ -228,17 +232,15 @@ async function stopDetached(
   pid: number,
   entry: string,
   graceMs: number,
-  session = readSession(dir),
 ): Promise<boolean> {
-  let agentPgid = agentGroup(session, pid);
   signal(pid, 'SIGTERM');
   const deadline = Date.now() + graceMs;
   for (;;) {
     const alive = await isStudioProcess(pid, entry);
-    agentPgid = agentGroup(readSession(dir), pid) ?? agentPgid;
     if (!alive) break;
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
+      const agentPgid = agentGroup(readSession(dir), pid);
       if (agentPgid !== undefined) signal(-agentPgid, 'SIGKILL');
       // The detached server leads its group, including any Git commands in flight.
       signal(-pid, 'SIGKILL');
@@ -247,6 +249,8 @@ async function stopDetached(
     }
     await delay(Math.min(100, remaining));
   }
+  // The server clears the group on agent exit and removes the session file on shutdown.
+  const agentPgid = agentGroup(readSession(dir), pid);
   if (agentPgid !== undefined && signal(-agentPgid, 0)) signal(-agentPgid, 'SIGKILL');
   return true;
 }
@@ -319,13 +323,11 @@ async function startDetached(root: string, entry: string, io: Io, seams: UpSeams
     child.once('exit', markExited);
   });
   const deadline = Date.now() + (seams.detachTimeoutMs ?? DETACH_TIMEOUT_MS);
-  let session: Session | undefined;
   let failure = 'the art director did not answer in 120 s';
   while (!exited && Date.now() < deadline) {
     const nextPoll = Date.now() + 100;
-    const current = readSession(dir);
-    if (current && current.pid === child.pid) {
-      session = current;
+    const session = readSession(dir);
+    if (session && session.pid === child.pid) {
       const status = await detachedStatus(
         session,
         Math.min(100, Math.max(1, deadline - Date.now())),
@@ -343,7 +345,7 @@ async function startDetached(root: string, entry: string, io: Io, seams: UpSeams
   }
   if (exited) {
     if (child.pid !== undefined) {
-      const group = agentGroup(readSession(dir), child.pid) ?? agentGroup(session, child.pid);
+      const group = agentGroup(readSession(dir), child.pid);
       if (group !== undefined) signal(-group, 'SIGKILL');
       signal(-child.pid, 'SIGKILL');
       removeStoppedFiles(dir, child.pid);
@@ -363,7 +365,7 @@ async function startDetached(root: string, entry: string, io: Io, seams: UpSeams
   } else if (child.pid !== undefined) {
     // Keep the child referenced until its exit is reaped, including after a forced stop.
     child.ref();
-    await stopDetached(dir, child.pid, entry, seams.termGraceMs ?? TERM_GRACE_MS, session);
+    await stopDetached(dir, child.pid, entry, seams.termGraceMs ?? TERM_GRACE_MS);
     await done;
   }
   return cannotRun(io, failure);
@@ -384,9 +386,7 @@ export async function runDown(args: string[], io: Io): Promise<number> {
   if (session.mode !== 'detached') {
     return cannotRun(io, 'this studio runs in the foreground: stop it with Ctrl-C');
   }
-  if (
-    !(await stopDetached(dir, session.pid, entry, io.up?.termGraceMs ?? TERM_GRACE_MS, session))
-  ) {
+  if (!(await stopDetached(dir, session.pid, entry, io.up?.termGraceMs ?? TERM_GRACE_MS))) {
     io.stderr('studio: studio did not stop in 10 s: killed\n');
     return EXIT.errors;
   }

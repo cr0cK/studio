@@ -58,8 +58,14 @@ function project() {
   return { root, dir, env, control, log };
 }
 
-function launch(cwd: string, args: string[], env = process.env, detached = false): Launch {
-  const child = spawn(process.execPath, args, { cwd, env, detached });
+function launch(
+  cwd: string,
+  args: string[],
+  env = process.env,
+  detached = false,
+  command = process.execPath,
+): Launch {
+  const child = spawn(command, args, { cwd, env, detached });
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (data) => {
@@ -181,12 +187,18 @@ afterEach(async () => {
   }
 }, 15_000);
 
-test('detach returns with a live server and Claude, which handles chat and stops via down', async () => {
+test('the detached server and Claude survive the calling shell and stop via down', async () => {
   const { root, dir, env } = project();
   const sub = join(root, 'bin');
-  const up = launch(sub, [BIN, 'up', '--detach'], env);
+  const up = launch(
+    sub,
+    ['-c', '"$0" "$1" up --detach && kill -HUP 0', process.execPath, BIN],
+    env,
+    true,
+    'sh',
+  );
   const result = await up.done;
-  expect(result.code, result.stderr).toBe(0);
+  expect(up.child.signalCode, result.stderr).toBe('SIGHUP');
   const url = /^studio is at (\S+)\n$/.exec(result.stdout)?.[1];
   expect(url).toBeDefined();
   const session = await current(dir);
@@ -220,6 +232,43 @@ test('detach returns with a live server and Claude, which handles chat and stops
     stdout: 'no studio running\n',
   });
 }, 6000);
+
+test('down sends SIGTERM only to the server after the second agent exit', async () => {
+  const { root, dir, env } = project();
+  const server = launch(root, [BIN, 'up', '--detached-server'], env, true);
+  const first = await current(dir);
+  // Wait for hello so the restart has a session ID and can resume normally.
+  await expect
+    .poll(async () => (await api(first, '/api/status', { agent: true })).agent)
+    .toBe('connected');
+  process.kill(first.agentPgid as number, 'SIGKILL');
+  await expect.poll(() => readSession(dir)?.agentPgid).not.toBe(first.agentPgid);
+  const second = await current(dir);
+  process.kill(second.agentPgid as number, 'SIGKILL');
+  await expect
+    .poll(async () => (await api(second, '/api/status', { agent: true })).agent)
+    .toBe('ended');
+  groupGone(first.agentPgid as number);
+  groupGone(second.agentPgid as number);
+  const ended = readSession(dir);
+  expect(ended).toMatchObject({
+    mode: 'detached',
+    pgid: first.pgid,
+    sessionId: `studio-test-${first.agentPgid}`,
+  });
+  expect(ended).not.toHaveProperty('agentPgid');
+
+  const kill = vi.spyOn(process, 'kill');
+  try {
+    expect(await local(root, ['down'])).toMatchObject({ code: 0, stdout: 'studio stopped\n' });
+    expect(kill).toHaveBeenCalledWith(server.child.pid, 'SIGTERM');
+    expect(kill.mock.calls.filter(([pid]) => pid < 0)).toEqual([]);
+  } finally {
+    kill.mockRestore();
+  }
+  expect((await server.done).code).toBe(0);
+  expect(readSession(dir)).toBeUndefined();
+}, 7000);
 
 test.each(['--no-agent', '--inbox', '--open'])(
   'detach refuses %s before starting',

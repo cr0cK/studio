@@ -5,8 +5,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test, vi } from 'vitest';
 import { DETACHED_PROMPT, DetachedAgent } from './index.js';
+import * as iterationGit from './iteration-git.js';
 import { readSession, studioDirOf } from './session.js';
-import { Store } from './store.js';
+import { readLines, Store } from './store.js';
 import type { RunningStudio, StartOptions } from './studio.js';
 import {
   agent,
@@ -182,7 +183,7 @@ test('polling and rejected owner requests do not reset the idle clock', async ()
   expectGroupGone(pgid);
 });
 
-test('exchanges chat, an ask and its answer over stream-json and acknowledges each event', async () => {
+test('exchanges chat and an ask over stream-json, then accepts the design made from the answer', async () => {
   const fake = fixture();
   const studio = await fake.start();
   const text = 'Draw a "page"\nwith two states';
@@ -195,17 +196,62 @@ test('exchanges chat, an ask and its answer over stream-json and acknowledges ea
   );
   expect(fake.records('event')).toMatchObject([{ id, kind: 'message', payload: { text } }]);
 
-  const { id: request } = studio.bridge.chat({ text: 'ask' });
+  const asking = await postJson(studio.port, '/api/chat', owner(studio), { text: 'ask' });
+  expect(asking.status).toBe(200);
+  const { id: request } = JSON.parse(asking.body);
   await expect.poll(() => studio.bridge.store.isAcked(request)).toBe(true);
   const ask = (await studio.bridge.snapshot()).chat.find((item) => item.kind === 'ask');
   expect(ask).toMatchObject({ text: 'Choose a direction', options: ['A', 'B'] });
-  expect(studio.bridge.answer({ ask: ask?.n, answer: 'B' })).toEqual({ accepted: true });
+  const answered = await postJson(studio.port, '/api/answer', owner(studio), {
+    ask: ask?.n,
+    answer: 'B',
+  });
+  expect(answered.status).toBe(200);
+  expect(JSON.parse(answered.body)).toEqual({ accepted: true });
   const answer = studio.bridge.store.events.at(-1)?.id ?? -1;
   await expect.poll(() => studio.bridge.store.isAcked(answer)).toBe(true);
+
+  const state = await http(studio.port, { path: '/api/state', headers: owner(studio) });
+  expect(state.status).toBe(200);
+  const { iteration: review } = JSON.parse(state.body);
+  expect(review).toMatchObject({ state: 'ready', summary: 'Draw direction B' });
+  writeFileSync(join(fake.root, 'outside.txt'), 'staged outside design\n');
+  git(fake.root, 'add', 'outside.txt');
+  const accepted = await postJson(studio.port, '/api/iteration/accept', owner(studio), {
+    iteration: review.id,
+    snapshot: review.snapshot,
+  });
+  expect(accepted.status).toBe(200);
+  expect(JSON.parse(accepted.body)).toEqual({ applied: true });
+  const commit = git(fake.root, 'rev-parse', 'HEAD');
+  expect(git(fake.root, 'show', '--format=%s', '--name-only', 'HEAD')).toBe(
+    'design: Draw direction B\n\ndesign/keep.txt',
+  );
+  expect(git(fake.root, 'show', 'HEAD:design/keep.txt')).toBe('Direction B');
+  expect(git(fake.root, 'diff', '--cached', '--name-only')).toBe('outside.txt');
+  expect(readLines(join(fake.dir, 'iterations.jsonl')).at(-1)).toMatchObject({
+    id: review.id,
+    outcome: 'accepted',
+    commit,
+  });
+  const result = answer + 1;
+  await expect.poll(() => studio.bridge.store.isAcked(result)).toBe(true);
   expect(fake.records('event')).toMatchObject([
     { id, kind: 'message' },
     { id: request, kind: 'message' },
     { id: answer, kind: 'answer', payload: { answer: 'B', ask: ask?.n } },
+    { id: result, kind: 'iteration', payload: { outcome: 'accepted', commit } },
+  ]);
+  expect(readLines(join(fake.dir, 'events.jsonl'))).toMatchObject([
+    { id, kind: 'message', payload: { text } },
+    { id: request, kind: 'message', payload: { text: 'ask' } },
+    { id: answer, kind: 'answer', payload: { answer: 'B', ask: ask?.n } },
+    {
+      id: result,
+      kind: 'iteration',
+      iteration: review.id,
+      payload: { outcome: 'accepted', commit },
+    },
   ]);
 });
 
@@ -277,6 +323,9 @@ test('resumes once, replays unacknowledged events in order, and reports ended af
   expect((await studio.bridge.snapshot()).agent).toEqual({ mode: 'detached', state: 'ended' });
   expect(await status(studio)).toEqual({ mode: 'detached', agent: 'ended', hello: true });
   expect(fake.records('start')).toHaveLength(2);
+  const ended = readSession(fake.dir);
+  expect(ended).toMatchObject({ mode: 'detached', pgid: process.pid, sessionId });
+  expect(ended).not.toHaveProperty('agentPgid');
   expectGroupGone(second);
 });
 
@@ -362,7 +411,7 @@ test('records the session and group ids privately and drains both output pipes',
   expect(output).toContain('fake Claude stderr\n');
 });
 
-test('does not abort an accept that is running when the detached studio closes', async () => {
+test('rejects a second decision during shutdown and lets the running Accept finish', async () => {
   const fake = fixture();
   const studio = await fake.start();
   const { iteration } = await studio.bridge.plan({
@@ -373,30 +422,40 @@ test('does not abort an accept that is running when the detached studio closes',
   writeFileSync(join(fake.root, 'design/keep.txt'), 'reviewed\n');
   await studio.bridge.ready({ iteration, summary: 'Edit the design' });
   const snapshot = studio.bridge.reviewIteration()?.snapshot;
-  let entered: () => void;
-  const acceptingStarted = new Promise<void>((resolve) => {
-    entered = resolve;
+  let release = () => {};
+  const paused = new Promise<void>((resolve) => {
+    release = resolve;
   });
-  const reviewIteration = studio.bridge.reviewIteration.bind(studio.bridge);
-  const observed = vi.spyOn(studio.bridge, 'reviewIteration').mockImplementation((id) => {
-    const review = reviewIteration(id);
-    if (review?.outcome === 'accepting') entered();
-    return review;
+  const acceptDesign = iterationGit.acceptDesign;
+  const held = vi.spyOn(iterationGit, 'acceptDesign').mockImplementation(async (...args) => {
+    await paused;
+    return acceptDesign(...args);
   });
   const accepting = studio.bridge.decide('accept', { iteration, snapshot });
   try {
-    await Promise.race([
-      acceptingStarted,
-      accepting.then(() => {
-        throw new Error('accept finished without entering accepting');
-      }),
-    ]);
+    await expect.poll(() => held.mock.calls.length).toBe(1);
+    void studio.close();
+    const second = await fetch(`http://127.0.0.1:${studio.port}/api/iteration/refuse`, {
+      method: 'POST',
+      headers: owner(studio),
+      body: JSON.stringify({ iteration, snapshot }),
+      signal: AbortSignal.timeout(2000),
+    });
+    expect(second.status).toBe(503);
+    expect(await second.json()).toEqual({
+      error: { code: 'closed', message: 'iterations are closed' },
+    });
   } finally {
-    observed.mockRestore();
+    release();
+    held.mockRestore();
+    await studio.close();
   }
-  await studio.close();
   expect(await accepting).toEqual({ applied: true });
   expect(git(fake.root, 'show', '-s', '--format=%s', 'HEAD')).toBe('design: Edit the design');
+  expect(git(fake.root, 'diff', '--cached', '--name-only')).toBe('');
+  expect(readLines(join(fake.dir, 'iterations.jsonl')).at(-1)).toMatchObject({
+    outcome: 'accepted',
+  });
 });
 
 test('the fake Claude exposes the plugin-list output used by CLI preflight', () => {

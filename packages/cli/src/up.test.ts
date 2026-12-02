@@ -110,6 +110,9 @@ const STUDIO_PERMISSIONS = {
     'Write(design/**)',
   ],
   deny: [
+    'Bash(studio url:*)',
+    'Bash(studio down:*)',
+    'Bash(studio up:*)',
     'Edit(design/.studio/**)',
     'Write(design/.studio/**)',
     'Read(design/.studio/session.json)',

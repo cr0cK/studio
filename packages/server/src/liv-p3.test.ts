@@ -412,6 +412,36 @@ test('checkpoint selections deliver in order and leave the unanswered card in wo
   ]);
 });
 
+test('answering a restored checkpoint removes Abandon while the session is active', async () => {
+  const { root, studio } = await fixture();
+  const { worker } = api(studio);
+  const { iteration } = await worker('plan', plan);
+  const path = 'design/IA.md';
+  writeFileSync(join(root, path), '# Information architecture');
+  const { id } = await worker('checkpoint', {
+    iteration,
+    step: 'IA',
+    artifacts: [{ label: 'IA', path }],
+  });
+  await studio.close();
+
+  const restarted = await start(root, { mode: 'inbox' });
+  const { page, state } = api(restarted);
+  expect((await state()).iteration).toMatchObject({
+    id: iteration,
+    state: 'ready',
+    restored: true,
+  });
+  expect(
+    await page('checkpoint-answer', { checkpoint: id, action: 'refuse', comment: 'Revise the IA' }),
+  ).toEqual({ applied: true });
+  const revised = (await state()).iteration;
+  expect(revised).toMatchObject({ id: iteration, state: 'working' });
+  expect(revised).not.toHaveProperty('restored');
+  expect(await page('iteration/abandon', { iteration })).toEqual({ applied: false });
+  expect(readFileSync(join(root, path), 'utf8')).toBe('# Information architecture');
+});
+
 test('delivers the reference when a changed checkpoint returns to working', async () => {
   const { root, studio } = await fixture();
   const { page, worker, state } = api(studio);

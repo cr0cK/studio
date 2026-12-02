@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -76,6 +76,19 @@ async function run() {
     await post('reply', { text: `Received ${event.kind} ${event.id}` });
     if (event.kind === 'message' && event.payload.text === 'ask') {
       await post('ask', { question: 'Choose a direction', options: ['A', 'B'] });
+    }
+    if (
+      event.kind === 'answer' &&
+      event.payload.question === 'Choose a direction' &&
+      event.payload.answer === 'B'
+    ) {
+      const { iteration } = await post('plan', {
+        level: 'page',
+        targets: ['home'],
+        reason: 'Draw direction B',
+      });
+      writeFileSync('design/keep.txt', 'Direction B\n');
+      await post('ready', { iteration, summary: 'Draw direction B' });
     }
     await post('ack', { id: event.id });
   }

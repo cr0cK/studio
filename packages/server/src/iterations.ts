@@ -209,14 +209,15 @@ export class Iterations {
   private readonly protectedPaths = new Map<number, string[]>();
   private readonly events: PendingEvent[] = [];
   private readonly controller = new AbortController();
-  private readonly startupRecord: IterationRecord | null;
+  private startupRecord: IterationRecord | null;
   private task: Promise<unknown> | undefined;
-  private pendingRecord: IterationRecord | undefined;
+  private pendingRecord: { record: IterationRecord; recovery?: boolean } | undefined;
   private currentRecord: IterationRecord | null = null;
   private problem: IterationError | undefined;
   private logProblem: IterationError | undefined;
   private indexWarning: string | undefined;
   private recoveredIndex: Extract<OperationRecord, { type: 'index' }> | undefined;
+  private closing = false;
   private closed = false;
 
   /** Resolves after restoring the open iteration and publishing durable events missing from Store. */
@@ -354,7 +355,7 @@ export class Iterations {
     return { ok: false, error: { code: 'log', message } } as const;
   }
 
-  private save(record: IterationRecord): IterationResult<void> {
+  private save(record: IterationRecord, recovery = false): IterationResult<void> {
     try {
       appendLine(this.file, `${JSON.stringify(record)}\n`);
     } catch (error) {
@@ -362,6 +363,8 @@ export class Iterations {
     }
     this.logProblem = undefined;
     this.problem = undefined;
+    // Abandon remains available through startup recovery until a new transition is saved.
+    if (!recovery) this.startupRecord = null;
     this.events.push(...this.remember(record));
     if (!isOpen(record)) {
       this.intents.delete(record.id);
@@ -400,7 +403,8 @@ export class Iterations {
   /** Flush a completed Git action before allowing the next decision or plan. */
   private flush(): IterationResult<void> {
     if (this.pendingRecord) {
-      const saved = this.save(this.pendingRecord);
+      const { record, recovery } = this.pendingRecord;
+      const saved = this.save(record, recovery);
       if (!saved.ok) return saved;
       this.pendingRecord = undefined;
     }
@@ -413,9 +417,10 @@ export class Iterations {
   }
 
   private run<T>(action: () => Promise<IterationResult<T>>): Promise<IterationResult<T>> {
-    if (this.closed) return Promise.resolve(fail('closed', 'iterations are closed'));
+    if (this.closing || this.closed)
+      return Promise.resolve(fail('closed', 'iterations are closed'));
     const execute = async () => {
-      if (this.closed) return fail('closed', 'iterations are closed');
+      if (this.closing || this.closed) return fail('closed', 'iterations are closed');
       const flushed = this.flush();
       if (!flushed.ok) return flushed;
       return action();
@@ -431,7 +436,10 @@ export class Iterations {
   private async recover(): Promise<IterationResult<void>> {
     const current = this.currentRecord;
     if (current && current === this.startupRecord && interrupted(current)) {
-      return this.save({ ...current, outcome: 'failed', summary: 'interrupted', ended: null });
+      return this.save(
+        { ...current, outcome: 'failed', summary: 'interrupted', ended: null },
+        true,
+      );
     }
     if (current?.outcome === 'refusing' && !this.problem) {
       return this.recordError({
@@ -465,7 +473,7 @@ export class Iterations {
       const { answer: _answer, ...unanswered } = checkpoint;
       ready.checkpoint = unanswered;
     }
-    this.pendingRecord = ready;
+    this.pendingRecord = { record: ready, recovery: record === this.startupRecord };
     const saved = this.flush();
     return saved.ok ? this.recordError(error) : saved;
   }
@@ -635,7 +643,9 @@ export class Iterations {
     outcome: 'accepted' | 'refused' | 'abandoned',
     commit?: string,
   ): IterationResult<void> {
-    this.pendingRecord = { ...record, outcome, ended: this.now(), ...(commit && { commit }) };
+    this.pendingRecord = {
+      record: { ...record, outcome, ended: this.now(), ...(commit && { commit }) },
+    };
     return this.flush();
   }
 
@@ -851,6 +861,7 @@ export class Iterations {
 
   /** Give a running Git action time to finish before shutdown aborts it. */
   async settle(ms: number): Promise<void> {
+    this.closing = true;
     const task = this.task;
     if (!task) return;
     let timer: NodeJS.Timeout | undefined;

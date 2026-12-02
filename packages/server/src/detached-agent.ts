@@ -30,7 +30,7 @@ export function detachedClaudeArgs(resume?: string): string[] {
 interface DetachedAgentOptions {
   command?: string;
   env?: NodeJS.ProcessEnv;
-  onSession?: (info: { agentPgid: number; sessionId: string | null }) => void;
+  onSession?: (info: { agentPgid: number | null; sessionId: string | null }) => void;
   onStateChange?: () => void;
   onEnded?: () => void;
 }
@@ -186,9 +186,10 @@ export class DetachedAgent {
     };
     this.run = run;
     const publishSession = () => {
-      if (child.pid !== undefined && !this.stopping) {
-        this.options.onSession?.({ agentPgid: child.pid, sessionId: this.currentSession });
-      }
+      this.options.onSession?.({
+        agentPgid: (run.alive ? child.pid : undefined) ?? null,
+        sessionId: this.currentSession,
+      });
     };
     const readSessionId = sessionReader((id) => {
       if (this.currentSession === id) return;
@@ -215,6 +216,7 @@ export class DetachedAgent {
       run.alive = false;
       // A crashed leader can leave MCP subprocesses holding its output pipes open.
       if (!this.stopping && child.pid !== undefined) signalGroup(child.pid, 'SIGKILL');
+      publishSession();
       this.options.onStateChange?.();
     });
     child.once('close', () => {
