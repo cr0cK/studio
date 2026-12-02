@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -135,6 +136,15 @@ const overviewFile = (root: string) => join(root, OVERVIEW);
 const renameSection = (root: string, title: string) =>
   edit(overviewFile(root), '"title": "Pinned notes"', `"title": "${title}"`);
 
+async function expectPrimaryColors(button: ReturnType<Page['locator']>) {
+  expect(
+    await button.evaluate((element) => {
+      const { color, backgroundColor } = getComputedStyle(element);
+      return { color, backgroundColor };
+    }),
+  ).toEqual({ color: 'rgb(255, 255, 255)', backgroundColor: 'rgb(37, 99, 235)' });
+}
+
 async function annotate(page: Page, node: ReturnType<Page['locator']>, comment: string) {
   if ((await annotateButton(page).getAttribute('aria-pressed')) !== 'true') {
     await annotateButton(page).click();
@@ -142,7 +152,9 @@ async function annotate(page: Page, node: ReturnType<Page['locator']>, comment: 
   await node.click();
   const input = page.getByRole('textbox', { name: 'Annotation comment' });
   await input.fill(comment);
-  await button(page, 'Send annotation').click();
+  const send = button(page, 'Send annotation');
+  await expectPrimaryColors(send);
+  await send.click();
   await input.waitFor({ state: 'hidden' });
 }
 
@@ -211,6 +223,44 @@ test('frame shortcuts and two entity row pins send complete payloads, and share 
       annotation: 1,
       answer: 'Every row',
     });
+  });
+});
+
+test('a pin anchors to the top left of a wide element and stays inside the scrolled pane', async () => {
+  const root = committedDemo();
+  const { url } = await start(root);
+  await withPage(async (page) => {
+    await page.goto(url);
+    await chooseOverview(page);
+    const pane = page.locator('.drawing-region');
+    const title = inFrame(page, 'Folders');
+    const section = frame(page).locator('.studio-section').filter({ has: title });
+    await annotate(page, title, 'Keep the folder heading');
+    await pane.evaluate((el) => {
+      el.scrollLeft = 0;
+    });
+    const pin = button(page, 'Pin 1');
+    const anchor = await section.boundingBox();
+    const paneBounds = await pane.boundingBox();
+    assert(anchor && paneBounds);
+    expect(anchor.x + anchor.width).toBeGreaterThan(paneBounds.x + paneBounds.width);
+
+    await expect.poll(async () => (await pin.boundingBox())?.x).toBeCloseTo(anchor.x, 0);
+    expect((await pin.boundingBox())?.y).toBeCloseTo(anchor.y, 0);
+
+    await pane.evaluate(
+      (el, shift) => {
+        el.scrollLeft += shift;
+      },
+      anchor.x - paneBounds.x + 40,
+    );
+    expect((await section.boundingBox())?.x).toBeLessThan(paneBounds.x);
+    await expect.poll(async () => (await pin.boundingBox())?.x).toBeCloseTo(paneBounds.x, 0);
+    await pin.click();
+    await page
+      .getByRole('region', { name: 'Pin 1' })
+      .getByText('Keep the folder heading')
+      .waitFor();
   });
 });
 
@@ -345,8 +395,14 @@ test('plan, worker activity and Before/After lead to a design-only Accept that r
     await agent.call('ready', { iteration, summary: 'Rename the notes section' });
     await card.getByText('Rename the notes section').waitFor();
     await inFrame(page, 'Favorite notes').waitFor();
-    await card.getByRole('button', { name: 'Before', exact: true }).click();
+    await expectPrimaryColors(accept);
+    const before = card.getByRole('button', { name: 'Before', exact: true });
+    await before.click();
     await inFrame(page, 'Pinned notes').waitFor();
+    await before.hover();
+    expect(await before.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
+      'rgba(84, 133, 214, 0.216)',
+    );
     expect(await accept.isDisabled()).toBe(true);
     await card.getByRole('button', { name: 'After', exact: true }).click();
     await inFrame(page, 'Favorite notes').waitFor();

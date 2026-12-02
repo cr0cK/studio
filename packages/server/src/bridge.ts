@@ -571,11 +571,6 @@ export class Bridge {
     if (!head.ok) warnings.push(head.error.message);
     else if (branch === null) warnings.push('HEAD is detached.');
     if (!changes.ok) warnings.push(changes.error.message);
-    if (changes.ok && changes.value.length) {
-      warnings.push(
-        'design/ has uncommitted changes: an iteration cannot start until they are committed or discarded.',
-      );
-    }
     if (this.iterations.warning) warnings.push(this.iterations.warning);
     if (this.annotationError) warnings.push(this.annotationError);
     const checked = this.iterations.current;
@@ -590,6 +585,15 @@ export class Bridge {
       ));
     if (baseline && !baseline.ok) warnings.push(baseline.error.message);
     const current = this.iterations.current;
+    const dirtyDesign =
+      !current && changes.ok && changes.value.length
+        ? { files: changes.value, canDiscard: head.ok && head.value.head !== null, iteration: null }
+        : null;
+    if (dirtyDesign) {
+      warnings.push(
+        'design/ has uncommitted changes: an iteration cannot start until they are committed or discarded.',
+      );
+    }
     const error = this.iterations.error;
     const iteration = current && {
       ...current,
@@ -661,14 +665,7 @@ export class Bridge {
         .map((record) => ({ ...record, state: record.outcome })),
       revision:
         head.ok && changes.ok ? { head: head.value.head, dirty: changes.value.length > 0 } : null,
-      dirtyDesign:
-        !iteration && changes.ok && changes.value.length
-          ? {
-              files: changes.value,
-              canDiscard: head.ok && head.value.head !== null,
-              iteration: null,
-            }
-          : null,
+      dirtyDesign,
     };
   }
 

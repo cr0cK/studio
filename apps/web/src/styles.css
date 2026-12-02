@@ -68,11 +68,6 @@ select {
 .segments button + button {
   border-left: 1px solid #8884;
 }
-.segments button[aria-pressed="true"],
-.tree-item[aria-current="true"] {
-  background: #5485d637;
-  font-weight: 600;
-}
 .segments button:focus-visible {
   outline-offset: -2px;
 }
@@ -119,6 +114,11 @@ select {
 .tree-item:hover,
 .segments button:hover {
   background-color: #8883;
+}
+.segments button[aria-pressed="true"],
+.tree-item[aria-current="true"] {
+  background: #5485d637;
+  font-weight: 600;
 }
 .canvas {
   display: flex;
@@ -273,13 +273,12 @@ select {
 .annotation-pin {
   position: absolute;
   display: flex;
-  flex-direction: row-reverse;
+  width: max-content;
   align-items: center;
   gap: 0.2rem;
   padding: 0;
   border: 0;
   background: transparent;
-  translate: calc(-100% + 24px) 0;
   cursor: pointer;
   pointer-events: auto;
 }
@@ -344,12 +343,12 @@ select {
   font: inherit;
   resize: vertical;
 }
-.annotation-popover .annotation-send {
+.annotation-popover button.annotation-send {
   border-color: #2563eb;
   background: #2563eb;
   color: #fff;
 }
-.annotation-popover .annotation-send:disabled {
+.annotation-popover button.annotation-send:disabled {
   opacity: 0.55;
 }
 .annotation-popover .question + .question {
@@ -464,12 +463,12 @@ select {
   background: Canvas;
   font-size: 0.8rem;
 }
-.card-actions .primary {
+.card-actions button.primary {
   border-color: #2563eb;
   background: #2563eb;
   color: #fff;
 }
-.card-actions .primary:disabled {
+.card-actions button.primary:disabled {
   opacity: 0.5;
 }
 .review-form textarea,

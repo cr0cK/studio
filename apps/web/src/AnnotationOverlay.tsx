@@ -55,6 +55,8 @@ interface Box {
   bottom: number;
 }
 
+const PIN_SIZE = 24;
+
 function relativeBox(element: Element, scale: number): Box {
   const box = element.getBoundingClientRect();
   return {
@@ -65,8 +67,26 @@ function relativeBox(element: Element, scale: number): Box {
   };
 }
 
-function visible(box: Box, width: number, height: number): boolean {
-  return box.right > 0 && box.bottom > 0 && box.left < width && box.top < height;
+function visible(box: Box, bounds: Box): boolean {
+  return (
+    box.right > bounds.left &&
+    box.bottom > bounds.top &&
+    box.left < bounds.right &&
+    box.top < bounds.bottom
+  );
+}
+
+function visibleFrame(frame: HTMLElement, region: HTMLElement): Box {
+  const origin = frame.getBoundingClientRect();
+  const pane = region.getBoundingClientRect();
+  const left = pane.left + region.clientLeft - origin.left;
+  const top = pane.top + region.clientTop - origin.top;
+  return {
+    left: Math.max(0, left),
+    top: Math.max(0, top),
+    right: Math.min(frame.clientWidth, left + region.clientWidth),
+    bottom: Math.min(frame.clientHeight, top + region.clientHeight),
+  };
 }
 
 function clamp(value: number, low: number, high: number): number {
@@ -331,11 +351,13 @@ export function AnnotationOverlay({
   const region = host?.closest<HTMLElement>('.drawing-region');
   if (!host || !region) return null;
   const { clientWidth: width, clientHeight: height } = host;
+  const bounds = visibleFrame(host, region);
+  const pinsFit = bounds.right - bounds.left >= PIN_SIZE && bounds.bottom - bounds.top >= PIN_SIZE;
   const outline =
     mode && hover?.element.isConnected ? relativeBox(hover.element, scale) : undefined;
   const visiblePins = placement.attached.flatMap(({ pin, element }) => {
     const box = relativeBox(element, scale);
-    return visible(box, width, height) ? [{ pin, box, element }] : [];
+    return pinsFit && visible(box, bounds) ? [{ pin, box, element }] : [];
   });
   const latestAsk = visiblePins
     .flatMap(({ pin }) => asks?.[pin.id] ?? [])
@@ -357,7 +379,7 @@ export function AnnotationOverlay({
 
   return (
     <div className="annotation-layer">
-      {outline && hover && visible(outline, width, height) && (
+      {outline && hover && visible(outline, { left: 0, top: 0, right: width, bottom: height }) && (
         <div
           className="annotation-outline"
           style={{
@@ -373,6 +395,7 @@ export function AnnotationOverlay({
       {visiblePins.map(({ pin, box, element }) => {
         const offset = offsets.get(element) ?? 0;
         offsets.set(element, offset + 1);
+        const left = clamp(box.left, bounds.left, bounds.right - PIN_SIZE);
         return (
           <Pin
             key={pin.id}
@@ -383,8 +406,10 @@ export function AnnotationOverlay({
               else setSelected(pin.id);
             }}
             style={{
-              left: clamp(box.right - 12, 0, width - 24),
-              top: clamp(box.top - 10, 0, height - 24) + offset * 25,
+              left,
+              top: clamp(box.top + offset * (PIN_SIZE + 1), bounds.top, bounds.bottom - PIN_SIZE),
+              // Keep the queued label inside the pane too when the button is wider than its marker.
+              translate: `min(0px, calc(${bounds.right - left}px - 100%)) 0`,
             }}
           />
         );

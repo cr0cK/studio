@@ -47,6 +47,9 @@ function api(studio: RunningStudio) {
 }
 
 const plan = { level: 'entity', targets: ['order'], reason: 'Improve row layout' };
+const dirtyWarning = expect.stringContaining(
+  'design/ has uncommitted changes: an iteration cannot start',
+);
 
 function pin(root: string, record = 'order-1') {
   return {
@@ -146,15 +149,19 @@ test.each(['accept', 'refuse', 'abandon'] as const)(
       file: 'design/keep.txt',
       state: 'passed',
     });
-    expect((await state()).iteration).toMatchObject({
+    const working = await state();
+    expect(working.iteration).toMatchObject({
       id: iteration,
       state: 'working',
       plan,
       activity: [{ worker: 'entity', file: 'design/keep.txt', state: 'passed' }],
     });
+    expect(working.revision?.dirty).toBe(true);
+    expect(working.warnings).not.toContainEqual(dirtyWarning);
     await worker('ready', { iteration, summary: 'Improve order' });
-    const { iteration: ready } = await state();
+    const { iteration: ready, warnings } = await state();
     expect(ready?.snapshot).toMatch(/^[a-f0-9]{40,64}$/);
+    expect(warnings).not.toContainEqual(dirtyWarning);
     await page('annotate', pin(root, 'order-1'));
     await page('chat', { text: 'While you work' });
     await page('annotate', pin(root, 'order-2'));
@@ -203,7 +210,9 @@ test('plan reports dirty and busy, and baseline Commit and Discard use the dirty
   const dirty = await postJson(studio.port, '/agent/plan', agent(studio), plan);
   expect(dirty.status).toBe(409);
   expect(JSON.parse(dirty.body).error.code).toBe('dirty');
-  expect((await state()).dirtyDesign).toEqual({
+  const blocked = await state();
+  expect(blocked.warnings).toContainEqual(dirtyWarning);
+  expect(blocked.dirtyDesign).toEqual({
     files: ['design/new fixture.txt'],
     canDiscard: true,
     iteration: null,
