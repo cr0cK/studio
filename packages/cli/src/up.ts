@@ -147,11 +147,14 @@ function writeAgentConfig(root: string, studioDir: string, paths: ClaudeConfigPa
       deny: [
         'Edit(design/.studio/**)',
         'Write(design/.studio/**)',
-        // A recursive Read deny would block the images in design/.studio/references/.
-        // session.json holds the session token, and mcp.json may hold the copied Mobbin entry.
+        // A recursive Read deny (**) would block the images in design/.studio/references/.
+        // Extend this list for every file Studio adds at the top level of design/.studio/.
+        // session.json and open.html hold the session token. mcp.json may hold the Mobbin entry.
         'Read(design/.studio/session.json)',
         'Read(design/.studio/mcp.json)',
         'Read(design/.studio/settings.json)',
+        'Read(design/.studio/open.html)',
+        'Read(design/.studio/*.tmp)',
         'Read(design/.studio/lock*)',
         'Read(design/.studio/*.jsonl)',
         'Read(design/.studio/references.sequence)',

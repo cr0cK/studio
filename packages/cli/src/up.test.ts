@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -106,6 +107,8 @@ const STUDIO_PERMISSIONS = {
     'Read(design/.studio/session.json)',
     'Read(design/.studio/mcp.json)',
     'Read(design/.studio/settings.json)',
+    'Read(design/.studio/open.html)',
+    'Read(design/.studio/*.tmp)',
     'Read(design/.studio/lock*)',
     'Read(design/.studio/*.jsonl)',
     'Read(design/.studio/references.sequence)',
@@ -429,25 +432,39 @@ describe('studio up: the art director session (LIV §1)', () => {
     },
   );
 
-  test('the read deny rules leave stored reference images accessible without Mobbin', async () => {
+  test('the read deny rules cover session files and leave references accessible without Mobbin', async () => {
     const root = project();
-    const run = up(root, ['--inbox']);
+    const dir = studioDir(root);
+    const run = up(root, ['--inbox', '--open'], { open: async () => true });
     try {
       await run.url();
-      const settings = JSON.parse(readFileSync(join(studioDir(root), 'settings.json'), 'utf8')) as {
+      const settings = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')) as {
         permissions: { deny: string[] };
       };
       expect(settings.permissions).toEqual(STUDIO_PERMISSIONS);
-      // Check the parent paths too, since a deny that matches a parent blocks the image.
-      const paths = ['references', 'references/s1', 'references/s1/i1.png'];
-      for (const rule of settings.permissions.deny) {
+      const readDenies = settings.permissions.deny.flatMap((rule) => {
         const pattern = /^Read\(design\/\.studio\/(.+)\)$/.exec(rule)?.[1];
-        if (!pattern) continue;
-        const matches = new RegExp(`^${pattern.replaceAll('.', '\\.').replaceAll('*', '[^/]*')}$`);
-        expect(
-          paths.filter((path) => matches.test(path)),
-          rule,
-        ).toEqual([]);
+        if (!pattern) return [];
+        return [new RegExp(`^${pattern.replaceAll('.', '\\.').replaceAll('*', '[^/]*')}$`)];
+      });
+      const isDenied = (path: string) => readDenies.some((pattern) => pattern.test(path));
+      const files = readdirSync(dir, { withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => entry.name);
+      expect(files).toContain('open.html');
+      for (const file of files) {
+        expect(isDenied(file), file).toBe(true);
+      }
+
+      const references = join(dir, 'references');
+      mkdirSync(join(references, 's1'), { recursive: true });
+      writeFileSync(join(references, 's1', 'i1.png'), '');
+      writeFileSync(join(references, 's1', 'set.json'), '{}');
+      // Check the parent paths too, since a deny that matches a parent blocks the image.
+      expect(isDenied('references')).toBe(false);
+      for (const path of readdirSync(references, { encoding: 'utf8', recursive: true })) {
+        const relative = `references/${path.replaceAll('\\', '/')}`;
+        expect(isDenied(relative), relative).toBe(false);
       }
     } finally {
       run.stop();
