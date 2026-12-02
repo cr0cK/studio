@@ -10,10 +10,12 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { IGNORED_DIRS, isScanned } from '@studio/core';
 
 const TEXT = /\.(json|md|tsx?|css|svg)$/;
 const SKIPPED_DIRS = new Set(['.render', '.export', 'extract', 'node_modules']);
@@ -97,6 +99,26 @@ export function readDesignFiles(root: string): Record<string, string> {
  * never followed, so the file it points to stays untouched.
  */
 export function writeFileReplacing(path: string, content: string): void {
+  writeFilesReplacing([[path, content]]);
+}
+
+/**
+ * Writes several files like `writeFileReplacing`, all staged before the first is put in place: a
+ * name that cannot be staged fails the whole write before any file is replaced.
+ */
+export function writeFilesReplacing(files: [path: string, content: string][]): void {
+  const staged: { temp: string; path: string }[] = [];
+  try {
+    for (const [path, content] of files) staged.push({ temp: stageFile(path, content), path });
+    for (const { temp, path } of staged) renameSync(temp, path);
+  } catch (error) {
+    for (const { temp } of staged) rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
+/** Writes the content to a new temporary file next to `path`, and returns its name. */
+function stageFile(path: string, content: string): string {
   const temp = `${path}.${process.pid}.tmp`;
   let mode: number | undefined;
   try {
@@ -115,11 +137,11 @@ export function writeFileReplacing(path: string, content: string): void {
     } finally {
       closeSync(fd);
     }
-    renameSync(temp, path);
   } catch (error) {
     rmSync(temp, { force: true });
     throw error;
   }
+  return temp;
 }
 
 /** The seed catalog: `packages/core/seed/`, next to `src/` and `dist/` of this package. */
@@ -320,4 +342,109 @@ export function ignoredFiles(root: string): string[] | undefined {
   } catch {
     return undefined;
   }
+}
+
+export interface Sources {
+  /** Source files by display path, `/`-separated. */
+  files: Record<string, string>;
+  /** Files named or found that could not be read. */
+  unread: { file: string; reason: string }[];
+}
+
+/**
+ * The Dart and CSS files under the given paths, taken from `cwd` (FND §6.1), by path relative to
+ * `base`, the directory holding `design/`, so a location does not depend on where the command runs;
+ * a path outside `base` is shown whole. Symbolic links met while walking are not
+ * followed, the directories the scanner ignores and `.git` are not entered, and `skipDir` (the
+ * design model itself) is not read back. Throws when a path does not exist.
+ */
+export function readSources(
+  inputs: string[],
+  cwd: string,
+  base: string,
+  skipDir?: string,
+): Sources {
+  const files: Record<string, string> = {};
+  const unread: Sources['unread'] = [];
+  const ignored = new Set([...IGNORED_DIRS, '.git']);
+  const real = (path: string) => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  const skipped = skipDir === undefined ? undefined : real(skipDir);
+  const posix = (path: string) => path.split(sep).join('/');
+  for (const input of inputs) {
+    const root = resolve(cwd, input);
+    // The input itself may be a link: the user named it.
+    let stat: import('node:fs').Stats;
+    try {
+      stat = statSync(root);
+    } catch {
+      throw new Error(`no such path: ${input}`);
+    }
+    const inside = !relative(resolve(base), root).startsWith('..');
+    // Outside the repository a path is shown whole: two inputs cannot share a name.
+    const display = (full: string) => {
+      if (!inside) return posix(full);
+      const rel = posix(relative(resolve(base), full));
+      return rel === '' ? basename(full) : rel;
+    };
+    // Compared as real paths: a link or an alias of design/ is design/.
+    const realRoot = real(root);
+    if (
+      skipped !== undefined &&
+      (realRoot === skipped || realRoot.startsWith(`${skipped}${sep}`))
+    ) {
+      unread.push({
+        file: display(root),
+        reason: 'inside design/, which is the model, not a source',
+      });
+      continue;
+    }
+    const read = (full: string) => {
+      try {
+        files[display(full)] = readFileSync(full, 'utf8');
+      } catch (error) {
+        unread.push({ file: display(full), reason: `cannot read: ${(error as Error).message}` });
+      }
+    };
+    if (stat.isFile()) {
+      if (!isScanned(basename(realRoot), false)) {
+        const generated = /\.(g|freezed)\.dart$/.test(realRoot);
+        unread.push({
+          file: display(root),
+          reason: generated ? 'a generated file' : 'not a Dart or CSS file',
+        });
+      } else read(root);
+      continue;
+    }
+    // The directories the scanner ignores are ignored when named too; what lies above one is not
+    // judged. The name is the real one: a link called `src` to `build` is `build`.
+    if (ignored.has(basename(realRoot))) {
+      unread.push({ file: display(root), reason: 'an ignored directory' });
+      continue;
+    }
+    const walk = (dir: string) => {
+      let entries: import('node:fs').Dirent[];
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch (error) {
+        unread.push({ file: display(dir), reason: `cannot read: ${(error as Error).message}` });
+        return;
+      }
+      for (const entry of entries.sort((a, b) =>
+        a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+      )) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (!ignored.has(entry.name) && real(full) !== skipped) walk(full);
+        } else if (entry.isFile() && isScanned(entry.name, false)) read(full);
+      }
+    };
+    walk(root);
+  }
+  return { files, unread };
 }

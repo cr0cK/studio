@@ -142,13 +142,13 @@ test(
     const findings = await renderChecks(files, {
       pages: ['notes-list'],
       quick: true,
-      renderTimeoutMs: 1500,
+      renderTimeoutMs: 3000,
     });
     expect(
-      findings.some((f) => f.check === 'render' && /exceeded|ended|closed/.test(f.message)),
+      findings.some((f) => f.check === 'render' && /a render exceeded 3000 ms/.test(f.message)),
     ).toBe(true);
   },
-  TIMEOUT,
+  TIMEOUT * 3,
 );
 
 test(
@@ -202,7 +202,7 @@ test(
       ),
     );
     const model = load(files);
-    const worker = new KitWorker(files, {}, 3000);
+    const worker = new KitWorker(files, {}, 8000);
     workers.push(worker);
     const job = (pageId: string, stateId: string) => {
       const page = model.pages.find((p) => p.id === pageId);
@@ -225,7 +225,7 @@ test(
     // a closed worker never starts again
     await expect(job('settings', 'SETTINGS')).rejects.toThrow(/closed/);
   },
-  TIMEOUT,
+  TIMEOUT * 2,
 );
 
 test(
@@ -234,9 +234,9 @@ test(
     const files = edit((f) => {
       f['design/kit/web/Chip.tsx'] = `for (;;);\n${f['design/kit/web/Chip.tsx']}`;
     });
-    const worker = new KitWorker(files, {}, 2000);
+    const worker = new KitWorker(files, {}, 8000, 2000);
     workers.push(worker);
-    await expect(worker.start()).rejects.toThrow(/loading the kit exceeded/);
+    await expect(worker.start()).rejects.toThrow(/loading the kit exceeded 2000 ms/);
     worker.close();
   },
   TIMEOUT,

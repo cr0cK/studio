@@ -35,6 +35,9 @@ export interface Rendered {
 /** A render that did not complete: the worker threw, hung, or died. */
 export class RenderError extends Error {}
 
+/** Forking, bundling and loading a kit is not a render: a slow machine must not fail it. */
+export const KIT_LOAD_TIMEOUT_MS = 60_000;
+
 /** Workers alive in this process: the process's exit reaps them, whatever ended it. */
 const LIVE = new Set<KitWorker>();
 process.on('exit', () => {
@@ -64,6 +67,8 @@ export class KitWorker {
     private readonly files: Record<string, string>,
     private readonly fonts: Record<string, string>,
     private readonly timeoutMs: number,
+    /** Deadline for forking the worker and loading the kit; apart from a render's, which is short. */
+    private readonly loadTimeoutMs: number = KIT_LOAD_TIMEOUT_MS,
   ) {}
 
   /** Starts the process and loads the kit; resolves with the components that failed to build. */
@@ -79,9 +84,9 @@ export class KitWorker {
       this.child = child;
       // Loading the kit runs the product's module code: it too may hang.
       const timer = setTimeout(() => {
-        reject(new RenderError(`loading the kit exceeded ${this.timeoutMs} ms`));
+        reject(new RenderError(`loading the kit exceeded ${this.loadTimeoutMs} ms`));
         this.kill();
-      }, this.timeoutMs);
+      }, this.loadTimeoutMs);
       const fail = (error: Error) => {
         clearTimeout(timer);
         reject(error);

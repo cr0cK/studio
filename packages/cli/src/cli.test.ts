@@ -430,13 +430,12 @@ describe('studio init', () => {
     expect(existsSync(join(dir, '.git/design'))).toBe(false);
   });
 
-  test('exits 2 on --extract, which arrives later, and on any other argument', async () => {
+  test('exits 2 on an unknown option or a stray argument, and writes nothing', async () => {
     const dir = emptyRepo();
-    const extract = await run(dir, 'init', '--extract', 'src');
-    expect(extract.code).toBe(2);
-    expect(extract.err).toContain('--extract');
     expect((await run(dir, 'init', '--nope')).code).toBe(2);
     expect((await run(dir, 'init', 'extra')).code).toBe(2);
+    expect((await run(dir, 'init', '--extract')).code).toBe(2);
+    expect((await run(dir, 'init', '--extract=')).code).toBe(2);
     expect(readdirSync(dir)).toEqual(['.git']);
   });
 

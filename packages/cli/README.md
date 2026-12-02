@@ -2,7 +2,14 @@
 
 The `studio` command.
 
-- `studio init`: writes `design/` from the seed catalog, at `stage: ia`.
+- `studio init [--extract <path>...]`: writes `design/` from the seed catalog, at `stage: ia`; with `--extract`,
+  also scans the paths (Dart and CSS) into `design/extract/`.
+- `studio extract <path>...`: scans again; writes only `design/extract/inventory.json` (every color, length, text
+  style, radius and widget class found, with its raw expression, resolved value and `file:line`) and
+  `design/extract/debt.md` (distinct text styles, off-grid spacing, near-duplicate colors, redundant components,
+  unresolved expressions). Locations are relative to the directory holding `design/`. `build/`, `.dart_tool/`,
+  `node_modules/`, `.git`, `*.g.dart`, `*.freezed.dart`, links and `design/` itself are not read; a file that
+  does not parse is listed under `skipped`.
 - `studio check [<page>...] [--changed] [--quick] [--json]`: the model checks, then the render checks in
   Chromium. `--changed` reads the pages `studio impact` gives for every file under `design/` that differs from
   `HEAD`; `--quick` draws the light theme at 360 and 1280 only.
