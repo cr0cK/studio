@@ -333,25 +333,68 @@ test(
 );
 
 test(
-  'layer bodies take pointer events, and a bound icon name resolves',
+  'layer bodies take pointer events',
   async () => {
     const list = await draw(demoFiles(), 'notes-list', 'NOTES-LIST');
     expect(list.html).toMatch(/\.studio-layer__body \{[^}]*pointer-events: auto/);
-    expect(list.html).not.toContain('[object Object]');
   },
   TIMEOUT,
 );
 
 test(
-  'a kit dialog without aria-modal gets it, and an existing anchor leads to the picture',
+  'an icon name bound to a record field draws that record icon',
+  async () => {
+    const files = edit((f) => {
+      replaceIn(
+        f,
+        'design/entities.json',
+        '"icon": "folder"\n          }',
+        '"icon": {\n              "bind": "name"\n            }\n          }',
+      );
+      replaceIn(
+        f,
+        'design/icons/index.json',
+        '"home": {',
+        '"work-folder": {\n    "source": "seed"\n  },\n  "home": {',
+      );
+      replaceIn(f, 'design/data/folder.json', '"name": "Work"', '"name": "work-folder"');
+      f['design/icons/work-folder.svg'] =
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path id="work-mark" d="M0 0h1"/></svg>';
+    });
+    const list = await draw(files, 'overview', 'OVERVIEW', 1280);
+    expect(list.html).not.toContain('[object Object]');
+    expect(list.html).toContain('id="work-mark"');
+  },
+  TIMEOUT,
+);
+
+test(
+  'a kit dialog without aria-modal gets it, on the Dialog element itself',
   async () => {
     const files = edit((f) => {
       replaceIn(f, 'design/kit/web/Dialog.tsx', ' aria-modal="true"', '');
     });
-    const dialog = await draw(files, 'notes-list', 'NOTES-DELETE-CONFIRM');
-    expect(dialog.html).toMatch(
-      /role="dialog"[^>]*aria-modal="true"|aria-modal="true"[^>]*role="dialog"/,
-    );
+    const dialog = await draw(files, 'notes-list', 'NOTES-DELETE-CONFIRM', 1280);
+    expect(dialog.html).toMatch(/<section[^>]*class="dialog"[^>]*aria-modal="true"/);
+  },
+  TIMEOUT,
+);
+
+test(
+  'a parent is blamed only for its own failure, judged with its real children',
+  async () => {
+    const files = edit((f) => {
+      f['design/kit/web/Card.tsx'] = f['design/kit/web/Card.tsx']
+        ?.replace('import type', "import * as React from 'react';\nimport type")
+        .replace(
+          '{slots.content}',
+          "{(() => { if (React.Children.count(slots.content) === 2) throw new Error('two'); return slots.content; })()}",
+        ) as string;
+    });
+    const page = await draw(files, 'overview', 'OVERVIEW');
+    // the Sync Card holds two children: with placeholders it would pass preflight and fail the page
+    expect(page.failures).toEqual([{ component: 'Card', message: 'threw while rendering: two' }]);
+    expect(page.html.match(/<[^>]*studio-error-box/g)).toHaveLength(1);
   },
   TIMEOUT,
 );

@@ -189,11 +189,60 @@ describe('stress sets and open flags', () => {
     expect(states.find((s) => s.id === 'NOTES-EMPTY')?.flags?.which).toBe('note-1');
   });
 
+  test('an icon bound to a record field reaches the pages of its entity', () => {
+    const files = notesModel();
+    files['design/entities.json'] = (files['design/entities.json'] as string).replace(
+      '"icon": "folder"\n          }',
+      '"icon": {\n              "bind": "name"\n            }\n          }',
+    );
+    expect(impactOf(load(files), 'design/icons/Home.svg').pages).toContain('overview');
+    // no record holds this icon name: it reaches nothing
+    expect(impactOf(load(files), 'design/icons/Nope.svg').pages).not.toContain('overview');
+  });
+
+  test('a shared open flag follows the first collection that reads typical', () => {
+    const files = notesModel();
+    const file = 'design/pages/notes/notes-list.json';
+    const page = JSON.parse(files[file] as string);
+    page.data.other = { entity: 'note', cardinality: 'many' };
+    let found = false;
+    const visit = (value: unknown) => {
+      if (Array.isArray(value)) {
+        const at = value.findIndex(
+          (n) => n && typeof n === 'object' && n.type === 'Collection' && n.props?.bind === 'notes',
+        );
+        if (at >= 0 && !found) {
+          found = true;
+          value[at].props.open = 'which';
+          value.push({ type: 'Collection', props: { bind: 'other', open: 'which' } });
+        }
+        for (const v of value) visit(v);
+      } else if (value && typeof value === 'object') {
+        for (const v of Object.values(value)) visit(v);
+      }
+    };
+    visit(page);
+    expect(found).toBe(true);
+    for (const state of page.states) {
+      state.data.other = 'empty';
+      if (state.id === 'NOTES-LIST') state.flags = { which: 'note-1' };
+    }
+    files[file] = JSON.stringify(page, null, 2);
+    const many = withStressSet(load(files), 'many');
+    const states = many.pages.find((p) => p.id === 'notes-list')?.page.states ?? [];
+    const flags = states.find((x) => x.id === 'NOTES-LIST')?.flags;
+    expect(flags?.which).toMatch(/-1$/);
+    expect(flags?.which).not.toBe('note-1');
+  });
+
   test('an import with a comment before the specifier is still an import', () => {
     const files = notesModel();
     files['design/kit/web/helper.ts'] = 'export const label = "x";\n';
     files['design/kit/web/Switch.tsx'] =
       `import { label } from /* c */ './helper.js';\nvoid label;\n${files['design/kit/web/Switch.tsx']}`;
     expect(impactOf(load(files), 'design/kit/web/helper.ts').pages).toEqual(['settings']);
+    files['design/kit/web/Switch.tsx'] =
+      `const h = require(/* c */ './helper.js');\nvoid h;\n${files['design/kit/web/Switch.tsx']}`;
+    expect(impactOf(load(files), 'design/kit/web/helper.ts').pages).toContain('settings');
   });
 });

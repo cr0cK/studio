@@ -49,14 +49,28 @@ export function measure(args: MeasureArgs): RawFinding[] {
     const n = Number.parseFloat(value);
     return Number.isFinite(n) ? n : 0;
   };
-  /** A gap as laid out: a percentage or calc() is resolved against the element, as Chromium does. */
+  /** A gap as laid out: a percentage or calc() is resolved against the content box, as Chromium does. */
   const usedGap = (el: Element, value: string, axis: 'width' | 'height'): number => {
     if (/^-?[\d.]+px$/.test(value)) return px(value);
+    // A percentage row gap reads the container's height: 0 unless that is definite, which a page
+    // of flowing content never is.
+    if (axis === 'height' && value.includes('%')) return 0;
+    const cs = getComputedStyle(el);
+    const box =
+      axis === 'width'
+        ? el.clientWidth - px(cs.paddingLeft) - px(cs.paddingRight)
+        : el.clientHeight - px(cs.paddingTop) - px(cs.paddingBottom);
+    const pct = /^(-?[\d.]+)%$/.exec(value);
+    if (pct) return (Number.parseFloat(pct[1] as string) * Math.max(box, 0)) / 100;
+    // calc() mixing units: resolve it on an out-of-flow probe, whose percentages read the padding box.
+    const before = (el as HTMLElement).style.position;
+    if (cs.position === 'static') (el as HTMLElement).style.position = 'relative';
     const probe = document.createElement('div');
-    probe.style.cssText = `display:block;flex:none;min-width:0;padding:0;border:0;margin:0;${axis}:${value}`;
+    probe.style.cssText = `position:absolute;visibility:hidden;padding:0;border:0;margin:0;${axis}:${value}`;
     el.appendChild(probe);
     const used = probe.getBoundingClientRect()[axis];
     probe.remove();
+    (el as HTMLElement).style.position = before;
     return used;
   };
   const near = (a: number, b: number) => Math.abs(a - b) < 0.02;

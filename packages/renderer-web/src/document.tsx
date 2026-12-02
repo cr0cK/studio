@@ -137,7 +137,7 @@ export function renderDocument(input: RenderInput): RenderOutput {
       const attrs: Record<string, unknown> = {};
       let inner: ReactNode = content;
       if (layer === 'modal') {
-        const html = renderToStaticMarkup(createElement('div', null, content));
+        const html = renderToStaticMarkup(content as never);
         if (!/role="dialog"/.test(html)) {
           attrs.role = 'dialog';
           attrs['aria-modal'] = 'true';
@@ -149,7 +149,7 @@ export function renderDocument(input: RenderInput): RenderOutput {
               ? tag
               : tag.replace('role="dialog"', 'role="dialog" aria-modal="true"'),
           );
-          attrs.dangerouslySetInnerHTML = { __html: fixed.slice('<div>'.length, -'</div>'.length) };
+          attrs.dangerouslySetInnerHTML = { __html: fixed };
           inner = undefined;
         }
       }

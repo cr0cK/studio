@@ -82,7 +82,22 @@ class Reach {
     for (const field of Object.values(entity.fields))
       if (field.ref) this.addEntity(uses, field.ref);
     for (const view of Object.values(entity.views)) {
-      walkNodes(view, '', (node) => this.addNode(uses, node));
+      walkNodes(view, '', (node) => {
+        this.addNode(uses, node);
+        // An icon name bound to a field is any value of that field in the entity's data.
+        const contract = own(this.model.kit, node.type)?.kit;
+        for (const [prop, value] of Object.entries(node.props ?? {})) {
+          const isIcon =
+            (node.type === 'Icon' && prop === 'name') || contract?.props[prop]?.type === 'icon';
+          if (!isIcon || !value || typeof value !== 'object' || !('bind' in value)) continue;
+          for (const records of Object.values(own(this.model.data, name)?.sets ?? {})) {
+            for (const record of records) {
+              const icon = record[String(value.bind)];
+              if (typeof icon === 'string') uses.icons.add(icon);
+            }
+          }
+        }
+      });
     }
   }
 
@@ -130,7 +145,7 @@ class Reach {
     for (const file of files) {
       const found: string[] = [];
       for (const m of this.model.files[file]?.matchAll(
-        /(?:from|import)(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*['"](\.{1,2}\/[^'"]+)['"]/g,
+        /(?:from|import|require)(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\(?(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*['"](\.{1,2}\/[^'"]+)['"]/g,
       ) ?? []) {
         const target = resolveRelative(file, m[1] as string, files);
         if (target) found.push(target);
