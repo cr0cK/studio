@@ -4,8 +4,17 @@ import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export interface GitError {
-  code: 'git' | 'changed-since-review' | 'log';
+  code:
+    | 'git'
+    | 'changed-since-review'
+    | 'log'
+    | 'not-undoable'
+    | 'undo-unavailable'
+    | 'undo-conflict'
+    | 'undo-unsafe';
   message: string;
+  files?: string[];
+  abortError?: string;
 }
 
 export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitError };
@@ -38,7 +47,7 @@ export const changedSinceReview: GitError = {
 const paths = ['design/', ':(exclude)design/.studio'];
 export const resetDesignCommand = 'git reset -q -- design/';
 
-class GitFailure extends Error {
+export class GitFailure extends Error {
   constructor(
     readonly error: GitError,
     readonly exit?: number,
@@ -47,7 +56,7 @@ class GitFailure extends Error {
   }
 }
 
-async function result<T>(operation: () => Promise<T>): Promise<GitResult<T>> {
+export async function result<T>(operation: () => Promise<T>): Promise<GitResult<T>> {
   try {
     return { ok: true, value: await operation() };
   } catch (error) {
@@ -61,21 +70,36 @@ async function result<T>(operation: () => Promise<T>): Promise<GitResult<T>> {
   }
 }
 
-function git(root: string, args: string[], options: GitOptions, index?: string): Promise<string> {
+export function git(
+  root: string,
+  args: string[],
+  options: GitOptions & { undo?: true; maxBuffer?: number },
+  index?: string,
+): Promise<string> {
   const env: NodeJS.ProcessEnv = { ...process.env, LC_ALL: 'C' };
   for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE'])
     delete env[key];
   if (index !== undefined) env.GIT_INDEX_FILE = index;
+  if (options.undo) {
+    env.GIT_EDITOR = 'true';
+    env.GIT_TERMINAL_PROMPT = '0';
+  }
   return new Promise((resolve, reject) => {
     let output: string;
     let failure: GitFailure | undefined;
     const child = execFile(
       'git',
-      ['-c', `core.hooksPath=${devNull}`, '-c', 'core.fsmonitor=false', ...args],
+      [
+        ...(options.undo ? [] : ['-c', `core.hooksPath=${devNull}`]),
+        '-c',
+        'core.fsmonitor=false',
+        ...args,
+      ],
       {
         cwd: root,
         env,
-        timeout: 30_000,
+        timeout: options.undo ? 60_000 : 30_000,
+        ...(options.maxBuffer !== undefined && { maxBuffer: options.maxBuffer }),
         killSignal: 'SIGKILL',
         ...(options.signal && { signal: options.signal }),
       },
@@ -84,9 +108,14 @@ function git(root: string, args: string[], options: GitOptions, index?: string):
           output = stdout;
           return;
         }
-        const detail = stderr.trim() || error.message;
+        const detail = stderr.trim() || (options.undo && stdout.trim()) || error.message;
         failure = new GitFailure(
-          { code: 'git', message: `git ${args[0]}: ${detail}` },
+          {
+            code: 'git',
+            message: options.undo
+              ? detail.replace(/\s*\r?\n\s*/g, ' ')
+              : `git ${args[0]}: ${detail}`,
+          },
           typeof error.code === 'number' ? error.code : undefined,
         );
       },
@@ -100,7 +129,7 @@ function git(root: string, args: string[], options: GitOptions, index?: string):
   });
 }
 
-async function readHead(root: string, options: GitOptions): Promise<GitHead> {
+export async function readHead(root: string, options: GitOptions): Promise<GitHead> {
   let ref: string | null;
   try {
     ref = (await git(root, ['symbolic-ref', '-q', 'HEAD'], options)).trim();

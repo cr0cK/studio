@@ -1,7 +1,6 @@
 /// <reference lib="dom" />
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ensureGitignore, type RunningStudio, type StudioEvent } from '@studio/server';
 import { PNG } from 'pngjs';
@@ -13,6 +12,7 @@ import {
   edit,
   OVERVIEW,
   type Page,
+  screenshot,
   WEB_DIST,
 } from './browser-test-support.js';
 import { runUp } from './up.js';
@@ -225,12 +225,6 @@ async function expectImage(image: ReturnType<Page['locator']>) {
   await expect
     .poll(() => image.evaluate((img) => img instanceof HTMLImageElement && img.naturalWidth))
     .toBe(IMAGE_WIDTH);
-}
-
-async function screenshot(page: Page, name: string) {
-  const dir = process.env.STUDIO_SHOTS ?? join(tmpdir(), 'mcp-p1-shots');
-  mkdirSync(dir, { recursive: true });
-  await page.screenshot({ path: join(dir, name), fullPage: true });
 }
 
 test('references-ready adds a set of three thumbnails and newer sets appear first', async () => {

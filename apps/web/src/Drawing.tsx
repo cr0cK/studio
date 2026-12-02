@@ -29,6 +29,7 @@ interface DrawingProps {
   valid: boolean;
   navigate: (id: string) => void;
   annotations: AnnotationControls;
+  history?: { commit: string; viewports: Record<Side, ModelSnapshot['viewports']> };
   review?:
     | {
         id: Iteration['id'];
@@ -67,23 +68,37 @@ export function Drawing({
   navigate,
   annotations,
   review,
+  history,
 }: DrawingProps) {
   const region = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [annotating, setAnnotating] = useState(false);
 
-  const path = review
-    ? `/draw/iteration/${review.id}/${review.side}/${encodeURIComponent(item)}`
-    : pathFor(item);
+  const encoded = encodeURIComponent(item);
+  const path = history
+    ? `/draw/history/${history.commit}`
+    : review
+      ? `/draw/iteration/${review.id}/${review.side}/${encoded}`
+      : pathFor(item);
   const enabled = annotations.enabled && isLiveDrawing(path);
   const mode = enabled && annotating;
   const toggle = useCallback(() => setAnnotating((active) => !active), []);
   const close = useCallback(() => setAnnotating(false), []);
-  const compared = size === 'all' && extra === '';
+  const all = !history && size === 'all' && extra === '';
+  const compared = all || !!history;
   const extraSize = viewports[extra];
-  const frames = extraSize
+  const requestedSize = history && size === 'all' ? '375' : size;
+  const view = extraSize
     ? [{ id: extra, label: extra, ...extraSize }]
-    : SIZES.filter(({ id }) => frameIds(size, extra).includes(id));
+    : SIZES.filter(({ id }) => frameIds(requestedSize, extra).includes(id));
+  const frames: { viewport: Viewport; side?: Side }[] = view.flatMap((viewport) =>
+    history
+      ? (['before', 'after'] as const).map((side) => ({
+          viewport: { ...viewport, ...history.viewports[side][extra] },
+          side,
+        }))
+      : [{ viewport }],
+  );
 
   useEffect(() => {
     const element = region.current;
@@ -102,21 +117,25 @@ export function Drawing({
     return listenForAnnotationKeys(document, toggle, close);
   }, [enabled, toggle, close]);
 
-  const total = frames.reduce((sum, viewport) => sum + dimensions(viewport).width, 0);
-  const scale = compared && width > 0 ? Math.min(1, Math.max(1, width - GAP * 2) / total) : 1;
+  const total = frames.reduce((sum, { viewport }) => sum + dimensions(viewport).width, 0);
+  const gaps = GAP * (frames.length - 1);
+  const scale = compared && width > 0 ? Math.min(1, Math.max(1, width - gaps) / total) : 1;
   return (
     <>
       <AnnotateButton active={mode} disabled={!enabled} toggle={toggle} />
       <div className="drawing-region" ref={region}>
         <div className="drawings" style={{ gap: GAP }}>
-          {frames.map((viewport) => {
+          {frames.map(({ viewport, side }) => {
             const query = new URLSearchParams({ viewport: viewport.id, theme });
             if (review) query.set('snapshot', review.snapshot ?? '');
-            const url = `${path}?${query}`;
+            const url = `${side ? `${path}/${side}/${encoded}` : path}?${query}`;
             const { width, height } = dimensions(viewport);
+            const Container = side ? 'figure' : 'div';
+            const label = side === 'before' ? 'Before' : 'After';
             return (
-              <div className="drawing" key={url} style={{ width: width * scale }}>
-                {compared && <span className="drawing-label">{viewport.label}</span>}
+              <Container className="drawing" key={url} style={{ width: width * scale }}>
+                {side && <figcaption className="drawing-label">{label}</figcaption>}
+                {all && <span className="drawing-label">{viewport.label}</span>}
                 <Frame
                   {...{
                     url,
@@ -124,23 +143,23 @@ export function Drawing({
                     height,
                     scale,
                     revision,
-                    navigate,
                     annotations,
                     mode,
                     enabled,
                     toggle,
                     close,
                   }}
-                  valid={!review && valid}
+                  navigate={history ? noop : navigate}
+                  valid={!review && !history && valid}
                   onFrameLoad={
                     review ? (snapshot) => review.onFrameLoad(viewport.id, snapshot) : undefined
                   }
                   {...{ item, theme }}
                   viewportWidth={viewport.width}
-                  all={compared}
-                  title={viewport.label}
+                  all={all}
+                  title={side ? label : viewport.label}
                 />
-              </div>
+              </Container>
             );
           })}
         </div>

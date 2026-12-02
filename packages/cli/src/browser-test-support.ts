@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -24,6 +25,12 @@ export const FRAME = 'iframe[sandbox]';
 
 type Browser = Awaited<ReturnType<typeof openBrowser>>;
 export type Page = Parameters<Parameters<Browser['withPage']>[0]>[0];
+
+export async function screenshot(page: Page, name: string, fallback = 'mcp-p1-shots') {
+  const dir = process.env.STUDIO_SHOTS ?? join(tmpdir(), fallback);
+  mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: join(dir, name), fullPage: true });
+}
 
 function newestSource(path: string): number {
   return Math.max(
