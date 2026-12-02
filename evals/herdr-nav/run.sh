@@ -23,7 +23,7 @@ BRIEF=$(sed -e "s#{{STATES}}#$W/states#g" -e "s#{{BEFORE}}#$W/before#g" "$HERE/b
 BRIEF=${BRIEF//\{\{PAGES\}\}/$PAGES}
 cd "$REPO" || exit 2
 # Narrow allow list: no wildcard on git or cp. The font copies are one exact rule per file.
-ALLOW=(Task Read Glob Grep "Edit(design/**)" "Write(design/**)" "Bash(studio init:*)" "Bash(studio extract:*)"
+ALLOW=(Task Read Glob Grep "Edit(design/**)" "Write(design/**)" "Bash(studio --help)" "Bash(studio init:*)" "Bash(studio extract:*)"
   "Bash(studio check:*)" "Bash(studio render:*)" "Bash(studio impact:*)" "Bash(studio ia:*)" "Bash(studio fixtures:*)"
   "Bash(git add design:*)" "Bash(git commit -m:*)" "Bash(mkdir design/fonts)")
 for f in Inter-Regular Inter-Medium Inter-SemiBold Inter-Bold JetBrainsMonoNL-Regular JetBrainsMonoNL-Medium \
