@@ -386,7 +386,8 @@ function errorBox(c: CNode, ctx: Ctx, message: string): ReactNode {
 /** What a kit instance renders from: its type, variant, state and resolved props. */
 export function instanceKey(c: CNode, ctx: Ctx): string {
   const { variant, state, props } = kitProps(c, ctx, {});
-  return JSON.stringify([c.type, variant, state, props]);
+  const slots = Object.entries(c.slots).map(([n, nodes]) => [n, nodes.length]);
+  return JSON.stringify([c.type, variant, state, props, slots, c.children.length]);
 }
 
 function drawKit(c: CNode, ctx: Ctx): ReactNode {
@@ -409,9 +410,13 @@ export function aloneProps(c: CNode, ctx: Ctx) {
   // Slots the node fills get an inert placeholder: a component that requires a slot still renders,
   // and a failing child is not blamed on its parent.
   const slots: Record<string, ReactNode> = {};
-  for (const name of Object.keys(c.slots)) slots[name] = <span />;
+  const inert = (n: number) =>
+    Array.from({ length: n }, (_, at) => createElement('span', { key: `inert${at}` }));
+  for (const [name, nodes] of Object.entries(c.slots)) slots[name] = inert(nodes.length);
   const first = Object.keys(ctx.model.kit[c.type]?.kit.slots ?? {})[0];
-  if (c.children.length > 0 && first && slots[first] === undefined) slots[first] = <span />;
+  if (c.children.length > 0 && first && slots[first] === undefined) {
+    slots[first] = inert(c.children.length);
+  }
   return kitProps(c, ctx, slots);
 }
 

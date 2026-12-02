@@ -106,7 +106,7 @@ export async function loadKit(
     } catch (error) {
       const failure = error as { errors?: Message[] } | null;
       kit[name] = {
-        error: `failed to build: ${describe(failure?.errors?.[0]) || describeThrown(error)}`,
+        error: `failed to build: ${failure?.errors?.[0] ? describe(failure.errors[0]) : describeThrown(error)}`,
       };
     }
   }

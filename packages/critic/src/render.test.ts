@@ -116,7 +116,7 @@ test(
     expect(list.html).toContain('data-studio-component="Button"');
     // exactly one Chip is an error box; the healthy ones of the same type still draw
     expect(list.html.match(/<[^>]*studio-error-box[^>]*>Chip:/g)).toHaveLength(1);
-    expect(list.html).toMatch(/<[a-z]+\b[^>]*data-studio-component="Chip"/);
+    expect(list.html).toMatch(/<button\b[^>]*data-studio-component="Chip"[^>]*>[^<]*All/);
     const settings = await draw(files, 'settings', 'SETTINGS');
     expect(settings.html).toMatch(/role="switch"/);
     const banner = await draw(files, 'overview', 'OVERVIEW-OFFLINE');
@@ -293,7 +293,7 @@ test(
     });
     const list = await draw(files, 'notes-list', 'NOTES-LIST');
     expect(list.failures[0]?.component).toBe('Chip');
-    expect(list.failures[0]?.message).toMatch(/failed to build/);
+    expect(list.failures[0]?.message).toBe('failed to build: null');
   },
   TIMEOUT,
 );

@@ -87,6 +87,8 @@ export class KitWorker {
         reject(error);
       };
       child.on('message', (message: WorkerResponse) => {
+        // A worker that was stopped or replaced no longer speaks for this client.
+        if (this.child !== child) return;
         if (message.type === 'ready') {
           clearTimeout(timer);
           resolve(message.buildErrors);
@@ -98,7 +100,11 @@ export class KitWorker {
       child.on('error', fail);
       child.on('exit', (code, signal) => {
         // A worker that was killed, or replaced, is not a failure of the current one.
-        rmSync(kitDir, { recursive: true, force: true });
+        try {
+          rmSync(kitDir, { recursive: true, force: true });
+        } catch {
+          // the directory is in the system's temp root; a leftover must not fail the run
+        }
         if (this.child !== child) return;
         const error = new RenderError(`the render worker ended (${signal ?? code})`);
         fail(error);

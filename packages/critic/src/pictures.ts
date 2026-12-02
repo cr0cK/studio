@@ -216,7 +216,11 @@ export async function renderPictures(options: PictureOptions): Promise<PictureRe
           done.push(picture);
         } catch (error) {
           // No half pair: the picture goes with the page file that failed to follow it.
-          rmSync(join(outDir, `${picture.name}.png`), { force: true });
+          try {
+            rmSync(join(outDir, `${picture.name}.png`), { force: true });
+          } catch {
+            // the original failure is the finding
+          }
           findings.set(JSON.stringify([picture.name, 'draw']), {
             check: 'render',
             severity: 'error',
