@@ -12,7 +12,7 @@ const stats = {
   costUsd: null,
   exitStatus: process.argv[3] === undefined ? null : Number(process.argv[3]),
   toolCalls: Object.create(null),
-  deniedCalls: 0,
+  deniedToolResultsHeuristic: 0,
 };
 
 const permissionDenial =
@@ -55,7 +55,9 @@ try {
         const text = Array.isArray(content)
           ? content.map((part) => (typeof part?.text === 'string' ? part.text : '')).join(' ')
           : content;
-        if (typeof text === 'string' && permissionDenial.test(text)) stats.deniedCalls += 1;
+        if (typeof text === 'string' && permissionDenial.test(text)) {
+          stats.deniedToolResultsHeuristic += 1;
+        }
       }
     }
   }
@@ -66,6 +68,9 @@ try {
 }
 
 console.log(JSON.stringify(stats, null, 2));
-if (!process.exitCode && stats.exitStatus === 0 && stats.turns === null && stats.subtype === null) {
+if (
+  !process.exitCode &&
+  (stats.isError === true || stats.subtype !== 'success' || stats.permissionDenials > 0)
+) {
   process.exitCode = 3;
 }

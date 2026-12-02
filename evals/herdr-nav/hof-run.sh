@@ -17,7 +17,12 @@ checkout=$(cd -- "$3" && pwd -P) || exit 2
 commit=$4
 bundle=$(cd -- "$5" && pwd -P) || exit 2
 repo="$work/repo"
+log="$work/run-$attempt.txt"
+transcript="$work/transcript-$attempt.jsonl"
 model=${MODEL:-claude-sonnet-5-5}
+
+[[ ! -e "$log" && ! -L "$log" ]] || fail "run log already exists: $log"
+[[ ! -e "$transcript" && ! -L "$transcript" ]] || fail "transcript already exists: $transcript"
 
 studio=$(type -P studio) || fail 'studio is not on PATH'
 type -P flutter > /dev/null || fail 'flutter is not on PATH'
@@ -59,6 +64,13 @@ if [[ ! -e "$repo" ]]; then
   snapshot=$(mktemp -d "$work/.repo.XXXXXX") || exit 2
   git -C "$checkout" archive "$commit" -- . ':(exclude)design' | tar -xf - -C "$snapshot" || exit 2
   rm -rf -- "$snapshot/design" || exit 2
+  # grep returns 1 when no files remain after excluding design/.
+  expected_files=$(
+    git -C "$checkout" ls-tree -r --name-only "$commit" |
+      { grep -v '^design/' || [[ $? == 1 ]]; } | wc -l
+  ) || exit 2
+  archive_files=$(find "$snapshot" \( -type f -o -type l \) -printf '\n' | wc -l) || exit 2
+  [[ "$archive_files" == "$expected_files" ]] || fail 'archive file count differs from the checkout tree'
   git -C "$snapshot" init -q -b main || exit 2
   git -C "$snapshot" config --local user.name eval || exit 2
   git -C "$snapshot" config --local user.email eval@example.invalid || exit 2
@@ -70,9 +82,17 @@ if [[ ! -e "$repo" ]]; then
 fi
 
 [[ -d "$repo/.git" && ! -L "$repo/.git" ]] || fail 'snapshot must be a standalone git repo'
+changes=$(git -C "$repo" status --porcelain --untracked-files=all) || exit 2
+[[ -z "$changes" ]] || fail 'snapshot repo must be clean'
+head_commits=$(git -C "$repo" rev-list --count HEAD) || exit 2
 commits=$(git -C "$repo" rev-list --all --count HEAD) || exit 2
 design=$(git -C "$repo" ls-tree HEAD -- design) || exit 2
-[[ "$commits" == 1 && -z "$design" ]] || fail 'snapshot must have one commit without design/'
+[[ "$head_commits" == 1 && "$commits" == 1 && -z "$design" ]] ||
+  fail 'snapshot must have one commit without design/'
+tracked=$(git -C "$repo" ls-files) || exit 2
+if grep -E '(^|/)design/' <<< "$tracked" > /dev/null; then
+  fail 'snapshot repo tracks files under design/'
+fi
 
 hash_bundle() (
   cd -- "$bundle" || exit 2
@@ -83,6 +103,7 @@ hash_bundle() (
 )
 
 bundle_locked=1
+# The lock survives SIGKILL. Recover with chmod -R u+w <bundle>.
 chmod -R a-w -- "$bundle" || exit 2
 manifest="$work/bundle.sha256"
 hash_bundle > "$manifest" || exit 2
@@ -100,16 +121,17 @@ export CLAUDE_CONFIG_DIR="$cfg"
 export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
 
 deny=()
-for tool in Read Grep Glob; do
+for tool in Read Grep Glob Write Edit; do
   for path in "$cfg" "$checkout" "$HOME/.claude" "$HOME/.claude-ol" "$HOME/.ssh"; do
     deny+=("$tool(/$path/**)")
   done
 done
 
 cd -- "$repo/app" || exit 2
-log="$work/run-$attempt.txt"
-transcript="$work/transcript-$attempt.jsonl"
-printf 'started %s model=%s\n' "$(date -Is)" "$model" > "$log" || exit 2
+(
+  set -o noclobber
+  printf 'started %s model=%s\n' "$(date -Is)" "$model" > "$log" && : > "$transcript"
+) || exit 2
 claude --version >> "$log" 2>&1
 # The scope deadline also stops descendants that leave timeout's process group.
 timeout -k 30 5400 systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0 \
@@ -119,7 +141,7 @@ timeout -k 30 5400 systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapM
   --allowedTools 'Read,Write,Edit,Glob,Grep,Bash(flutter:*),Bash(dart:*),Bash(studio compare:*)' \
   --disallowedTools "${deny[@]}" \
   --model "$model" --add-dir "$bundle" --output-format stream-json --verbose \
-  -- "$instruction" < /dev/null > "$transcript" 2> "$work/claude-$attempt.err"
+  -- "$instruction" < /dev/null >> "$transcript" 2> "$work/claude-$attempt.err"
 status=$?
 printf 'exit=%s finished %s\n' "$status" "$(date -Is)" >> "$log"
 changes=$(git -C "$repo" status --porcelain --untracked-files=all 2>> "$log")
