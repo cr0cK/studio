@@ -33,6 +33,11 @@ export interface RenderInput {
   withLayout: boolean;
   /** The compact class in a device frame, for pictures for people. */
   frame?: boolean;
+  /**
+   * A reference of a handoff bundle (HOF §6): the screen is the viewport, clipped and still, so the
+   * document is what the capture shows.
+   */
+  reference?: boolean;
   /** The file a state's action links to, at this viewport and theme; undefined for an inert link. */
   href?: (stateId: string) => string | undefined;
 }

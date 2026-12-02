@@ -55,3 +55,29 @@ export function errors(findings: readonly Finding[]): Finding[] {
 export function run(files: Record<string, string>): Finding[] {
   return errors(checkModel(files).findings);
 }
+
+const fontRaw = import.meta.glob('../fixtures/fonts/*.ttf', {
+  query: '?inline',
+  import: 'default',
+  eager: true,
+});
+/** The demo's font files, as base64 by path under `design/fonts/`: a subset of Liberation (SIL OFL). */
+export function demoFonts(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [path, url] of Object.entries(fontRaw)) {
+    out[path.replace('../fixtures/fonts/', '')] = String(url).slice(String(url).indexOf(',') + 1);
+  }
+  // Next to the fonts, as the export copies it; the real text is in `fixtures/fonts/OFL.txt`.
+  out['OFL.txt'] = 'T0ZM';
+  return out;
+}
+
+/** A model whose type families name the demo's font files, as an export needs. */
+export function withDemoFontFiles(files: Record<string, string>): Record<string, string> {
+  return editJson(files, 'design/tokens/type.json', (j: Json) => {
+    j.type.family.sans.$extensions = {
+      studio: { fontFiles: { 400: 'Sans-400.ttf', 700: 'Sans-700.ttf' } },
+    };
+    j.type.family.mono.$extensions = { studio: { fontFiles: { 400: 'Mono-400.ttf' } } };
+  });
+}

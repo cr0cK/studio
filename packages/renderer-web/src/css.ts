@@ -124,9 +124,25 @@ const MIME: Record<string, string> = {
   otf: 'font/otf',
 };
 
-/** `@font-face` rules for the font files the type tokens name; `fonts` maps a path to base64. */
+/** The `(family, weight)` pairs the type roles use, as `family\0weight`. */
+function usedFonts(model: Model): Set<string> {
+  const used = new Set<string>();
+  for (const token of model.tokens?.light.values() ?? []) {
+    if (token.entry.type !== 'typography') continue;
+    const value = token.value as { fontFamily?: unknown; fontWeight?: unknown };
+    const family = String(Array.isArray(value.fontFamily) ? value.fontFamily[0] : value.fontFamily);
+    used.add(`${family}\0${weight(Number(value.fontWeight) || 400)}`);
+  }
+  return used;
+}
+
+/**
+ * `@font-face` rules for the font files of the weights the type roles use; `fonts` maps a path to
+ * base64. A weight no role uses is left out, so a document embeds no more than it draws with.
+ */
 export function fontFaceCss(model: Model, fonts: Record<string, string>): string {
   const rules: string[] = [];
+  const used = usedFonts(model);
   for (const entry of model.tokenEntries) {
     if (entry.type !== 'fontFamily') continue;
     const files = (entry.extensions?.studio as { fontFiles?: Record<string, string> } | undefined)
@@ -135,6 +151,7 @@ export function fontFaceCss(model: Model, fonts: Record<string, string>): string
     const resolved = model.tokens?.light.get(entry.path)?.value;
     const name = String(Array.isArray(resolved) ? resolved[0] : resolved);
     for (const [w, path] of Object.entries(files)) {
+      if (!used.has(`${name}\0${weight(Number(w) || w)}`)) continue;
       const data = fonts[path];
       if (data === undefined || data === '') continue;
       const ext = path.split('.').pop() ?? '';
@@ -144,6 +161,15 @@ export function fontFaceCss(model: Model, fonts: Record<string, string>): string
     }
   }
   return rules.join('\n');
+}
+
+/**
+ * What makes a document a reference (HOF §6): the screen is exactly the viewport and clips what is
+ * below it, with the layers anchored to it, and nothing moves or blinks.
+ */
+export function referenceCss(height: number): string {
+  return `.studio-screen { height: ${height}px; overflow: hidden; }
+*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }`;
 }
 
 /** One measure of the studio renderer, per size class (HOF §3 "the measures"). */

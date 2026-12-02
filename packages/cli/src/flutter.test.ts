@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
 import { type Critic, main } from './index.js';
+import { addDemoFonts, noBrowserReferences } from './test-support.js';
 
 const FIXTURE = fileURLToPath(new URL('../../core/fixtures/notes/design', import.meta.url));
 const GOLDEN = fileURLToPath(new URL('../../core/fixtures/handoff/tokens.dart', import.meta.url));
@@ -29,6 +30,7 @@ if (!hasFlutter) {
 const NO_BROWSER: Critic = {
   runRenderChecks: async () => [],
   renderPictures: async () => ({ written: [], findings: [] }),
+  renderReferences: noBrowserReferences,
 };
 
 const USES = (extra: string) => `import 'tokens.dart';
@@ -56,6 +58,7 @@ describe('tokens.dart', () => {
       const project = mkdtempSync(join(tmpdir(), 'studio-flutter-'));
       made.push(project);
       cpSync(FIXTURE, join(project, 'design'), { recursive: true });
+      addDemoFonts(join(project, 'design'));
       const git = (...args: string[]) => spawnSync('git', args, { cwd: project });
       git('init', '-q');
       const code = await main(['export', 'notes', '--out', join(project, 'out')], {

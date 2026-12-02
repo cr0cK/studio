@@ -8,7 +8,7 @@ import {
   loadModel,
   tokenMemberName,
 } from './index.js';
-import { editJson, type Json, notesModel } from './test-support.js';
+import { demoFonts, editJson, type Json, notesModel, withDemoFontFiles } from './test-support.js';
 
 const load = (files: Record<string, string>) => loadModel(files).model;
 
@@ -20,9 +20,11 @@ function bundleOf(
   files: Record<string, string>,
   options: { feature?: string; fonts?: Record<string, string> } = {},
 ) {
+  // A bundle needs its font files (HOF §6): the demo's, unless the test says otherwise.
+  const fonts = options.fonts;
   return buildBundle({
-    model: load(files),
-    fonts: options.fonts ?? {},
+    model: load(fonts === undefined ? withDemoFontFiles(files) : files),
+    fonts: fonts ?? demoFonts(),
     feature: options.feature ?? 'notes',
     studioVersion: '0.1.0',
     head: 'a'.repeat(40),
@@ -364,7 +366,11 @@ describe('the bundle', () => {
     }
     expect(paths).not.toContain('kit/Switch.json');
     expect(paths).not.toContain('archetypes/dashboard.json');
-    expect(paths.some((p) => p.startsWith('reference/'))).toBe(false);
+    // The pictures come from the renderer; the manifest and the contact sheet are the bundle's own.
+    expect(paths.filter((p) => p.startsWith('reference/'))).toEqual([
+      'reference/manifest.json',
+      'reference/index.html',
+    ]);
     expect(JSON.parse(text['bundle.json'] as string)).toEqual({
       format: 1,
       feature: 'notes',
@@ -427,11 +433,13 @@ describe('the bundle', () => {
           },
         },
       };
+      j.type.family.mono.$extensions = { studio: { fontFiles: { '400': 'Inter/Mono.otf' } } };
     });
     const fonts = {
       'Inter/Inter-Regular.ttf': 'UkVH',
       'Inter/Inter-Bold.ttf': 'Qk9M',
       'Inter/Inter-Black.ttf': 'QkxL',
+      'Inter/Mono.otf': 'TU9O',
       'Inter/OFL.txt': 'T0ZM',
       'Inter/LICENSE-extra.md': 'TElD',
       'Inter/notes.txt': 'Tk9U',
@@ -444,6 +452,7 @@ describe('the bundle', () => {
       'tokens/fonts/Inter/Inter-Bold.ttf',
       'tokens/fonts/Inter/Inter-Regular.ttf',
       'tokens/fonts/Inter/LICENSE-extra.md',
+      'tokens/fonts/Inter/Mono.otf',
       'tokens/fonts/Inter/OFL.txt',
     ]);
     const source = JSON.parse(out.text['tokens/source/type.json'] as string);
@@ -454,9 +463,51 @@ describe('the bundle', () => {
     expect(out.text['HANDOFF.md']).toContain('`tokens/fonts/Inter/Inter-Bold.ttf`');
   });
 
-  test('a family with no font file is said so in HANDOFF.md, and does not stop the export', () => {
-    const text = textOf(notesModel());
-    expect(text['HANDOFF.md']).toContain('none: use the closest font the platform has');
+  describe('a font the type roles need and the model lacks is an asset error (HOF §6)', () => {
+    const asset = (files: Record<string, string>, fonts = demoFonts()) => {
+      const { bundle, findings } = bundleOf(files, { fonts });
+      expect(bundle).toBeUndefined();
+      expect(findings.every((f) => f.check === 'asset' && f.severity === 'error')).toBe(true);
+      return findings.map((f) => f.message);
+    };
+    const fontFiles = (edit: (families: Json) => void) =>
+      editJson(notesModel(), 'design/tokens/type.json', (j: Json) => edit(j.type.family));
+
+    test('a family with no fontFiles', () => {
+      const messages = asset(notesModel());
+      expect(messages.join('\n')).toContain(
+        'the family Inter is used by a type role and has no fontFiles',
+      );
+      expect(messages.join('\n')).toContain('JetBrains Mono');
+    });
+
+    test('a weight with no file', () => {
+      const files = fontFiles((f) => {
+        f.sans.$extensions = { studio: { fontFiles: { 400: 'Sans-400.ttf' } } };
+        f.mono.$extensions = { studio: { fontFiles: { 400: 'Mono-400.ttf' } } };
+      });
+      expect(asset(files)).toEqual([
+        'the weight 700 of the family Inter is used by a type role and has no file in fontFiles',
+      ]);
+    });
+
+    test('a missing file', () => {
+      const files = withDemoFontFiles(notesModel());
+      const fonts = demoFonts();
+      delete fonts['Sans-700.ttf'];
+      expect(asset(files, fonts)).toEqual(['Sans-700.ttf is missing from design/fonts/']);
+    });
+
+    test('a file that is neither .ttf nor .otf', () => {
+      const files = fontFiles((f) => {
+        f.sans.$extensions = {
+          studio: { fontFiles: { 400: 'Sans-400.ttf', 700: 'Sans-700.woff2' } },
+        };
+        f.mono.$extensions = { studio: { fontFiles: { 400: 'Mono-400.ttf' } } };
+      });
+      const fonts = { ...demoFonts(), 'Sans-700.woff2': 'd29mZjI=' };
+      expect(asset(files, fonts)).toEqual(['Sans-700.woff2 is neither a .ttf nor an .otf file']);
+    });
   });
 });
 
@@ -464,7 +515,7 @@ describe('HANDOFF.md and the page intents (HOF §3)', () => {
   const text = textOf(notesModel());
   const handoff = text['HANDOFF.md'] as string;
 
-  test('holds its sections in order, and says references are not produced yet', () => {
+  test('holds its sections in order, references and acceptance included', () => {
     const headings = [...handoff.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
     expect(headings).toEqual([
       'How to read the bundle',
@@ -476,10 +527,10 @@ describe('HANDOFF.md and the page intents (HOF §3)', () => {
       'Size classes, viewports and adaptation',
       'State values',
       'References',
+      'Acceptance',
       'Pages and states',
     ]);
-    expect(handoff).toContain('references: not produced yet');
-    expect(handoff).not.toMatch(/^## Acceptance/m);
+    expect(handoff).not.toContain('not produced yet');
     expect(handoff).toContain('[Notes](pages/notes-list.md)');
     expect(handoff).toContain('`NOTES-DELETE-CONFIRM`');
   });

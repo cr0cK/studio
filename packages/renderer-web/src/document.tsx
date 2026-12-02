@@ -8,7 +8,7 @@ import {
 } from '@studio/core';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { fontFaceCss, shellCss, tokenCss } from './css.js';
+import { fontFaceCss, referenceCss, shellCss, tokenCss } from './css.js';
 import { aloneProps, type Ctx, describeThrown, drawNode, KitNodeForCheck } from './draw.js';
 import { nodeName } from './names.js';
 import type { RenderFailure, RenderInput, RenderOutput } from './types.js';
@@ -243,6 +243,7 @@ export function renderDocument(input: RenderInput): RenderOutput {
     fontFaceCss(model, input.fonts ?? {}),
     shellCss(model, sizeClass),
     kitCss,
+    ...(input.reference === true ? [referenceCss(viewport.height)] : []),
   ]
     .join('\n')
     .replaceAll('</style', '<\\/style');

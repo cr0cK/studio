@@ -33,7 +33,10 @@ import {
 } from './design-dir.js';
 
 /** The critic's entry points, injectable so a test need not start Chromium. */
-export type Critic = Pick<typeof realCritic, 'runRenderChecks' | 'renderPictures'>;
+export type Critic = Pick<
+  typeof realCritic,
+  'runRenderChecks' | 'renderPictures' | 'renderReferences'
+>;
 
 export interface Io {
   cwd: string;

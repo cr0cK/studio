@@ -9,6 +9,7 @@ import {
   runRender,
   runUp,
 } from './commands.js';
+import { runCompare } from './compare.js';
 import { runExport } from './export.js';
 
 export type { Critic, Io } from './commands.js';
@@ -30,6 +31,9 @@ Commands:
   ia                           Rewrite design/IA.md from the model
   export <feature> [--out <dir>] [--commit <sha>]
                                Write the handoff bundle of a feature (default design/.export/<feature>/)
+  compare <bundle> <shots> [--states <ids>] [--themes <list>] [--viewports <ids>]
+          [--max-diff <percent>] [--json]
+                               Compare screenshots with the references of a bundle (no design/ needed)
 `;
 
 /** Runs a studio command and returns its exit code. */
@@ -54,6 +58,8 @@ export async function main(argv: string[], io: Io): Promise<number> {
       return runIa(args, io);
     case 'export':
       return runExport(args, io);
+    case 'compare':
+      return runCompare(args, io);
     default:
       (command === undefined || command === '--help' || command === 'help' ? io.stdout : io.stderr)(
         HELP,

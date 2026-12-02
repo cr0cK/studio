@@ -6,6 +6,7 @@ import { TOKEN_DIR, TOKEN_FILES, type TokenFileName } from '../tokens.js';
 import { closureOf } from './closure.js';
 import { buildFlows } from './flows.js';
 import { type FontUse, handoffMarkdown, type MeasureRow, pageMarkdown } from './markdown.js';
+import { referenceManifest, referencePlan, referenceSheet } from './references.js';
 import { firstFamily, fontWeightOf, generateTokenFiles } from './tokens-out.js';
 
 export interface BundleInput {
@@ -41,34 +42,62 @@ interface FontPlan {
 const FONT_EXT = /\.(ttf|otf)$/i;
 
 /** The font files of the weights the type roles use, with the license files next to them. */
-function planFonts(model: Model, fonts: Record<string, string>): FontPlan {
-  const used = new Map<string, Set<number>>();
+function planFonts(
+  model: Model,
+  fonts: Record<string, string>,
+): { plan: FontPlan; findings: Finding[] } {
+  const used = new Map<string, { weights: Set<number>; file: string }>();
   for (const token of model.tokens?.light.values() ?? []) {
     if (token.entry.type !== 'typography') continue;
     const value = token.value as Record<string, unknown>;
     const family = firstFamily(value.fontFamily);
-    const weights = used.get(family) ?? new Set<number>();
-    weights.add(fontWeightOf(value.fontWeight) ?? 400);
-    used.set(family, weights);
+    const entry = used.get(family) ?? { weights: new Set<number>(), file: token.entry.file };
+    entry.weights.add(fontWeightOf(value.fontWeight) ?? 400);
+    used.set(family, entry);
   }
   const plan: FontPlan = { uses: [], files: {}, kept: new Set() };
+  const findings: Finding[] = [];
   for (const family of [...used.keys()].sort()) {
-    for (const weight of [...(used.get(family) as Set<number>)].sort((a, b) => a - b)) {
+    const { weights, file: roleFile } = used.get(family) as { weights: Set<number>; file: string };
+    // Every `fontFamily` token that names this family: where its files are declared.
+    const declared = model.tokenEntries.filter(
+      (entry) =>
+        entry.type === 'fontFamily' &&
+        firstFamily(model.tokens?.light.get(entry.path)?.value) === family,
+    );
+    if (declared.every((entry) => Object.keys(fontFilesOf(entry.extensions)).length === 0)) {
+      findings.push(
+        finding(
+          'asset',
+          declared[0]?.file ?? roleFile,
+          `the family ${family} is used by a type role and has no fontFiles: a bundle needs its font files`,
+          declared[0] ? { pointer: `${declared[0].pointer}/$extensions/studio` } : {},
+        ),
+      );
+      continue;
+    }
+    for (const weight of [...weights].sort((a, b) => a - b)) {
       let chosen: string | undefined;
-      for (const entry of model.tokenEntries) {
-        if (entry.type !== 'fontFamily') continue;
-        const resolved = model.tokens?.light.get(entry.path)?.value;
-        if (firstFamily(resolved) !== family) continue;
-        const map = fontFilesOf(entry.extensions);
-        for (const [key, path] of Object.entries(map)) {
-          if (fontWeightOf(Number(key) || key) !== weight) continue;
-          if (chosen === undefined && FONT_EXT.test(path) && own(fonts, path) !== undefined) {
-            chosen = path;
-          }
+      let problem: string | undefined;
+      for (const entry of declared) {
+        for (const [key, path] of Object.entries(fontFilesOf(entry.extensions))) {
+          if (fontWeightOf(Number(key) || key) !== weight || chosen !== undefined) continue;
+          if (!FONT_EXT.test(path)) problem = `${path} is neither a .ttf nor an .otf file`;
+          else if (own(fonts, path) === undefined)
+            problem = `${path} is missing from design/fonts/`;
+          else chosen = path;
         }
       }
       if (chosen === undefined) {
-        plan.uses.push({ family, weight });
+        findings.push(
+          finding(
+            'asset',
+            declared[0]?.file ?? roleFile,
+            problem ??
+              `the weight ${weight} of the family ${family} is used by a type role and has no file in fontFiles`,
+            declared[0] ? { pointer: `${declared[0].pointer}/$extensions/studio/fontFiles` } : {},
+          ),
+        );
         continue;
       }
       plan.kept.add(chosen);
@@ -89,7 +118,7 @@ function planFonts(model: Model, fonts: Record<string, string>): FontPlan {
       }
     }
   }
-  return plan;
+  return { plan, findings };
 }
 
 function fontFilesOf(extensions: Record<string, unknown> | undefined): Record<string, string> {
@@ -157,9 +186,12 @@ export function buildBundle(input: BundleInput): { bundle?: Bundle; findings: Fi
   }
   const tokens = generateTokenFiles(model);
   findings.push(...tokens.findings);
+  const fontPlan = planFonts(model, input.fonts);
+  findings.push(...fontPlan.findings);
   if (findings.length > 0 || !tokens.files) return { findings };
 
-  const plan = planFonts(model, input.fonts);
+  const plan = fontPlan.plan;
+  const references = referencePlan(model, feature);
   const text: Record<string, string> = {};
   const designMd = model.files['design/DESIGN.md'] ?? '';
 
@@ -239,6 +271,16 @@ export function buildBundle(input: BundleInput): { bundle?: Bundle; findings: Fi
     text[`pages/${entry.id}.md`] = pageMarkdown(model, entry, designMd, closure);
   }
   text['flows.json'] = json(buildFlows(model, feature));
+  text['reference/manifest.json'] = referenceManifest(references);
+  text['reference/index.html'] = referenceSheet(
+    studio?.product ?? '',
+    studio?.locale ?? 'en',
+    feature,
+    references,
+    Object.fromEntries(
+      closure.pages.flatMap((entry) => entry.page.states.map((s) => [s.id, s.label])),
+    ),
+  );
   text['DESIGN.md'] = designMd;
   text['HANDOFF.md'] = handoffMarkdown({
     model,
@@ -246,6 +288,7 @@ export function buildBundle(input: BundleInput): { bundle?: Bundle; findings: Fi
     closure,
     measures: input.measures,
     fonts: plan.uses,
+    references,
   });
   return { bundle: { text, binary: plan.files }, findings };
 }

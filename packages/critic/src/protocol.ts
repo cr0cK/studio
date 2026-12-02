@@ -13,6 +13,8 @@ export type WorkerRequest =
       fonts: Record<string, string>;
       /** Where the kit bundles are written; the parent removes it. */
       kitDir: string;
+      /** The clock and the randomness are fixed before the kit loads (HOF §1). */
+      deterministic: boolean;
     }
   | {
       type: 'render';
@@ -26,6 +28,8 @@ export type WorkerRequest =
       fixture?: string | undefined;
       withLayout: boolean;
       frame?: boolean | undefined;
+      /** A reference of a handoff bundle (HOF §6). */
+      reference?: boolean | undefined;
       /** The file an action to a state leads to. */
       hrefs: Record<string, string>;
     };

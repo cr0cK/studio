@@ -2,7 +2,15 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildBundle, type Finding, hasErrors, loadModel, stageAtLeast } from '@studio/core';
+import {
+  buildBundle,
+  type Finding,
+  hasErrors,
+  loadModel,
+  referencePlan,
+  stageAtLeast,
+} from '@studio/core';
+import * as realCritic from '@studio/critic';
 import { shellMeasures } from '@studio/renderer-web';
 import {
   acquireLock,
@@ -16,7 +24,7 @@ import {
   resolveDestination,
   restoreInterrupted,
 } from './bundle-dir.js';
-import { checkFiles, EXIT, formatFinding, type Io } from './commands.js';
+import { type Critic, checkFiles, EXIT, formatFinding, type Io } from './commands.js';
 import {
   changedFiles,
   extractDesignAt,
@@ -244,6 +252,34 @@ async function exportFrom(input: {
     return EXIT.errors;
   }
   const bundle: BundleFiles = built.bundle;
+
+  // The references (HOF §6): drawn, checked at their size, and photographed, before anything is written.
+  let drawn: Awaited<ReturnType<Critic['renderReferences']>>;
+  try {
+    drawn = await (io.critic ?? realCritic).renderReferences({
+      model: checked.model,
+      files,
+      fonts,
+      plan: referencePlan(checked.model, feature),
+      withLayout: stageAtLeast(checked.model.studio?.stage ?? 'pages', 'layout'),
+    });
+  } catch (error) {
+    if (error instanceof realCritic.BrowserUnavailable) return refuse(io, error.message);
+    throw error;
+  }
+  if (hasErrors(drawn.findings)) {
+    report(io, drawn.findings);
+    io.stderr(`studio: the references of ${feature} do not check; nothing was exported\n`);
+    return EXIT.errors;
+  }
+  if (drawn.findings.length > 0) {
+    const n = drawn.findings.length;
+    io.stdout(`${n} reference warning${n === 1 ? '' : 's'}\n`);
+  }
+  for (const reference of drawn.references) {
+    bundle.text[`reference/${reference.name}.html`] = reference.html;
+    bundle.binary[`reference/${reference.name}.png`] = reference.png.toString('base64');
+  }
   const paths = new Set(bundlePaths(bundle));
   checkDestinationContent(dest, feature, paths);
 

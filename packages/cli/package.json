@@ -20,6 +20,11 @@
     "@studio/core": "workspace:*",
     "@studio/critic": "workspace:*",
     "@studio/renderer-web": "workspace:*",
-    "@studio/server": "workspace:*"
+    "@studio/server": "workspace:*",
+    "pixelmatch": "7.1.0",
+    "pngjs": "7.0.0"
+  },
+  "devDependencies": {
+    "@types/pngjs": "6.0.5"
   }
 }

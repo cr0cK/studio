@@ -111,14 +111,14 @@ export interface RenderChecksOptions {
   onState?: (page: string, state: string) => void;
 }
 
-interface Context {
+export interface Context {
   job: Job;
   pageId: string;
   stateId: string;
   file: string;
 }
 
-function toFinding(
+export function toFinding(
   raw: RawFinding,
   ctx: Context,
   origins: Record<string, { file: string; pointer: string }>,
@@ -143,7 +143,7 @@ function toFinding(
   };
 }
 
-async function runAxe(page: Page): Promise<RawFinding[]> {
+export async function runAxe(page: Page): Promise<RawFinding[]> {
   const result = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
   const collect = (
     list: typeof result.violations,
@@ -222,15 +222,7 @@ export async function runRenderChecks(options: RenderChecksOptions): Promise<Fin
   const stateIds = model.pages.flatMap((p) => p.page.states.map((s) => s.id));
   const hrefsFor = (viewport: string, theme: string) =>
     Object.fromEntries(stateIds.map((id) => [id, `${id}.${theme}.${viewport}.html`]));
-  const measureArgs = (sizeClass: SizeClass): MeasureArgs => ({
-    spaceValues: spaceScale(model),
-    minTarget: model.studio?.minTarget ?? 44,
-    truncate: Object.fromEntries(Object.entries(model.kit).map(([n, k]) => [n, k.kit.truncate])),
-    interactive: Object.fromEntries(
-      Object.entries(model.kit).map(([n, k]) => [n, k.kit.interactive]),
-    ),
-    sizeClass,
-  });
+  const measureArgs = (sizeClass: SizeClass) => measureArgsOf(model, sizeClass);
 
   const worker = new KitWorker(
     options.files,
@@ -349,6 +341,19 @@ export async function runRenderChecks(options: RenderChecksOptions): Promise<Fin
     await session?.close();
   }
   return [...mergeWidths(collected), ...failures.values()];
+}
+
+/** What the geometry checks of FND §4.2 read from the model, for one size class. */
+export function measureArgsOf(model: Model, sizeClass: SizeClass): MeasureArgs {
+  return {
+    spaceValues: spaceScale(model),
+    minTarget: model.studio?.minTarget ?? 44,
+    truncate: Object.fromEntries(Object.entries(model.kit).map(([n, k]) => [n, k.kit.truncate])),
+    interactive: Object.fromEntries(
+      Object.entries(model.kit).map(([n, k]) => [n, k.kit.interactive]),
+    ),
+    sizeClass,
+  };
 }
 
 /** The `space` scale in px. */

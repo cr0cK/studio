@@ -20,6 +20,7 @@ import { findingSchema } from '@studio/core';
 import { afterEach, describe, expect, test } from 'vitest';
 import { readSeedFiles } from './design-dir.js';
 import { type Critic, HELP, main } from './index.js';
+import { noBrowserReferences } from './test-support.js';
 
 const FIXTURE = fileURLToPath(new URL('../../core/fixtures/notes/design', import.meta.url));
 const made: string[] = [];
@@ -64,6 +65,7 @@ afterEach(() => {
 const NO_BROWSER: Critic = {
   runRenderChecks: async () => [],
   renderPictures: async () => ({ written: [], findings: [] }),
+  renderReferences: noBrowserReferences,
 };
 
 async function run(cwd: string, ...argv: string[]) {

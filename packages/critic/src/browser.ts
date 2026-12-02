@@ -24,7 +24,7 @@ export interface BrowserSession {
  * which is driven over a pipe, ends with it.
  */
 export async function openBrowser(
-  options: { deviceScaleFactor?: number } = {},
+  options: { deviceScaleFactor?: number; locale?: string } = {},
 ): Promise<BrowserSession> {
   let closed = false;
   // The handlers are installed before Chromium starts (below): its process exists well before `launch`
@@ -87,6 +87,7 @@ export async function openBrowser(
         context ??= await browser.newContext({
           deviceScaleFactor: options.deviceScaleFactor ?? 1,
           reducedMotion: 'reduce',
+          ...(options.locale !== undefined ? { locale: options.locale } : {}),
         });
         return await context.newPage();
       } catch (error) {
