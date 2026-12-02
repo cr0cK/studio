@@ -195,6 +195,13 @@ describe('studio compare', () => {
     expect(existsSync(diff)).toBe(true);
   });
 
+  test('a passing run is not failed by a stale-diff cleanup that cannot run', async () => {
+    const { root, bundle, shots } = setup([LIST]);
+    writeFileSync(shotPath(shots, 'LIST.light.375'), image(20, 10, WHITE, [[2, 2, 6, 4, BLUE]]));
+    writeFileSync(join(shots, 'compare'), 'a file where the diffs would go');
+    expect((await compare(root, [bundle, shots])).code).toBe(0);
+  });
+
   test.skipIf(process.getuid?.() === 0)(
     'a reference that cannot be read: exit 2, no stack',
     async () => {

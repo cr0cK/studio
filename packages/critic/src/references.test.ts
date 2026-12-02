@@ -17,6 +17,7 @@ async function references(
   files: Record<string, string>,
   states: string[],
   filter: (r: PlannedReference) => boolean = () => true,
+  fonts: Record<string, string> = demoFonts(),
 ) {
   const model = load(files);
   const plan = referencePlan(model, 'notes').filter((r) => states.includes(r.state) && filter(r));
@@ -24,7 +25,7 @@ async function references(
   const result = await renderReferences({
     model,
     files,
-    fonts: demoFonts(),
+    fonts,
     plan,
     withLayout: true,
     renderTimeoutMs: 60_000,
@@ -215,6 +216,7 @@ export default function Status({ props }: KitProps) {
     String(Math.random()),
     crypto.randomUUID(),
     Array.from(bytes).join(','),
+    new Intl.DateTimeFormat().resolvedOptions().locale,
   ];
   return <span data-stamp={parts.join('|')}>{String(props.label)}</span>;
 }
@@ -272,6 +274,8 @@ export default function Status({ props }: KitProps) {
       expect(a[5]).toMatch(/^0\.\d+$/);
       expect(a[6]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
       expect(a[7]).toMatch(/^\d+(,\d+){3}$/);
+      // the default locale is the product's, whatever the host says
+      expect(a[8]).toBe('en-US');
     },
     TIMEOUT,
   );
@@ -308,21 +312,38 @@ describe('what a reference draws with', () => {
   );
 
   test(
-    'a request to the network is an error, and is not made',
+    'a request to the network, even from a hover rule, is an error',
     async () => {
       const files = fontedFiles((f) => {
         f['design/kit/web/Button.css'] +=
-          '\nbody { background-image: url(http://127.0.0.1:9/x.png); }\n';
+          '\nbody { background-image: url(http://127.0.0.1:9/x.png); }\n.button:hover { background: url("//example.test/y.png"); }\n';
       });
       const { findings } = await references(
         files,
         ['NOTES-LIST'],
         (r) => r.theme === 'light' && r.viewport === '375',
       );
+      const messages = findings.filter((f) => f.severity === 'error').map((f) => f.message);
+      expect(messages.some((m) => m.includes('url(http://127.0.0.1:9/x.png)'))).toBe(true);
+      expect(messages.some((m) => m.includes('//example.test/y.png'))).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'a font Chromium cannot load is an error, not a quiet fallback',
+    async () => {
+      const fonts = demoFonts();
+      // a real signature, then nothing: the file looks like a font to the bundle
+      fonts['Sans-700.ttf'] = (fonts['Sans-700.ttf'] as string).slice(0, 16);
+      const { findings } = await references(
+        fontedFiles(),
+        ['NOTES-LIST'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+        fonts,
+      );
       expect(
-        findings.filter(
-          (f) => f.severity === 'error' && f.message.includes('http://127.0.0.1:9/x.png'),
-        ),
+        findings.filter((f) => f.severity === 'error' && f.message.includes('could not be loaded')),
       ).toHaveLength(1);
     },
     TIMEOUT,

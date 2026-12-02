@@ -259,7 +259,10 @@ async function exportFrom(input: {
     drawn = await (io.critic ?? realCritic).renderReferences({
       model: checked.model,
       files,
-      fonts,
+      // the files the bundle keeps: the references draw with the fonts the bundle ships
+      fonts: Object.fromEntries(
+        Object.entries(fonts).filter(([path]) => `tokens/fonts/${path}` in bundle.binary),
+      ),
       plan: referencePlan(checked.model, feature),
       withLayout: stageAtLeast(checked.model.studio?.stage ?? 'pages', 'layout'),
     });

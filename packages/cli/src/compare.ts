@@ -263,7 +263,13 @@ export function runCompare(args: string[], io: Io): number {
         // not there yet
       }
       try {
-        for (const name of stale) rmSync(join(dir, `${name}.diff.png`), { force: true });
+        for (const name of stale) {
+          try {
+            rmSync(join(dir, `${name}.diff.png`), { force: true });
+          } catch {
+            // best effort: a stale diff is not worth failing a comparison that passed
+          }
+        }
         if (writes.length > 0) mkdirSync(dir, { recursive: true });
         for (const { name, diff } of writes) {
           writeFileReplacing(join(dir, `${name}.diff.png`), diff);

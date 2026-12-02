@@ -6,6 +6,9 @@ import { type Context, type Job, measureArgsOf, mergeWidths, runAxe, toFinding }
 import { type MeasureArgs, measure, type RawFinding } from './measure.js';
 import { KitWorker } from './worker-client.js';
 
+/** An address that leaves the document: `url(http://…)`, `url(//…)` or an `@import` of one. */
+const EXTERNAL_URL = /(?:url\(\s*|@import\s+)["']?(?:https?:)?\/\/[^"')\s]+/gi;
+
 export interface ReferenceOptions {
   model: Model;
   /** `design/…` paths to contents, as the model was loaded from. */
@@ -146,6 +149,7 @@ export async function renderReferences(options: ReferenceOptions): Promise<Refer
     try {
       await runLanes(checks, async ({ ref, html }) => {
         const raws = await session.withPage(async (page) => {
+          await page.route(/^https?:/i, (route) => route.abort());
           await page.setViewportSize({ width: ref.width, height: ref.height });
           await page.setContent(html, { waitUntil: 'load' });
           await page.evaluate(() => document.fonts.ready.then(() => true));
@@ -192,22 +196,40 @@ export async function renderReferences(options: ReferenceOptions): Promise<Refer
     const session = await openBrowser({ deviceScaleFactor: 2, locale });
     try {
       const shots = new Map<string, Buffer>();
-      const external = new Map<string, PlannedReference>();
+      /** What makes a reference not stand alone: a message for each reference. */
+      const unfit = new Map<string, { ref: PlannedReference; message: string }>();
+      const flag = (ref: PlannedReference, message: string) =>
+        unfit.set(`${referenceName(ref)} ${message}`, { ref, message });
       await runLanes(drawn, async ({ ref, html }) => {
+        // A reference is self-contained: an address in its CSS, even one the capture never
+        // requests (a hover rule), fails the export.
+        for (const [address] of html.matchAll(EXTERNAL_URL)) {
+          flag(
+            ref,
+            `the reference refers to the network (${address.trim()}): it must be self-contained`,
+          );
+        }
         const png = await session.withPage(async (page) => {
-          // A reference is self-contained: a request to the network fails the export, and is not made.
           await page.route(/^https?:/i, (route) => {
-            external.set(`${referenceName(ref)} ${route.request().url()}`, ref);
+            flag(ref, `the reference asks the network for ${route.request().url()}`);
             return route.abort();
           });
           await page.setViewportSize({ width: ref.width, height: ref.height });
           await page.setContent(html, { waitUntil: 'load' });
-          await page.evaluate(() => document.fonts.ready.then(() => true));
+          // A font Chromium cannot load (empty, truncated, not a font) would be drawn in a fallback.
+          const broken = await page.evaluate(() =>
+            document.fonts.ready.then(() =>
+              [...document.fonts].filter((f) => f.status === 'error').map((f) => f.family),
+            ),
+          );
+          for (const family of broken) {
+            flag(ref, `the font ${family} could not be loaded: the reference would use a fallback`);
+          }
           return page.screenshot({ animations: 'disabled', caret: 'hide', scale: 'device' });
         });
         shots.set(referenceName(ref), png);
       });
-      for (const [key, ref] of external) {
+      for (const { ref, message } of unfit.values()) {
         const entry = pageOf.get(ref.page);
         const f: Finding = {
           check: 'render',
@@ -218,7 +240,7 @@ export async function renderReferences(options: ReferenceOptions): Promise<Refer
           width: ref.width,
           viewport: ref.viewport,
           theme: ref.theme,
-          message: `the reference asks the network for ${key.slice(key.indexOf(' ') + 1)}: it must be self-contained`,
+          message,
         };
         failures.set(JSON.stringify([f.file, f.state, f.viewport, f.theme, f.message]), f);
       }

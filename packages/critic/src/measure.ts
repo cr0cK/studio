@@ -249,8 +249,6 @@ export function measure(args: MeasureArgs): RawFinding[] {
   // truncation
   for (const el of all) {
     if (!hasBox(el) || (el.textContent ?? '').trim() === '') continue;
-    // A reference clips its screen to the viewport on purpose (HOF §6): that is not cut text.
-    if (el.classList.contains('studio-screen')) continue;
     const cs = getComputedStyle(el);
     const clamp = (cs as CSSStyleDeclaration & { webkitLineClamp?: string }).webkitLineClamp;
     const scroller =
@@ -263,6 +261,8 @@ export function measure(args: MeasureArgs): RawFinding[] {
     const ellipsis = cs.textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth + 1;
     const clamped =
       clamp !== undefined && clamp !== 'none' && el.scrollHeight > el.clientHeight + 1;
+    // A reference clips its screen to the viewport on purpose (HOF §6): that is not cut text.
+    if (el.classList.contains('studio-screen') && !clippedX && !ellipsis && !clamped) continue;
     if (!clippedX && !clippedY && !ellipsis && !clamped) continue;
     const comp = el.closest('[data-studio-component]');
     const name = comp?.getAttribute('data-studio-component');
