@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { type ModelSnapshot, type Snapshot, watchStudio } from './api';
 
 interface Design {
@@ -11,6 +11,20 @@ export function useStudio() {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [connected, setConnected] = useState(true);
   const [design, setDesign] = useState<Design>();
+  const snapshotVersion = useRef(0);
+
+  const reloadSnapshot = useCallback(async () => {
+    const version = ++snapshotVersion.current;
+    try {
+      const response = await fetch('/api/state');
+      if (!response.ok) return;
+      const next = (await response.json()) as Snapshot;
+      // An SSE snapshot or a later refresh takes precedence over this response.
+      if (snapshotVersion.current === version) setSnapshot(next);
+    } catch {
+      // The stream will continue updating the page when the server is reachable.
+    }
+  }, []);
 
   useEffect(() => {
     let current: Design | undefined;
@@ -38,7 +52,10 @@ export function useStudio() {
       }
     };
     const stop = watchStudio({
-      onSnapshot: setSnapshot,
+      onSnapshot: (next) => {
+        snapshotVersion.current++;
+        setSnapshot(next);
+      },
       onConnection: setConnected,
       onOpen: () => {
         reset = true;
@@ -55,10 +72,11 @@ export function useStudio() {
       },
     });
     return () => {
+      snapshotVersion.current++;
       stop();
       request?.abort();
     };
   }, []);
 
-  return { snapshot, connected, design };
+  return { snapshot, connected, design, reloadSnapshot };
 }

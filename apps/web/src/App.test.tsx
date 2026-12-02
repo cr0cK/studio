@@ -1,13 +1,27 @@
 import { renderToString } from 'react-dom/server';
 import { expect, test } from 'vitest';
-import { App, banners, TABS } from './App';
+import { App, banners, panelAfterKey, TABS } from './App';
 import type { Snapshot } from './api';
 import { Chat } from './Chat';
 
-test('renders the three tabs', () => {
+test('renders the design tabs and the studio panels', () => {
   const html = renderToString(<App />);
-  for (const tab of [...TABS, 'Chat', 'Activity', 'Findings']) expect(html).toContain(tab);
+  for (const tab of [...TABS, 'Chat', 'References', 'Activity', 'Findings']) {
+    expect(html).toContain(tab);
+  }
+  expect(html).toContain('aria-controls="panel-References"');
+  expect(html).toContain('aria-labelledby="tab-References" hidden=""');
   expect(html).not.toContain('History');
+});
+
+test('keyboard navigation visits References between Chat and Activity', () => {
+  expect(panelAfterKey('Chat', 'ArrowRight')).toBe('References');
+  expect(panelAfterKey('References', 'ArrowRight')).toBe('Activity');
+  expect(panelAfterKey('Activity', 'ArrowLeft')).toBe('References');
+  expect(panelAfterKey('References', 'ArrowLeft')).toBe('Chat');
+  expect(panelAfterKey('Chat', 'ArrowLeft')).toBe('Findings');
+  expect(panelAfterKey('References', 'Home')).toBe('Chat');
+  expect(panelAfterKey('References', 'End')).toBe('Findings');
 });
 
 const snapshot = (over: Partial<Snapshot> = {}): Snapshot => ({
@@ -24,6 +38,7 @@ const snapshot = (over: Partial<Snapshot> = {}): Snapshot => ({
   recentIterations: [],
   dirtyDesign: null,
   findings: { snapshot: null, outdated: false, findings: [] },
+  references: [],
   ...over,
 });
 
