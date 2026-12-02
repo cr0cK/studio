@@ -39,8 +39,9 @@ given. The mockup is [`mockups/MCP.html`](mockups/MCP.html).
   server then downloads each `imageUrl`, at most 4 at a time:
   - `https` on port 443 only, `Accept-Encoding: identity`, no proxy;
   - the host and every redirect's host (at most 3 redirects) must resolve only to global
-    addresses: every address is checked against a `net.BlockList` holding every range that
-    IANA's IPv4 and IPv6 special-purpose address registries mark as not globally reachable,
+    addresses: every address is checked against a `net.BlockList` holding every range of
+    IANA's IPv4 and IPv6 special-purpose address registries whose "Globally Reachable" is not
+    `True` (`False`, `N/A` or blank), each in full, even where a more specific entry is `True`,
     plus `224/4`, `240/4` and `ff00::/8`; an IPv6 address outside `2000::/3`, and an
     IPv4-mapped one, are refused too;
   - each connection is made to an address that was checked: a host that is an IP literal is
@@ -97,7 +98,7 @@ given. The mockup is [`mockups/MCP.html`](mockups/MCP.html).
 - **The art director** runs as a headless Claude Code session in the product repo, launched as
   LIV §1 says (its `mcp.json`, `--strict-mcp-config`, its `settings.json`), with
   `--permission-mode dontAsk` so that a tool call the settings do not allow is refused instead of
-  prompting, `--tools "Read,Glob,Grep,Edit,Write,Bash,Agent"` so that no other built-in tool
+  prompting, `--tools "Read,Glob,Grep,Edit,Write,Bash,Agent,Skill"` so that no other built-in tool
   exists, and the first message "Use the studio:direct skill: a detached studio." Read-only
   commands that Claude Code runs without asking stay possible: the product repo is trusted (LIV
   §2). The plugin's worker agents list their own tools (LIV §4).
@@ -120,7 +121,8 @@ given. The mockup is [`mockups/MCP.html`](mockups/MCP.html).
   The server then sends SIGTERM to `agentPgid`, lets a git step of `accepting` or `refusing`
   finish (at most 10 s), and removes its lock and `session.json`, as LIV §1 says. After 10 s
   without exit, `down` sends SIGKILL to `agentPgid` and `pgid`, removes the lock and
-  `session.json` itself, and exits 1 saying so. With no studio running it exits 0 with "no studio running". A
+  `session.json` itself, and exits 1 saying so. Once the server has exited, `down` sends SIGKILL
+  to `agentPgid` when a process is still in that group. With no studio running it exits 0 with "no studio running". A
   foreground `studio up` is not stopped by `studio down`, which says so and exits 2.
 - **Idle stop**: a detached studio stops after 4 hours without an owner event or an art director
   tool call (sdp's calls do not count), and only when no iteration is open, or the open one is
@@ -135,9 +137,10 @@ given. The mockup is [`mockups/MCP.html`](mockups/MCP.html).
   `structuredContent`, and the same JSON as text. Each error is a result with `isError: true`
   whose `structuredContent` and text are `{ code, message, findings? }`, `code` being
   `invalid-input`, `no-commit`, `invalid-model`, `unknown-feature`, `stage`, `busy`,
-  `invalid-path`, `check-failed`, or `studio-failed`. The handlers validate their input with
-  zod themselves, so a malformed input is an `invalid-input` result in that shape, not the SDK's
-  own validation error.
+  `invalid-path`, `check-failed`, or `studio-failed`. The tools are served through the SDK's
+  low-level `Server` handler for `tools/call`, not `McpServer.registerTool`, and validate their
+  arguments with zod themselves, so a malformed argument is an `invalid-input` result in that
+  shape; a malformed request stays an MCP protocol error.
 - When the request carries a `progressToken`, `open` and `export` send a progress notification
   every 5 s while they run. `docs/sdp.md` says a client sends one, resets its timeout on
   progress, and allows at least 300 s.
@@ -173,9 +176,10 @@ given. The mockup is [`mockups/MCP.html`](mockups/MCP.html).
 - It creates `design/pages/<feature>/` when missing, starts a detached studio when none runs, and
   hands the server `{ kind: "open", feature, spec, code }`, `code` from the input, else the
   spec's front matter `code:`, else its file name without extension, in upper case. It returns
-  `{ url, feature, active, queuedBehind }`, `url` without its token. `code` is upper-cased, each
-  character other than a letter, a digit or `-` becomes `-`, and it must then be a valid FND
-  state-id prefix (FND §2.1), else `invalid-input`.
+  `{ url, feature, active, queuedBehind }`, `url` without its token. `code` is upper-cased, every
+  character other than `A`-`Z` and `0`-`9` is dropped, and it must then be 2 to 8 characters
+  starting with a letter, else `invalid-input`; a new state id is `<code>-` followed by the
+  rest.
 - The server keeps `{ active, queued }` in `design/.studio/state.json`. With no open iteration,
   it makes the feature active, delivers the event, and the page selects the feature's first page.
   With an open iteration of another feature, the switch is queued: `active` is false and
@@ -187,7 +191,9 @@ given. The mockup is [`mockups/MCP.html`](mockups/MCP.html).
   present in the page: an IA checkpoint for the feature's pages, always, since it extends the
   IA; the Direction checkpoint while `stage` is `ia` or `direction`; the Kit and Layout steps
   while `stage` is before `pages`; then the feature's pages, in iterations the owner accepts or
-  refuses. It reads the spec:
+  refuses. When `stage` is already `pages` it never goes back: the IA checkpoint is a proposal
+  (pages, states, navigation) that writes nothing to `design/`, and once the owner accepts it the
+  art director writes the pages at full detail. It reads the spec:
   each screen the spec names becomes a page, each state its rules call for a state. A new state id
   starts with `code`; an existing id is kept. Routes, navigation, conditions and responsive
   behavior in the spec become pages, states, actions and adaptations; visual values written in
@@ -196,18 +202,20 @@ given. The mockup is [`mockups/MCP.html`](mockups/MCP.html).
 
 ### 3.2 `status`
 
-- Returns `{ running, url, agent, stage, dirty, active, queued, iteration, last, pages, states,
-  findings, proposed }`:
+- Returns `{ running, url, agent, stage, dirty, awaiting, active, queued, iteration, last,
+  pages, states, findings, proposed }`:
   - `running`: the lock names a live studio and `session.json`'s pid is alive; `url` the studio
     URL without its token, or `null`;
-  - `agent`: `running` (its process is alive and its `hello` was received), `deaf` (LIV §4's
-    banner is shown), `ended`, or `none`;
+  - `agent`: `running` (its `hello` was received, and its process is alive, or, in the
+    `--resume` transport, its last run exited 0), `deaf` (LIV §4's banner is shown), `ended`, or
+    `none`;
   - `stage`: `studio.json`'s stage;
   - `dirty`: whether `design/` has changes not committed, as `export` reads them (§3.4);
   - `active`, `queued`: the active and queued feature, or `null`;
-  - `iteration`: `{ id, state, feature, awaiting }` of the open iteration, or `null`;
-    `awaiting` is `"owner"` when it is `ready` or `failed`, `refusing` after a failed step, or
-    when an `ask` waits for its answer, else `"agent"`;
+  - `awaiting`: `"owner"` when the open iteration is `ready` or `failed`, or `refusing` after a
+    failed step, when an `ask` waits for its answer, or when a `plan` refused as `dirty` waits
+    for Commit or Discard; `"agent"` while the art director handles an event; `null` otherwise;
+  - `iteration`: `{ id, state, feature }` of the open iteration, or `null`;
   - `last`: `{ id, outcome }` of the feature's last ended iteration, or `null`;
   - `pages`, `states`: the feature's counts, read from `design/`, also when no studio runs;
   - `findings`: `{ errors, warnings, snapshot, outdated }` from the studio's last
@@ -262,12 +270,14 @@ given. The mockup is [`mockups/MCP.html`](mockups/MCP.html).
   from their Claude Code configuration when it has one, and `settings.json` allows its tools.
 - The server appends a record to `iterations.jsonl` at each transition of LIV §3.5, holding the
   state, and the checkpoint, the error or the failed step when there is one. Before `update-ref`,
-  `accepting` records the commit it is about to set.
+  `accepting` records the commit it is about to set; `accepted` is recorded once `design/` is
+  reset in the index.
 - **Restore at start**, in every mode: for each iteration whose latest record has no outcome,
   the server restores it with `Abandon` offered: `ready` and `failed` from that record, with LIV
   §3.5's checks before `Accept` or `Refuse`; `planned` and `working` as `failed` with
-  "interrupted"; `accepting` as `accepted` when the branch's tip is the recorded commit, then
-  resetting `design/` in the index as LIV does, else `ready`; `refusing` with its `Retry`. A
+  "interrupted"; `accepting` as `accepted` when the recorded commit is reachable from the
+  branch's tip (`git merge-base --is-ancestor`), resetting `design/` in the index first as LIV
+  does, else `ready`; `refusing` with its `Retry`. A
   record with no state, written before MCP-P2, is restored as `failed` with "interrupted". The
   art director gets a `resume` event naming the iteration.
 - An iteration record also holds its `feature`: the active one at `plan`, or `null` when none is
@@ -289,8 +299,10 @@ given. The mockup is [`mockups/MCP.html`](mockups/MCP.html).
   credentials. Pass when the three downloads succeed. Otherwise the plan is blocked.
 - **Scope**: §1, the `references` tool, the panel, the art director's instructions on Mobbin with
   the recorded payloads as examples, the `mobbin` entry of §6.
-- **Acceptance**: the downloader takes an injectable resolver, so tests reach a local server
-  after a public address check, and a test asserts the connection goes to the checked address;
+- **Acceptance**: the downloader takes an injectable resolver and an injectable connect
+  function: tests resolve hosts to public addresses, and the connect function, given the checked
+  address, records it and connects to a local test server, so a test asserts the connection goes
+  to the checked address;
   the `lookup` with `options.all`; the tool refuses 0 or 13 items and an `http` `sourceUrl`; the
   downloader refuses `http`, another port, a redirect to `127.0.0.1`, to `::ffff:127.0.0.1` and to
   a private address, more than 5 MB, a timeout, and bytes that are not an image, each tested
@@ -311,8 +323,8 @@ given. The mockup is [`mockups/MCP.html`](mockups/MCP.html).
   between turns, and its output is drained without blocking. On failure, the server uses the
   `--resume` transport of §2, and the PR says so. The PR records the Claude Code version and the
   command line.
-- **Scope**: §2, the restore at start and the iteration's `feature` (§6), `studio url`, the art
-  director's detached mode.
+- **Scope**: §2, the journal, the restore at start and the iteration's `feature` (§6),
+  `core.hooksPath` in LIV's `Accept`, `studio url`, the art director's detached mode.
 - **Acceptance**: `--detach` returns with the URL while the server and the session run after the
   calling shell exits, and refuses `--no-agent`; a chat message gets an answer from a stub
   session, then an `ask`, its answer, a `ready` and an `Accept`; the session killed once is
@@ -320,7 +332,9 @@ given. The mockup is [`mockups/MCP.html`](mockups/MCP.html).
   process, and escalates to SIGKILL for a server that ignores SIGTERM; `down` with a stale
   `session.json` and with a foreground studio; the idle stop with a short timeout, during
   `working` (it waits) and at `ready` (it stops, and the next start restores it, with a
-  reference still queued); the restore of each open state of §6, and of a record with no state;
+  reference still queued); the restore of each open state of §6, of a record with no state, and
+  of an `accepting` whose commit a later commit outside `design/` follows; `Accept` with a
+  failing `reference-transaction` hook runs no hook;
   in the `--resume` transport, a run exiting 0 is not restarted. A manual run with a real Claude Code session, resumed, processing an
   owner's answer, is recorded in the PR (version, transcript, `agent.log`).
 
@@ -329,8 +343,9 @@ given. The mockup is [`mockups/MCP.html`](mockups/MCP.html).
 - **Scope**: §3, `docs/sdp.md`, the art director's `open` instructions.
 - **Acceptance**: an end-to-end test, in the CI job with Chromium, drives `studio mcp --sdp`
   through an MCP client with a 300 s timeout and a progress token, on a test repo without `design/` and a two-screen
-  spec: `open` (which initializes and commits), `status` until an iteration is `ready` (a stub art
-  director that writes FND's demo model at `stage: pages`), the owner's `Accept` posted by the
+  spec: `open` (which initializes and commits), an IA `checkpoint` from a stub art director that
+  the test accepts, then `status` until an iteration is `ready` (the stub then writes FND's demo
+  model at `stage: pages`), the owner's `Accept` posted by the
   test, `status` showing `awaiting: "owner"` before it and `last` after it, `decisions` with and without `feature`, `export`
   returning its references. Each error code is triggered: `invalid-input` (a feature not in
   kebab-case), `no-commit` (no commit), `invalid-model`
@@ -338,5 +353,7 @@ given. The mockup is [`mockups/MCP.html`](mockups/MCP.html).
   `ia`), `busy` (`export` during an iteration), `invalid-path` (a `spec` and an `out` outside the
   repo, through a symlink), `check-failed` (uncommitted changes, and a check error),
   `studio-failed` (a studio running without an art director). Also: a queued switch of feature
-  while an iteration is `ready`, delivered after `Accept`; progress notifications during
+  while an iteration is `ready`, delivered after `Accept`; a second feature opened in that
+  `pages` model gets its IA checkpoint before any write to `design/`, and `stage` stays
+  `pages`; `awaiting: "owner"` while an `ask` waits with no iteration open; progress notifications during
   `export`; nothing written outside the paths of §3; nothing but MCP messages on stdout.
