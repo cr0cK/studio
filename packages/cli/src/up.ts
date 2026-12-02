@@ -336,6 +336,7 @@ async function startDetached(root: string, entry: string, io: Io, seams: UpSeams
   };
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', interrupt);
+  process.on('SIGHUP', interrupt);
   try {
     while (!exited && !interrupted && Date.now() < deadline) {
       const nextPoll = Date.now() + 100;
@@ -394,6 +395,7 @@ async function startDetached(root: string, entry: string, io: Io, seams: UpSeams
   } finally {
     process.off('SIGINT', interrupt);
     process.off('SIGTERM', interrupt);
+    process.off('SIGHUP', interrupt);
   }
 }
 

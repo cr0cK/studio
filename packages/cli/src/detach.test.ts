@@ -435,7 +435,7 @@ test('a hello timeout stops and reaps a real detached child and its Claude group
   await stopped(dir, session);
 }, 7000);
 
-test.each(['SIGINT', 'SIGTERM'] as const)(
+test.each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const)(
   '%s during the hello wait stops the server and its Claude group',
   async (signal) => {
     const { root, dir, env, control } = project();
