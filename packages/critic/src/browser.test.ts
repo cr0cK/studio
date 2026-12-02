@@ -13,7 +13,7 @@ afterEach(async () => {
   await session?.close();
 });
 
-test('recycles a page after eight sequential uses', async () => {
+test('recycles a page after RECYCLE_AFTER sequential uses', async () => {
   const first = await session.withPage(async (page) => page);
   for (let use = 1; use < RECYCLE_AFTER; use++) {
     await session.withPage(async (page) => {
@@ -24,6 +24,10 @@ test('recycles a page after eight sequential uses', async () => {
   const replacement = await session.withPage(async (page) => page);
   expect(replacement).not.toBe(first);
   expect(first.isClosed()).toBe(true);
+});
+
+test('keeps the recycling threshold at 16: lower costs about 13 % of the render time', () => {
+  expect(RECYCLE_AFTER).toBe(16);
 });
 
 test('replaces a recycling page for a queued caller within the four-page cap', async () => {

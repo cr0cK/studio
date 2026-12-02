@@ -36,7 +36,7 @@ sessions' Chromium); run 1's times were taken on a quiet machine, on a different
   and a `monospace` 11 px text in the destructive-confirmation dialogs (the browser's default font for an element that sets none); the third was not traced.
   `type-roles` checks the tokens, not the drawn combinations, so no check caught it: a Follow-up.
 - **43 px**: `margin-left: auto` on `section-header__chevron`, resolved by layout; not a spacing choice (the metric keeps values up to 64 px).
-- **feed 51.5 s**: the largest page is 28+ states; old code is already at 47 s on this model, and page recycling costs about 8 % (below).
+- **feed 51.5 s**: the largest page is 28+ states; old code is already at 47 s on this model, and page recycling costs about 4 % (below).
 
 ## Metrics (`metrics.mjs`)
 
@@ -63,7 +63,7 @@ During run 2 a full `studio check` of the 75-state model took Chromium to about 
   a probe that launches Chromium inside `systemd-run --scope` shows its processes in `app-org.chromium.Chromium-<pid>.scope` by default, and in the caller's `run-*.scope`
   with `DBUS_SESSION_BUS_ADDRESS=/dev/null`.
 
-Fix: `chromium.launch` gets `env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: '/dev/null' }`, and a page is closed and replaced after `RECYCLE_AFTER` (8) uses, never
+Fix: `chromium.launch` gets `env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: '/dev/null' }`, and a page is closed and replaced after `RECYCLE_AFTER` (16) uses, never
 more than 4 open (`packages/critic/src/browser.test.ts`: recycling, the 4-page cap with a queued caller, and no Chromium process below the test's pid in `app-org.chromium`).
 Measure (`measure-memory.sh`: a full `studio check` of run 2's model in `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0`, `memory.current` every 2 s, every
 Chromium descendant's `/proc/<pid>/cgroup` checked):

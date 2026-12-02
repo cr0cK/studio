@@ -8,8 +8,12 @@ export const INSTALL_HINT = 'run: pnpm --filter @studio/critic exec playwright i
 /** At most this many pages are open at a time (FND §4.3). */
 export const POOL_SIZE = 4;
 
-/** Recycle a page after this many renders to release renderer memory. */
-export const RECYCLE_AFTER = 8;
+/**
+ * Recycle a page after this many renders to release renderer memory. Measured on a full check of a
+ * 75-state model (peak scope memory / checks.test time at 2 CPUs): 8 is 1.5 GiB / +13 %, 16 is
+ * about 2 GiB / +4 %, 32 is 2.7 GiB / +1 %, never is 6.9 GiB. 16 keeps the pool near the old speed.
+ */
+export const RECYCLE_AFTER = 16;
 
 interface PooledPage {
   page: Page;
