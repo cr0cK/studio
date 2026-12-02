@@ -1,7 +1,7 @@
 ---
 
 name: visual-critic
-description: The visual critic of studio. Reads screenshots of rendered states and returns at most 10 findings against a rubric; used by the art director at owner checkpoints, never edits anything.
+description: "The visual critic of studio. Reads screenshots of rendered states and returns at most 10 findings against a rubric; used by the art director at owner checkpoints, never edits anything."
 tools: Read
 ---
 

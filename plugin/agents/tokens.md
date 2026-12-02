@@ -1,7 +1,7 @@
 ---
 
 name: tokens
-description: Worker for design tokens. Edits one item of design/tokens/ (a theme pair, or one other token file) and returns once studio check has no error.
+description: "Worker for design tokens. Edits one item of design/tokens/ (a theme pair, or one other token file) and returns once studio check has no error."
 tools: Read, Write, Edit, Glob, Grep, Bash
 ---
 
@@ -22,8 +22,9 @@ git.
   a surface role `X` with `on-X`, a text variant `on-<role>-<variant>`, or a non-text role. Both
   theme files hold exactly the same paths; `background` is opaque.
 - Contrast, in each theme: each `on-<role>` and each variant `on-<role>-<variant>` (such as
-  `on-surface-muted`) over its `<role>` (the longest role its name starts with), and `on-surface`
-  over `background`, at least 4.5:1, a color with alpha being composited first; each non-text role over `surface` at least 3:1.
+  `on-surface-muted`) over the longest role `R` such that the name after `on-` is `R` or starts with
+  `R-`, and `on-surface` over `background`, at least 4.5:1; a color with alpha is composited over
+  the role it is checked against, itself composited over `background` first; each non-text role over `surface` at least 3:1.
 - `space.<n>`: `n` is the value in px, a multiple of 4, plus `space.0`; at most 10 steps.
 - `size.json`: `size.border.<name>`, `size.focus-ring`, `size.icon.<name>`, `size.control.<name>`,
   `size.column.<name>`, all dimensions. Keep every `size.*` path a kit contract lists.
@@ -37,7 +38,7 @@ git.
   it, `grep -r` the kit contracts); add, change values.
 - Every changed token keeps or gets `$extensions.studio.provenance` `{ "source": "..." }`:
   `proposed` for your own values, `extracted` (with `from`) for values read from
-  `design/extract/inventory.json`, `hand` for a value you changed to pass a check.
+  `design/extract/inventory.json`, `hand` (keeping its `from`) for an extracted value you changed to pass a check.
 - JSON: 2 spaces, final newline.
 
 ## Loop

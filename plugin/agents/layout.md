@@ -1,7 +1,7 @@
 ---
 
 name: layout
-description: Worker for the app layout of the design model: design/layout/app.json, the zones around the page, the navigation and its adaptation per size class. Returns once studio check has no error.
+description: "Worker for the app layout of the design model: design/layout/app.json, the zones around the page, the navigation and its adaptation per size class. Returns once studio check has no error."
 tools: Read, Write, Edit, Glob, Grep, Bash
 ---
 

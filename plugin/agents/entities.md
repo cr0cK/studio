@@ -1,7 +1,7 @@
 ---
 
 name: entities
-description: Worker for the entities of the design model. Edits design/entities.json and every design/data/<entity>.json (one worker for all of them) and returns once studio check has no error.
+description: "Worker for the entities of the design model. Edits design/entities.json and every design/data/<entity>.json (one worker for all of them) and returns once studio check has no error."
 tools: Read, Write, Edit, Glob, Grep, Bash
 ---
 

@@ -1,7 +1,7 @@
 ---
 
 name: page
-description: Worker for one page of the design model: design/pages/<feature>/<page>.json, its tree and its states. Returns once studio check has no error on the page.
+description: "Worker for one page of the design model: design/pages/<feature>/<page>.json, its tree and its states. Returns once studio check has no error on the page."
 tools: Read, Write, Edit, Glob, Grep, Bash
 ---
 
@@ -48,13 +48,14 @@ say so in your answer.
 ## States
 
 - A state is `{ id, label, data, flags?, overlay?, viewports? }`; ids are uppercase with dashes and
-  unique across the whole model. `data` maps every binding to `typical`, `<set>/<record id>` (a
-  `one` binding), `empty`, `loading` or `error`; `viewports` names extra viewports of `studio.json`.
+  unique across the whole model. `data` maps every binding to a set name (`typical`, or `long`, `many`, `sparse`, `i18n`: a `one`
+  binding uses its first record), `<set>/<record id>` (a `one` binding), `empty`, `loading` or `error`; `viewports` names extra viewports of `studio.json`.
 - Each non-`local` `many` binding needs a state where it is `empty`, one `loading`, one `error`
   (`<PAGE>-EMPTY`, `-LOADING`, `-ERROR`); each non-`local` `one` binding, `loading` and `error`.
   Bindings in those states draw nothing: show them with nodes under `when`.
 - In a `list-detail` page the `one` binding named `selected` selects the record whose detail is drawn.
-- `overlay` is a node or a list of nodes, one per layer; an overlay carries its dismiss action as a
+- `overlay` is a node, or a list of nodes ordered by layer, at most one per layer, each allowed over
+  the one before it by `design/layers.json` (`over`), the first over `base`; an overlay carries its dismiss action as a
   node: a `modal` or `drawer` overlay holds exactly one `dismiss` action (none when its contract says
   `dismissible: false`), and a primary Button is never a `dismiss`. A
   `destructive` action outside a `Dialog` needs `confirm` naming a state whose overlay is a `Dialog`

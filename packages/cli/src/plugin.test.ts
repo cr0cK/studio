@@ -12,9 +12,13 @@ function frontMatter(text: string): Record<string, string> {
   const m = /^---\n([\s\S]*?)\n---\n/.exec(text);
   expect(m, 'front matter').not.toBeNull();
   return Object.fromEntries(
-    (m?.[1] ?? '')
-      .split('\n')
-      .map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 2)]),
+    (m?.[1] ?? '').split('\n').map((l) => {
+      const key = l.slice(0, l.indexOf(':'));
+      const value = l.slice(l.indexOf(':') + 2);
+      // A plain YAML scalar cannot hold ": ": quote such a value.
+      if (!value.startsWith('"')) expect(value, `${key} is a plain scalar`).not.toContain(': ');
+      return [key, value.replace(/^"(.*)"$/, '$1')];
+    }),
   );
 }
 
@@ -83,7 +87,8 @@ describe('the studio plugin (FND §8)', () => {
       for (const m of text.matchAll(/`studio ([a-z]+)([^`]*)`/g)) {
         const help = blocks.get(m[1] ?? '');
         expect(help, m[0]).toBeDefined();
-        for (const flag of m[2]?.match(/--[a-z]+/g) ?? []) expect(help, m[0]).toContain(flag);
+        for (const flag of m[2]?.match(/--[a-z]+/g) ?? [])
+          expect(help, m[0]).toMatch(new RegExp(`${flag}(?![a-z-])`));
       }
     }
   });
