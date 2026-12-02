@@ -60,3 +60,28 @@ export function renderChecks(
 
 export const errorIds = (findings: Finding[]) =>
   [...new Set(findings.filter((f) => f.severity === 'error').map((f) => f.check))].sort();
+
+const FONT_DIR = fileURLToPath(new URL('../../core/fixtures/fonts', import.meta.url));
+
+/** The demo's font files as base64, by path under `design/fonts/`. */
+export function demoFonts(): Record<string, string> {
+  return Object.fromEntries(
+    readdirSync(FONT_DIR).map((name) => [
+      name,
+      readFileSync(join(FONT_DIR, name)).toString('base64'),
+    ]),
+  );
+}
+
+/** The demo files with type families that name the demo's font files, as an export needs. */
+export function fontedFiles(change: (files: Record<string, string>) => void = () => {}) {
+  return edit((files) => {
+    const type = JSON.parse(files['design/tokens/type.json'] as string);
+    type.type.family.sans.$extensions = {
+      studio: { fontFiles: { 400: 'Sans-400.ttf', 700: 'Sans-700.ttf' } },
+    };
+    type.type.family.mono.$extensions = { studio: { fontFiles: { 400: 'Mono-400.ttf' } } };
+    files['design/tokens/type.json'] = `${JSON.stringify(type, null, 2)}\n`;
+    change(files);
+  });
+}

@@ -2,6 +2,6 @@
 interface ImportMeta {
   glob(
     pattern: string,
-    options: { query: '?raw'; import: 'default'; eager: true },
+    options: { query: '?raw' | '?inline'; import: 'default'; eager: true },
   ): Record<string, string>;
 }

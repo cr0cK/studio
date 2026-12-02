@@ -26,7 +26,7 @@ React 19 + Vite, zod.
 | `packages/core`         | Design model schemas (zod), linter, handoff bundle    |
 | `packages/critic`       | Render worker, Chromium, axe and the render checks    |
 | `packages/server`       | Studio server: dev server host, SSE, MCP, channel     |
-| `packages/cli`          | The `studio` commands: init, check, render, export... |
+| `packages/cli`          | The `studio` commands: check, render, export, compare |
 | `packages/renderer-web` | Static web drawing of a page state                    |
 | `apps/web`              | The studio UI                                         |
 | `plugin`                | Claude Code plugin: `studio:direct`, worker agents    |

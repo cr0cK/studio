@@ -23,6 +23,7 @@ export interface RenderJob {
   fixture?: string | undefined;
   withLayout: boolean;
   frame?: boolean | undefined;
+  reference?: boolean | undefined;
   hrefs: Record<string, string>;
 }
 
@@ -69,6 +70,10 @@ export class KitWorker {
     private readonly timeoutMs: number,
     /** Deadline for forking the worker and loading the kit; apart from a render's, which is short. */
     private readonly loadTimeoutMs: number = KIT_LOAD_TIMEOUT_MS,
+    /** `TZ=UTC`, a fixed clock and seeded randomness in the worker (HOF §1). */
+    private readonly deterministic = false,
+    /** The default locale of a deterministic worker, as a BCP 47 tag: not the host's. */
+    private readonly locale = 'en-US',
   ) {}
 
   /** Starts the process and loads the kit; resolves with the components that failed to build. */
@@ -80,7 +85,19 @@ export class KitWorker {
       const kitDir = mkdtempSync(join(tmpdir(), 'studio-kit-'));
       this.kitDir = kitDir;
       LIVE.add(this);
-      const child = fork(workerFile(), [], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+      const child = fork(workerFile(), [], {
+        stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+        ...(this.deterministic
+          ? {
+              env: {
+                ...process.env,
+                TZ: 'UTC',
+                LC_ALL: this.locale.replaceAll('-', '_'),
+                LANGUAGE: '',
+              },
+            }
+          : {}),
+      });
       this.child = child;
       // Loading the kit runs the product's module code: it too may hang.
       const timer = setTimeout(() => {
@@ -118,7 +135,13 @@ export class KitWorker {
         this.ready = undefined;
       });
       child.on('disconnect', () => fail(new RenderError('the render worker disconnected')));
-      child.send({ type: 'init', files: this.files, fonts: this.fonts, kitDir });
+      child.send({
+        type: 'init',
+        files: this.files,
+        fonts: this.fonts,
+        kitDir,
+        deterministic: this.deterministic,
+      });
     });
     this.ready.catch(() => undefined);
     return this.ready;

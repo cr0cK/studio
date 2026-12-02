@@ -9,7 +9,10 @@ The design model: zod schemas for every file of `design/`, the token resolver, t
 - `deriveFixtureSets(entity, typical)`, `renderFixtureFile(entity, sets)`: the derived fixture sets of FND §2.4.
 - `buildBundle({ model, fonts, feature, ... })`: the files of a feature's handoff bundle (HOF §2) as a map of bundle
   paths to contents: the closure (`closureOf`), `flows.json` (`buildFlows`), the tokens for CSS, Dart and Swift
-  (`generateTokenFiles`), `HANDOFF.md` and the page intents. No file system: `studio export` writes it.
+  (`generateTokenFiles`), `HANDOFF.md` (with its acceptance section) and the page intents, `reference/manifest.json` and
+  the contact sheet (`referencePlan` lists the references: every state, both themes, three viewports and the extra
+  ones). It fails with `asset` findings when a type role's font has no file. No file system: `studio export` writes
+  it, with the pictures `@studio/critic` draws.
 - `initFiles(seed, product)`: the files `studio init` writes, from the seed catalog.
 - `scanSources(files)`, `renderDebt(inventory)`: the scanner of FND §6.1 (Dart and CSS, regex and a light
   tokenizer, no analyzer) and the debt report of §6.2; `ciede2000` is its color distance.

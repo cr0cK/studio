@@ -98,7 +98,7 @@ export function readDesignFiles(root: string): Record<string, string> {
  * Writes a file by renaming a temporary file over it: a symbolic link at the target is replaced,
  * never followed, so the file it points to stays untouched.
  */
-export function writeFileReplacing(path: string, content: string): void {
+export function writeFileReplacing(path: string, content: string | Uint8Array): void {
   writeFilesReplacing([[path, content]]);
 }
 
@@ -106,7 +106,7 @@ export function writeFileReplacing(path: string, content: string): void {
  * Writes several files like `writeFileReplacing`, all staged before the first is put in place: a
  * name that cannot be staged fails the whole write before any file is replaced.
  */
-export function writeFilesReplacing(files: [path: string, content: string][]): void {
+export function writeFilesReplacing(files: [path: string, content: string | Uint8Array][]): void {
   const staged: { temp: string; path: string }[] = [];
   try {
     for (const [path, content] of files) staged.push({ temp: stageFile(path, content), path });
@@ -118,7 +118,7 @@ export function writeFilesReplacing(files: [path: string, content: string][]): v
 }
 
 /** Writes the content to a new temporary file next to `path`, and returns its name. */
-function stageFile(path: string, content: string): string {
+function stageFile(path: string, content: string | Uint8Array): string {
   const temp = `${path}.${process.pid}.tmp`;
   let mode: number | undefined;
   try {

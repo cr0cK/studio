@@ -3,12 +3,15 @@ import {
   type Bundle,
   buildBundle,
   buildFlows,
+  COMPARE_DEFAULT_MAX_DIFF,
   closureOf,
   generateTokenFiles,
   loadModel,
+  referenceManifest,
+  referencePlan,
   tokenMemberName,
 } from './index.js';
-import { editJson, type Json, notesModel } from './test-support.js';
+import { demoFonts, editJson, type Json, notesModel, withDemoFontFiles } from './test-support.js';
 
 const load = (files: Record<string, string>) => loadModel(files).model;
 
@@ -20,9 +23,11 @@ function bundleOf(
   files: Record<string, string>,
   options: { feature?: string; fonts?: Record<string, string> } = {},
 ) {
+  // A bundle needs its font files (HOF §6): the demo's, unless the test says otherwise.
+  const fonts = options.fonts;
   return buildBundle({
-    model: load(files),
-    fonts: options.fonts ?? {},
+    model: load(fonts === undefined ? withDemoFontFiles(files) : files),
+    fonts: fonts ?? demoFonts(),
     feature: options.feature ?? 'notes',
     studioVersion: '0.1.0',
     head: 'a'.repeat(40),
@@ -364,7 +369,11 @@ describe('the bundle', () => {
     }
     expect(paths).not.toContain('kit/Switch.json');
     expect(paths).not.toContain('archetypes/dashboard.json');
-    expect(paths.some((p) => p.startsWith('reference/'))).toBe(false);
+    // The pictures come from the renderer; the manifest and the contact sheet are the bundle's own.
+    expect(paths.filter((p) => p.startsWith('reference/'))).toEqual([
+      'reference/manifest.json',
+      'reference/index.html',
+    ]);
     expect(JSON.parse(text['bundle.json'] as string)).toEqual({
       format: 1,
       feature: 'notes',
@@ -427,11 +436,13 @@ describe('the bundle', () => {
           },
         },
       };
+      j.type.family.mono.$extensions = { studio: { fontFiles: { '400': 'Inter/Mono.otf' } } };
     });
     const fonts = {
-      'Inter/Inter-Regular.ttf': 'UkVH',
-      'Inter/Inter-Bold.ttf': 'Qk9M',
-      'Inter/Inter-Black.ttf': 'QkxL',
+      'Inter/Inter-Regular.ttf': 'dHJ1ZVJFRw==',
+      'Inter/Inter-Bold.ttf': 'dHJ1ZUJPTA==',
+      'Inter/Inter-Black.ttf': 'dHJ1ZUJMSw==',
+      'Inter/Mono.otf': 'dHJ1ZU1PTg==',
       'Inter/OFL.txt': 'T0ZM',
       'Inter/LICENSE-extra.md': 'TElD',
       'Inter/notes.txt': 'Tk9U',
@@ -444,6 +455,7 @@ describe('the bundle', () => {
       'tokens/fonts/Inter/Inter-Bold.ttf',
       'tokens/fonts/Inter/Inter-Regular.ttf',
       'tokens/fonts/Inter/LICENSE-extra.md',
+      'tokens/fonts/Inter/Mono.otf',
       'tokens/fonts/Inter/OFL.txt',
     ]);
     const source = JSON.parse(out.text['tokens/source/type.json'] as string);
@@ -454,9 +466,61 @@ describe('the bundle', () => {
     expect(out.text['HANDOFF.md']).toContain('`tokens/fonts/Inter/Inter-Bold.ttf`');
   });
 
-  test('a family with no font file is said so in HANDOFF.md, and does not stop the export', () => {
-    const text = textOf(notesModel());
-    expect(text['HANDOFF.md']).toContain('none: use the closest font the platform has');
+  describe('a font the type roles need and the model lacks is an asset error (HOF §6)', () => {
+    const asset = (files: Record<string, string>, fonts = demoFonts()) => {
+      const { bundle, findings } = bundleOf(files, { fonts });
+      expect(bundle).toBeUndefined();
+      expect(findings.every((f) => f.check === 'asset' && f.severity === 'error')).toBe(true);
+      return findings.map((f) => f.message);
+    };
+    const fontFiles = (edit: (families: Json) => void) =>
+      editJson(notesModel(), 'design/tokens/type.json', (j: Json) => edit(j.type.family));
+
+    test('a family with no fontFiles', () => {
+      const messages = asset(notesModel());
+      expect(messages.join('\n')).toContain(
+        'the family Inter is used by a type role and has no fontFiles',
+      );
+      expect(messages.join('\n')).toContain('JetBrains Mono');
+    });
+
+    test('a weight with no file', () => {
+      const files = fontFiles((f) => {
+        f.sans.$extensions = { studio: { fontFiles: { 400: 'Sans-400.ttf' } } };
+        f.mono.$extensions = { studio: { fontFiles: { 400: 'Mono-400.ttf' } } };
+      });
+      expect(asset(files)).toEqual([
+        'the weight 700 of the family Inter is used by a type role and has no file in fontFiles',
+      ]);
+    });
+
+    test('a missing file', () => {
+      const files = withDemoFontFiles(notesModel());
+      const fonts = demoFonts();
+      delete fonts['Sans-700.ttf'];
+      expect(asset(files, fonts)).toEqual(['Sans-700.ttf is missing from design/fonts/']);
+    });
+
+    test('a file that is neither .ttf nor .otf', () => {
+      const files = fontFiles((f) => {
+        f.sans.$extensions = {
+          studio: { fontFiles: { 400: 'Sans-400.ttf', 700: 'Sans-700.woff2' } },
+        };
+        f.mono.$extensions = { studio: { fontFiles: { 400: 'Mono-400.ttf' } } };
+      });
+      const fonts = { ...demoFonts(), 'Sans-700.woff2': 'd29mZjI=' };
+      expect(asset(files, fonts)).toEqual(['Sans-700.woff2 is neither a .ttf nor an .otf file']);
+    });
+
+    test('a .ttf that is not a font: empty, or any other bytes', () => {
+      const files = withDemoFontFiles(notesModel());
+      expect(asset(files, { ...demoFonts(), 'Sans-700.ttf': '' })).toEqual([
+        'Sans-700.ttf is not a TrueType or OpenType font',
+      ]);
+      expect(
+        asset(files, { ...demoFonts(), 'Sans-700.ttf': 'PGh0bWw+bm90IGEgZm9udDwvaHRtbD4=' }),
+      ).toEqual(['Sans-700.ttf is not a TrueType or OpenType font']);
+    });
   });
 });
 
@@ -464,7 +528,7 @@ describe('HANDOFF.md and the page intents (HOF §3)', () => {
   const text = textOf(notesModel());
   const handoff = text['HANDOFF.md'] as string;
 
-  test('holds its sections in order, and says references are not produced yet', () => {
+  test('holds its sections in order, references and acceptance included', () => {
     const headings = [...handoff.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
     expect(headings).toEqual([
       'How to read the bundle',
@@ -476,10 +540,10 @@ describe('HANDOFF.md and the page intents (HOF §3)', () => {
       'Size classes, viewports and adaptation',
       'State values',
       'References',
+      'Acceptance',
       'Pages and states',
     ]);
-    expect(handoff).toContain('references: not produced yet');
-    expect(handoff).not.toMatch(/^## Acceptance/m);
+    expect(handoff).not.toContain('not produced yet');
     expect(handoff).toContain('[Notes](pages/notes-list.md)');
     expect(handoff).toContain('`NOTES-DELETE-CONFIRM`');
   });
@@ -602,5 +666,131 @@ describe('flows.json (HOF §5)', () => {
       via: 'actions.1',
       kind: 'navigate',
     });
+  });
+});
+
+describe('references (HOF §6)', () => {
+  const withTablet = () => {
+    const files = editJson(notesModel(), 'design/studio.json', (j: Json) => {
+      j.viewports = { tablet: { width: 900, height: 1200 }, unused: { width: 500, height: 500 } };
+    });
+    return editJson(files, 'design/pages/notes/notes-list.json', (j: Json) => {
+      j.states[0].viewports = ['tablet'];
+    });
+  };
+
+  test('every state of the feature, in both themes, at the three viewports', () => {
+    const plan = referencePlan(load(notesModel()), 'notes');
+    const states = new Set(plan.map((r) => r.state));
+    expect([...states].sort()).toEqual(
+      [
+        'NOTES-DELETE-CONFIRM',
+        'NOTES-EMPTY',
+        'NOTES-ERROR',
+        'NOTES-LIST',
+        'NOTES-LOADING',
+        'NOTES-SELECTED',
+        'NOTES-SORT',
+        'NOTE-EDIT',
+        'NOTE-EDIT-ERROR',
+        'NOTE-EDIT-INVALID',
+        'NOTE-EDIT-LOADING',
+        'NOTE-EDIT-MENU',
+      ].sort(),
+    );
+    expect(plan).toHaveLength(states.size * 6);
+    const sizes = Object.fromEntries(plan.map((r) => [r.viewport, [r.width, r.height]]));
+    expect(sizes).toEqual({ '375': [375, 812], '768': [768, 1024], '1280': [1280, 800] });
+    expect(new Set(plan.map((r) => r.theme))).toEqual(new Set(['light', 'dark']));
+    // another feature's states are not in it
+    expect(referencePlan(load(notesModel()), 'settings').map((r) => r.state)).not.toContain(
+      'NOTES-LIST',
+    );
+  });
+
+  test('sorted by state, theme and viewport, as the manifest lists them', () => {
+    const plan = referencePlan(load(withTablet()), 'notes');
+    const key = (r: { state: string; theme: string; viewport: string }) => [
+      r.state,
+      r.theme,
+      r.viewport,
+    ];
+    const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+    const sorted = [...plan].sort((a, b) => {
+      const [x, y] = [key(a), key(b)];
+      return (
+        cmp(x[0] as string, y[0] as string) ||
+        cmp(x[1] as string, y[1] as string) ||
+        cmp(x[2] as string, y[2] as string)
+      );
+    });
+    expect(plan.map(key)).toEqual(sorted.map(key));
+    const manifest = JSON.parse(referenceManifest(plan));
+    expect(manifest).toHaveLength(plan.length);
+    expect(manifest[0]).toEqual({
+      state: 'NOTE-EDIT',
+      theme: 'dark',
+      viewport: '1280',
+      width: 1280,
+      height: 800,
+    });
+    expect(Object.keys(manifest[0])).toEqual(['state', 'theme', 'viewport', 'width', 'height']);
+  });
+
+  test('a state adds the extra viewports it lists, and only those', () => {
+    const plan = referencePlan(load(withTablet()), 'notes');
+    const tablet = plan.filter((r) => r.viewport === 'tablet');
+    expect(tablet.map((r) => `${r.state}.${r.theme}`)).toEqual([
+      'NOTES-LIST.dark',
+      'NOTES-LIST.light',
+    ]);
+    expect(tablet.every((r) => r.width === 900 && r.height === 1200)).toBe(true);
+    expect(plan.some((r) => r.viewport === 'unused')).toBe(false);
+  });
+
+  test('the bundle lists them: the manifest, the contact sheet, and links in HANDOFF.md', () => {
+    const text = textOf(withTablet());
+    const manifest = JSON.parse(text['reference/manifest.json'] as string) as {
+      state: string;
+      theme: string;
+      viewport: string;
+    }[];
+    expect(manifest.length).toBe(12 * 6 + 2);
+    const sheet = text['reference/index.html'] as string;
+    expect(sheet).toContain('<html lang="en">');
+    expect(sheet).toContain('<img src="NOTES-LIST.light.tablet.png"');
+    expect(sheet).toContain('<a href="NOTE-EDIT.dark.1280.html">');
+    expect(sheet).toContain('NOTES-DELETE-CONFIRM <small>Delete confirmation</small>');
+    const handoff = text['HANDOFF.md'] as string;
+    expect(handoff).toContain('[light tablet](reference/NOTES-LIST.light.tablet.png)');
+    expect(handoff).toContain('`tablet` 900 by 1200');
+    // an extra viewport is drawn only for the state that lists it
+    expect(handoff).not.toContain('NOTES-EMPTY.light.tablet');
+  });
+
+  test('HANDOFF.md states the capture conditions, a snippet for each platform and the compare command', () => {
+    const handoff = textOf(notesModel())['HANDOFF.md'] as string;
+    for (const needle of [
+      'the viewport only, scrolled to the top, with no device frame',
+      'the device scale factor is 2',
+      'in the locale `en`',
+      '2026-01-01T12:00:00Z',
+      'anchored to the viewport',
+      'tester.view.devicePixelRatio = 2',
+      'toImage(pixelRatio: 2)',
+      'FontLoader',
+      'ImageRenderer',
+      'renderer.scale = 2',
+      'deviceScaleFactor: 2',
+      "animations: 'disabled'",
+      'studio compare <bundle> <shots>',
+      `at most ${COMPARE_DEFAULT_MAX_DIFF} percent`,
+      '`<shots>/compare/<STATE>.<theme>.<viewport id>.diff.png`',
+    ]) {
+      expect(handoff, needle).toContain(needle);
+    }
+    // the section order of the spec: references, then the acceptance, then the pages
+    expect(handoff.indexOf('## References')).toBeLessThan(handoff.indexOf('## Acceptance'));
+    expect(handoff.indexOf('## Acceptance')).toBeLessThan(handoff.indexOf('## Pages and states'));
   });
 });

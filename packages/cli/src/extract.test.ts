@@ -22,6 +22,7 @@ import {
 } from '@studio/core';
 import { afterEach, describe, expect, test } from 'vitest';
 import { type Critic, main } from './index.js';
+import { noBrowserReferences } from './test-support.js';
 
 const TREE = fileURLToPath(new URL('../../core/fixtures/extract', import.meta.url));
 const HERDR = fileURLToPath(
@@ -36,6 +37,7 @@ afterEach(() => {
 const NO_BROWSER: Critic = {
   runRenderChecks: async () => [],
   renderPictures: async () => ({ written: [], findings: [] }),
+  renderReferences: noBrowserReferences,
 };
 
 async function run(cwd: string, ...argv: string[]) {

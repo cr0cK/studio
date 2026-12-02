@@ -1,7 +1,14 @@
 import type { Model, PageEntry } from '../model.js';
 import { own } from '../own.js';
 import { SIZE_CLASSES } from '../schema/common.js';
+import { FLUTTER_CAPTURE, SWIFT_CAPTURE, WEB_CAPTURE } from './capture.js';
 import { type Closure, pageClosure } from './closure.js';
+import {
+  COMPARE_DEFAULT_MAX_DIFF,
+  type Reference,
+  referenceName,
+  STANDARD_VIEWPORTS,
+} from './references.js';
 
 /** One measure of the renderer, per size class (`@studio/renderer-web`'s `shellMeasures`). */
 export interface MeasureRow {
@@ -11,12 +18,12 @@ export interface MeasureRow {
   expanded: string;
 }
 
-/** A font the type roles use, with its file in the bundle, if the model has one. */
+/** A font the type roles use, with its file in the bundle. */
 export interface FontUse {
   family: string;
   weight: number;
   /** Bundle path, such as `tokens/fonts/Inter/Inter-Regular.ttf`. */
-  file?: string | undefined;
+  file: string;
 }
 
 export interface HandoffInput {
@@ -25,6 +32,8 @@ export interface HandoffInput {
   closure: Closure;
   measures: readonly MeasureRow[];
   fonts: readonly FontUse[];
+  /** Every reference of the bundle (HOF §6). */
+  references: readonly Reference[];
 }
 
 const cell = (text: string): string => text.replaceAll('|', '\\|').replaceAll('\n', ' ');
@@ -196,15 +205,15 @@ const LAYER_HINTS: Record<string, [string, string, string]> = {
   tooltip: ['`Tooltip`', '`help`, an accessibility hint', '`title`, `aria-describedby`'],
 };
 
-const VIEWPORTS: [string, number, number][] = [
-  ['375', 375, 812],
-  ['768', 768, 1024],
-  ['1280', 1280, 800],
-];
+const VIEWPORTS: [string, number, number][] = STANDARD_VIEWPORTS.map((v) => [
+  v.id,
+  v.width,
+  v.height,
+]);
 
 /** `HANDOFF.md` (HOF §3). */
 export function handoffMarkdown(input: HandoffInput): string {
-  const { model, feature, closure, measures, fonts } = input;
+  const { model, feature, closure, measures, fonts, references } = input;
   const product = model.studio?.product ?? '';
   const minTarget = model.studio?.minTarget ?? 44;
   const more = model.studio?.copy.more ?? 'More';
@@ -368,11 +377,7 @@ export function handoffMarkdown(input: HandoffInput): string {
     add(
       table(
         ['Font family', 'Weight', 'File in the bundle'],
-        fonts.map((f) => [
-          f.family,
-          String(f.weight),
-          f.file === undefined ? 'none: use the closest font the platform has' : code(f.file),
-        ]),
+        fonts.map((f) => [f.family, String(f.weight), code(f.file)]),
       ),
       '',
     );
@@ -434,15 +439,78 @@ export function handoffMarkdown(input: HandoffInput): string {
     '',
     '## References',
     '',
-    'references: not produced yet',
-    '',
+    ...referencesSection(model, references),
     '## Pages and states',
     '',
   );
+  const byState = new Map<string, Reference[]>();
+  for (const r of references) byState.set(r.state, [...(byState.get(r.state) ?? []), r]);
   for (const entry of closure.pages) {
     add(`### [${entry.page.title}](pages/${entry.id}.md)`, '');
-    for (const state of entry.page.states) add(`- ${code(state.id)}: ${state.label}`);
+    for (const state of entry.page.states) {
+      const links = [...(byState.get(state.id) ?? [])]
+        .sort((a, b) => (a.theme === b.theme ? a.width - b.width : a.theme === 'light' ? -1 : 1))
+        .map((r) => `[${r.theme} ${r.viewport}](reference/${referenceName(r)}.png)`);
+      add(`- ${code(state.id)}: ${state.label}. References: ${links.join(', ')}`);
+    }
     add('');
   }
   return `${out.join('\n').trimEnd()}\n`;
+}
+
+// ---- references and the acceptance ------------------------------------------------------------
+
+/** The `## References` section of `HANDOFF.md` (HOF §3, §6, §7). */
+function referencesSection(model: Model, references: readonly Reference[]): string[] {
+  const locale = model.studio?.locale ?? 'en';
+  const extra = Object.entries(model.studio?.viewports ?? {});
+  const ids = [...new Set(references.map((r) => r.viewport))];
+  const sizes = ids.map((id) => {
+    const r = references.find((x) => x.viewport === id) as Reference;
+    return `${code(id)} ${r.width} by ${r.height}`;
+  });
+  return [
+    `\`reference/\` holds every state of the feature, in both themes, at ${sizes.join(', ')}${extra.length > 0 ? ' (the last ones are extra viewports of the model)' : ''}: \`<STATE>.<theme>.<viewport id>.html\` and \`.png\`, \`manifest.json\`, the list of every reference \`{ state, theme, viewport, width, height }\`, and \`index.html\`, a contact sheet.`,
+    '',
+    'The reference HTML is self-contained: it embeds its CSS, its icons and its fonts. Open it to read a measure, and where it and a measure of this file differ, the reference HTML is right. The PNG is what the HTML draws.',
+    '',
+    '### Capture conditions',
+    '',
+    `Each reference is the viewport only, scrolled to the top, with no device frame. The size is the one of the manifest, in logical pixels; the device scale factor is 2, so a PNG is twice as wide and as high. A state is drawn with the fixtures it names, with animations, transitions and the caret off, in the locale ${code(locale)} (\`model.json\`), with the clock fixed at 2026-01-01T12:00:00Z: a screen that shows the current date or time shows that instant. A layer (a dialog, a sheet, a menu) is anchored to the viewport, not to the page.`,
+    '',
+    'A width is in logical pixels: CSS pixels on the web, logical pixels in Flutter, points in SwiftUI.',
+    '',
+    '## Acceptance',
+    '',
+    'The implementation is accepted when its screenshots match the references. Each platform captures the conditions above as follows.',
+    '',
+    "**Flutter.** A widget test wraps the page in a `RepaintBoundary`, sets `tester.view.physicalSize` to the logical size times 2 and `tester.view.devicePixelRatio` to 2 (reset with `addTearDown`), loads the bundled fonts with `FontLoader` before pumping (or the test font is drawn), then, inside `tester.runAsync`, calls `toImage(pixelRatio: 2)` and `toByteData(format: ImageByteFormat.png)`, writes the shot and asserts the image's physical size:",
+    '',
+    '```dart',
+    FLUTTER_CAPTURE,
+    '```',
+    '',
+    '**SwiftUI.** `ImageRenderer` at scale 2 on the page framed at the logical size, with the fonts of `tokens/fonts/` registered for the process (this snippet is not compiled by studio):',
+    '',
+    '```swift',
+    SWIFT_CAPTURE,
+    '```',
+    '',
+    '**Web.** Chromium through Playwright, with the same conditions:',
+    '',
+    '```js',
+    WEB_CAPTURE,
+    '```',
+    '',
+    `Capture each state of the pages you implemented, in both themes, at each viewport of the manifest, into one directory named \`<STATE>.<theme>.<viewport id>.png\`. Then run:`,
+    '',
+    '```',
+    'studio compare <bundle> <shots> [--states <ids>] [--themes <list>] [--viewports <ids>] [--max-diff <percent>] [--json]',
+    '```',
+    '',
+    `\`<bundle>\` is the directory that holds this file. \`compare\` flattens both images over opaque white, runs pixelmatch (threshold 0.1, anti-aliased pixels ignored) and passes a shot when at most ${COMPARE_DEFAULT_MAX_DIFF} percent of its pixels differ (\`--max-diff\` changes it). It prints one line per reference: the percent that differ and \`pass\`, \`fail\`, \`missing\` (no shot of that name) or \`size\` (a shot of another size, which means the device scale factor or the viewport is wrong). A failed shot writes \`<shots>/compare/<STATE>.<theme>.<viewport id>.diff.png\`: the differing pixels are red. \`--json\` prints \`{ results: [{ state, theme, viewport, ratio, outcome }], passed, failed }\`. The exit code is 0 when every selected reference passes, 1 when one does not, 2 when \`compare\` cannot run (an unknown state, theme or viewport, an empty selection, a reference missing from the bundle).`,
+    '',
+    'The feature is done when `studio compare` passes on every state of every page, in both themes, at every viewport. Fix the code, never the shot or the threshold.',
+    '',
+  ];
 }

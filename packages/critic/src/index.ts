@@ -8,3 +8,9 @@ export {
   planPictures,
   renderPictures,
 } from './pictures.js';
+export {
+  type ReferenceFile,
+  type ReferenceOptions,
+  type ReferenceResult,
+  renderReferences,
+} from './references.js';

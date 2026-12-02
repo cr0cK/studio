@@ -1,6 +1,7 @@
 import { layoutPage, loadModel, type Model, type PageEntry, withStressSet } from '@studio/core';
 import { describeThrown, type KitMap, renderDocument } from '@studio/renderer-web';
 import { loadKit } from './bundle.js';
+import { installDeterminism } from './determinism.js';
 import type { WorkerRequest, WorkerResponse } from './protocol.js';
 
 /**
@@ -16,6 +17,7 @@ const send = (message: WorkerResponse) => process.send?.(message);
 
 async function handle(message: WorkerRequest): Promise<void> {
   if (message.type === 'init') {
+    if (message.deterministic) installDeterminism();
     const loaded = loadModel(message.files);
     model = loaded.model;
     fonts = message.fonts;
@@ -55,6 +57,7 @@ async function handle(message: WorkerRequest): Promise<void> {
     fonts,
     withLayout: message.withLayout,
     ...(message.frame ? { frame: true } : {}),
+    ...(message.reference ? { reference: true } : {}),
     href: (stateId) => hrefs[stateId],
   });
   send({ type: 'rendered', id: message.id, ...out });

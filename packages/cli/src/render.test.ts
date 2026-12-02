@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { BrowserUnavailable, type RenderChecksOptions } from '@studio/critic';
 import { afterEach, describe, expect, test } from 'vitest';
 import { type Critic, main } from './index.js';
+import { noBrowserReferences } from './test-support.js';
 
 const FIXTURE = fileURLToPath(new URL('../../core/fixtures/notes/design', import.meta.url));
 const BIN = fileURLToPath(new URL('../dist/bin.js', import.meta.url));
@@ -62,6 +63,7 @@ function recorder(calls: Call[]): Critic {
       return [];
     },
     renderPictures: async () => ({ written: [], findings: [] }),
+    renderReferences: noBrowserReferences,
   };
 }
 
@@ -158,6 +160,7 @@ describe('studio check draws what the stage says', () => {
         );
       },
       renderPictures: async () => ({ written: [], findings: [] }),
+      renderReferences: noBrowserReferences,
     };
     const result = await run(project(), critic, 'check');
     expect(result.code).toBe(2);

@@ -19,9 +19,11 @@ import { BrowserUnavailable } from '@studio/critic';
 import { afterEach, describe, expect, test } from 'vitest';
 import { safeEntryPath } from './design-dir.js';
 import { type Critic, type Io, main } from './index.js';
+import { addDemoFonts, noBrowserReferences } from './test-support.js';
 
 const FIXTURE = fileURLToPath(new URL('../../core/fixtures/notes/design', import.meta.url));
 const DIST = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+const SUPPORT = fileURLToPath(new URL('../dist/test-support.js', import.meta.url));
 const made: string[] = [];
 
 afterEach(() => {
@@ -31,6 +33,7 @@ afterEach(() => {
 const NO_BROWSER: Critic = {
   runRenderChecks: async () => [],
   renderPictures: async () => ({ written: [], findings: [] }),
+  renderReferences: noBrowserReferences,
 };
 
 const git = (cwd: string, ...args: string[]) =>
@@ -41,6 +44,7 @@ function project(): string {
   const dir = mkdtempSync(join(tmpdir(), 'studio-xp-'));
   made.push(dir);
   cpSync(FIXTURE, join(dir, 'design'), { recursive: true });
+  addDemoFonts(join(dir, 'design'));
   writeFileSync(join(dir, 'design', '.gitignore'), '/.render/\n/.export/\n');
   git(dir, 'init', '-q');
   git(dir, 'config', 'user.email', 'a@b.c');
@@ -108,7 +112,11 @@ describe('studio export', () => {
     expect(files).toContain('HANDOFF.md');
     expect(files).toContain('flows.json');
     expect(files).toContain('pages/notes-list.md');
-    expect(files.some((f) => f.startsWith('reference'))).toBe(false);
+    // the references of every state, in both themes, and their manifest and contact sheet
+    expect(files).toContain('reference/manifest.json');
+    expect(files).toContain('reference/index.html');
+    expect(files).toContain('reference/NOTES-LIST.light.375.png');
+    expect(files).toContain('reference/NOTES-DELETE-CONFIRM.dark.1280.html');
     const bundle = JSON.parse(readFileSync(join(dest, 'bundle.json'), 'utf8'));
     expect(bundle).toEqual({
       format: 1,
@@ -173,6 +181,7 @@ describe('studio export', () => {
     const dir = mkdtempSync(join(tmpdir(), 'studio-xp-'));
     made.push(dir);
     cpSync(FIXTURE, join(dir, 'design'), { recursive: true });
+    addDemoFonts(join(dir, 'design'));
     git(dir, 'init', '-q');
     expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
     const bundle = JSON.parse(readFileSync(join(dir, 'out', 'bundle.json'), 'utf8'));
@@ -215,11 +224,13 @@ describe('studio export', () => {
     const temps = readdirSync(tmpdir()).filter((n) => n.startsWith('studio-export-'));
     const script = `
       import { main } from ${JSON.stringify(DIST)};
+      import { noBrowserReferences } from ${JSON.stringify(SUPPORT)};
       await main(['export', 'notes', '--commit', 'HEAD', '--out', 'out'], {
         cwd: ${JSON.stringify(dir)},
         critic: {
           runRenderChecks: async () => { process.kill(process.pid, 'SIGINT'); await new Promise((r) => setTimeout(r, 20000)); return []; },
           renderPictures: async () => ({ written: [], findings: [] }),
+          renderReferences: noBrowserReferences,
         },
         stdout: () => {},
         stderr: () => {},
@@ -273,6 +284,70 @@ describe('studio export refuses', () => {
     expect(code).toBe(2);
     expect(err).toContain('stage layout');
     expect(existsSync(join(dir, 'out'))).toBe(false);
+  });
+
+  test('a font the type roles need and the model lacks: exit 1, an asset error, nothing written', async () => {
+    const dir = project();
+    const before = await previous(dir);
+    edit(dir, 'design/tokens/type.json', (j) => {
+      j.type.family.sans.$extensions = { studio: { fontFiles: { 400: 'Sans-400.ttf' } } };
+    });
+    commit(dir);
+    const { code, out, err } = await run(dir, ['export', 'notes', '--out', 'out']);
+    expect(code).toBe(1);
+    expect(out).toContain('asset');
+    expect(out).toContain('the weight 700 of the family Inter');
+    expect(err).toContain('nothing was exported');
+    expect(tree(join(dir, 'out'))).toEqual(before);
+  });
+
+  test('a reference that does not check: exit 1, the findings, and the previous bundle intact', async () => {
+    const dir = project();
+    const before = await previous(dir);
+    edit(dir, 'design/pages/notes/notes-list.json', (j) => {
+      j.title = 'Second';
+    });
+    const critic: Critic = {
+      ...NO_BROWSER,
+      renderReferences: async () => ({
+        references: [],
+        findings: [
+          {
+            check: 'touch-target',
+            severity: 'error',
+            file: 'design/layout/app.json',
+            page: 'notes-list',
+            state: 'NOTES-LIST',
+            width: 768,
+            viewport: '768',
+            theme: 'light',
+            message: 'too small',
+          },
+        ],
+      }),
+    };
+    const { code, out, err } = await run(dir, ['export', 'notes', '--out', 'out'], { critic });
+    expect(code).toBe(1);
+    expect(out).toContain('touch-target');
+    expect(out).toContain('too small');
+    expect(err).toContain('references of notes do not check; nothing was exported');
+    expect(tree(join(dir, 'out'))).toEqual(before);
+    expect(leftovers(dir)).toEqual([]);
+  });
+
+  test('a browser that cannot start: exit 2, nothing written', async () => {
+    const dir = project();
+    const critic: Critic = {
+      ...NO_BROWSER,
+      renderReferences: async () => {
+        throw new BrowserUnavailable('cannot start Chromium');
+      },
+    };
+    const { code, err } = await run(dir, ['export', 'notes', '--out', 'out'], { critic });
+    expect(code).toBe(2);
+    expect(err).toContain('cannot start Chromium');
+    expect(existsSync(join(dir, 'out'))).toBe(false);
+    expect(leftovers(dir)).toEqual([]);
   });
 
   test('a check error: exit 1, the findings, and the previous bundle intact', async () => {
@@ -592,7 +667,6 @@ describe('what the export must not touch', () => {
     expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
     expect(JSON.parse(readFileSync(join(dir, 'out', 'bundle.json'), 'utf8')).dirty).toBe(false);
     writeFileSync(join(dir, 'design', '.gitignore'), '/.render/\n/.export/\n/fonts/\n');
-    mkdirSync(join(dir, 'design', 'fonts'));
     writeFileSync(join(dir, 'design', 'fonts', 'x.ttf'), 'x');
     commit(dir);
     expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
@@ -633,9 +707,10 @@ describe('the atomic publication', () => {
     });
     const script = `
       import { main } from ${JSON.stringify(DIST)};
+      import { noBrowserReferences } from ${JSON.stringify(SUPPORT)};
       await main(['export', 'notes', '--out', 'out'], {
         cwd: ${JSON.stringify(dir)},
-        critic: { runRenderChecks: async () => [], renderPictures: async () => ({ written: [], findings: [] }) },
+        critic: { runRenderChecks: async () => [], renderPictures: async () => ({ written: [], findings: [] }), renderReferences: noBrowserReferences },
         stdout: () => {},
         stderr: () => {},
         exportHooks: { betweenRenames: () => process.kill(process.pid, 'SIGKILL') },
@@ -724,6 +799,7 @@ describe('the paths of a commit tree', () => {
     made.push(repo);
     mkdirSync(join(repo, 'design'));
     cpSync(FIXTURE, join(repo, 'design', 'design'), { recursive: true });
+    addDemoFonts(join(repo, 'design', 'design'));
     git(repo, 'init', '-q');
     git(repo, 'config', 'user.email', 'a@b.c');
     git(repo, 'config', 'user.name', 'a');

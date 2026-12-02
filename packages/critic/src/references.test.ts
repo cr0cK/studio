@@ -1,0 +1,396 @@
+import { type PlannedReference, referencePlan } from '@studio/core';
+import { chromium } from 'playwright';
+import { afterEach, describe, expect, test } from 'vitest';
+import { renderReferences } from './references.js';
+import { demoFonts, errorIds, fontedFiles, load, renderChecks, replaceIn } from './test-support.js';
+import { KitWorker } from './worker-client.js';
+
+const TIMEOUT = 180_000;
+
+const workers: KitWorker[] = [];
+afterEach(() => {
+  for (const w of workers.splice(0)) w.close();
+});
+
+/** The references of some states of the demo's `notes` feature. */
+async function references(
+  files: Record<string, string>,
+  states: string[],
+  filter: (r: PlannedReference) => boolean = () => true,
+  fonts: Record<string, string> = demoFonts(),
+) {
+  const model = load(files);
+  const plan = referencePlan(model, 'notes').filter((r) => states.includes(r.state) && filter(r));
+  expect(plan.length).toBeGreaterThan(0);
+  const result = await renderReferences({
+    model,
+    files,
+    fonts,
+    plan,
+    withLayout: true,
+    renderTimeoutMs: 60_000,
+  });
+  return { ...result, plan };
+}
+
+/** The size a PNG header claims. */
+const pngSize = (png: Buffer) => ({ width: png.readUInt32BE(16), height: png.readUInt32BE(20) });
+
+describe('references (HOF §6)', () => {
+  test(
+    'each reference is the viewport at scale factor 2, with a document that stands alone',
+    async () => {
+      const {
+        references: out,
+        findings,
+        plan,
+      } = await references(fontedFiles(), ['NOTES-LIST', 'NOTES-DELETE-CONFIRM']);
+      // a dialog over a scrim leaves axe's contrast "incomplete": a warning, never an error
+      expect(findings.filter((f) => f.severity === 'error')).toEqual([]);
+      expect(out.map((r) => r.name).sort()).toEqual(
+        plan.map((r) => `${r.state}.${r.theme}.${r.viewport}`).sort(),
+      );
+      for (const r of out) {
+        const ref = plan.find((p) => `${p.state}.${p.theme}.${p.viewport}` === r.name);
+        expect(pngSize(r.png), r.name).toEqual({
+          width: (ref?.width ?? 0) * 2,
+          height: (ref?.height ?? 0) * 2,
+        });
+        // self-contained: nothing is loaded from the network, nothing runs
+        // (the SVG namespace is a name, not an address that is fetched)
+        expect(r.html.replaceAll('xmlns="http://www.w3.org/2000/svg"', '')).not.toMatch(
+          /https?:\/\//,
+        );
+        expect(r.html).not.toContain('<script');
+        expect(r.html).not.toMatch(/url\((?!data:)/);
+        expect(r.html).toContain('<html lang="en"');
+        expect(r.html).toContain('@font-face');
+      }
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'a document loads with the network disabled and its fonts applied',
+    async () => {
+      const { references: out } = await references(
+        fontedFiles(),
+        ['NOTES-LIST'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      const html = out[0]?.html as string;
+      const browser = await chromium.launch();
+      try {
+        const context = await browser.newContext({ offline: true });
+        const requests: string[] = [];
+        await context.route('**/*', (route) => {
+          requests.push(route.request().url());
+          return route.abort();
+        });
+        const page = await context.newPage();
+        await page.setContent(html, { waitUntil: 'load' });
+        await page.evaluate(() => document.fonts.ready.then(() => true));
+        expect(requests.filter((u) => !u.startsWith('data:'))).toEqual([]);
+        const faces = await page.evaluate(() =>
+          [...document.fonts].map((f) => `${f.family}/${f.weight}/${f.status}`).sort(),
+        );
+        // the weights the type roles use, no more; the ones the page draws with are loaded
+        expect(faces).toEqual([
+          'Inter/400/loaded',
+          'Inter/700/loaded',
+          'JetBrains Mono/400/unloaded',
+        ]);
+        // the text is drawn with an embedded font, not a system one
+        const cdp = await context.newCDPSession(page);
+        await cdp.send('DOM.enable');
+        await cdp.send('CSS.enable');
+        const { root } = await cdp.send('DOM.getDocument');
+        const { nodeId } = await cdp.send('DOM.querySelector', {
+          nodeId: root.nodeId,
+          selector: '.list-item__title',
+        });
+        const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
+        expect(fonts.length).toBeGreaterThan(0);
+        expect(fonts.every((f) => f.isCustomFont)).toBe(true);
+      } finally {
+        await browser.close();
+      }
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'a layer is anchored to the viewport: the sheet is on screen, over a page that scrolls',
+    async () => {
+      const { references: out } = await references(
+        fontedFiles(),
+        ['NOTES-DELETE-CONFIRM'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      const browser = await chromium.launch();
+      try {
+        const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+        await page.setContent(out[0]?.html as string, { waitUntil: 'load' });
+        const box = await page.evaluate(() => {
+          const r = document.querySelector('[role="dialog"]')?.getBoundingClientRect();
+          return r ? { top: r.top, bottom: r.bottom } : undefined;
+        });
+        expect(box).toBeDefined();
+        expect(box?.top).toBeGreaterThan(0);
+        expect(box?.bottom).toBeLessThanOrEqual(812);
+      } finally {
+        await browser.close();
+      }
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'two runs give the same documents',
+    async () => {
+      const filter = (r: PlannedReference) => r.theme === 'light' && r.viewport !== '768';
+      const a = await references(fontedFiles(), ['NOTES-LIST'], filter);
+      const b = await references(fontedFiles(), ['NOTES-LIST'], filter);
+      expect(a.references.map((r) => r.html)).toEqual(b.references.map((r) => r.html));
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'a state whose render check fails only at 768 fails, though `studio check` passes it',
+    async () => {
+      // 768 is no width of FND's checks (600 and 839 are): a rule that bites at exactly 768 hides from them.
+      const files = fontedFiles((f) => {
+        f['design/kit/web/IconButton.css'] +=
+          `\n@media (width: 768px) { .icon-button { width: 12px; height: 12px; min-width: 0; min-height: 0; padding: 0; } }\n`;
+      });
+      const checked = await renderChecks(files, { pages: ['notes-list'], fonts: demoFonts() });
+      expect(errorIds(checked)).toEqual([]);
+      const { findings } = await references(files, ['NOTES-LIST']);
+      const errors = findings.filter((f) => f.severity === 'error');
+      expect(errors.length).toBeGreaterThan(0);
+      expect(errors.every((f) => f.viewport === '768' || f.message.includes('768'))).toBe(true);
+      expect(errors.map((f) => f.check)).toContain('touch-target');
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'a kit component that throws is a render error',
+    async () => {
+      const files = fontedFiles((f) => {
+        replaceIn(
+          f,
+          'design/kit/web/Status.tsx',
+          'export default function Status({ variant, props }: KitProps) {',
+          'export default function Status({ variant, props }: KitProps) {\n  throw new Error("boom");',
+        );
+      });
+      const { findings } = await references(
+        files,
+        ['NOTES-ERROR'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      expect(
+        findings.some(
+          (f) => f.check === 'render' && f.severity === 'error' && f.message.includes('boom'),
+        ),
+      ).toBe(true);
+    },
+    TIMEOUT,
+  );
+});
+
+describe('the render worker of an export (HOF §1)', () => {
+  const stamp = `
+import type { KitProps } from './types';
+export default function Status({ props }: KitProps) {
+  const bytes = new Uint8Array(4);
+  crypto.getRandomValues(bytes);
+  const parts = [
+    new Date().toISOString(),
+    String(Date.now()),
+    new Date(2026, 0, 1, 12).toString(),
+    new Intl.DateTimeFormat('en', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' }).format(),
+    Intl.DateTimeFormat('en', { timeZone: 'UTC', hour: 'numeric' }).format(),
+    String(Math.random()),
+    crypto.randomUUID(),
+    Array.from(bytes).join(','),
+    new Intl.DateTimeFormat().resolvedOptions().locale,
+  ];
+  return <span data-stamp={parts.join('|')}>{String(props.label)}</span>;
+}
+`;
+  const stampOf = async (deterministic: boolean, tz?: string, lang?: string) => {
+    const files = fontedFiles((f) => {
+      f['design/kit/web/Status.tsx'] = stamp;
+    });
+    const model = load(files);
+    const previous = process.env.TZ;
+    const previousLang = process.env.LC_ALL;
+    if (tz) process.env.TZ = tz;
+    if (lang) process.env.LC_ALL = lang;
+    try {
+      const worker = new KitWorker(files, demoFonts(), 30_000, 60_000, deterministic);
+      workers.push(worker);
+      const page = model.pages.find((p) => p.id === 'notes-list');
+      const stateIndex = page?.page.states.findIndex((s) => s.id === 'NOTES-ERROR') ?? -1;
+      const { html } = await worker.render({
+        pageId: 'notes-list',
+        stateIndex,
+        viewport: { id: '375', width: 375, height: 812 },
+        theme: 'light',
+        withLayout: true,
+        hrefs: {},
+      });
+      return /data-stamp="([^"]*)"/.exec(html)?.[1]?.split('|') ?? [];
+    } finally {
+      if (tz) {
+        if (previous === undefined) delete process.env.TZ;
+        else process.env.TZ = previous;
+      }
+      if (lang) {
+        if (previousLang === undefined) delete process.env.LC_ALL;
+        else process.env.LC_ALL = previousLang;
+      }
+    }
+  };
+
+  test(
+    'the clock, the time zone and the randomness are fixed',
+    async () => {
+      const a = await stampOf(true, 'Asia/Tokyo');
+      const b = await stampOf(true, 'America/Los_Angeles', 'fr_FR.UTF-8');
+      // the host's locale does not reach the worker either
+      expect(a).toEqual(b);
+      expect(a[0]).toBe('2026-01-01T12:00:00.000Z');
+      expect(a[1]).toBe(String(Date.UTC(2026, 0, 1, 12)));
+      // TZ=UTC: the local time of a date made from fields is UTC
+      expect(a[2]).toContain('GMT+0000');
+      // `format()` without a date formats the fixed instant; with the call form too
+      expect(a[3]).toBe('1/1/26, 12:00 PM');
+      expect(a[4]).toBe('12 PM');
+      // generators seeded with 1: the same values in every worker
+      expect(a[5]).toMatch(/^0\.\d+$/);
+      expect(a[6]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(a[7]).toMatch(/^\d+(,\d+){3}$/);
+      // the default locale is the product's, whatever the host says
+      expect(a[8]).toBe('en-US');
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "without it the worker keeps the real clock and the caller's time zone",
+    async () => {
+      const a = await stampOf(false, 'Asia/Tokyo');
+      expect(a[0]).not.toBe('2026-01-01T12:00:00.000Z');
+      expect(a[2]).toContain('GMT+0900');
+    },
+    TIMEOUT,
+  );
+});
+
+describe('what a reference draws with', () => {
+  test(
+    'a font weight given by name still embeds its file',
+    async () => {
+      const files = fontedFiles((f) => {
+        f['design/tokens/type.json'] = (f['design/tokens/type.json'] as string).replaceAll(
+          '"$value": 700',
+          '"$value": "bold"',
+        );
+      });
+      const { references: out } = await references(
+        files,
+        ['NOTES-LIST'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      expect(out[0]?.html).toMatch(/@font-face\s*{[^}]*font-weight: 700/);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'a request to the network, even from a hover rule, is an error',
+    async () => {
+      const files = fontedFiles((f) => {
+        f['design/kit/web/Button.css'] +=
+          '\nbody { background-image: url(http://127.0.0.1:9/x.png); }\n.button:hover { background: url("//example.test/y.png"); }\n';
+      });
+      const { findings } = await references(
+        files,
+        ['NOTES-LIST'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      const messages = findings.filter((f) => f.severity === 'error').map((f) => f.message);
+      expect(messages.some((m) => m.includes('http://127.0.0.1:9/x.png'))).toBe(true);
+      expect(messages.some((m) => m.includes('//example.test/y.png'))).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'a font Chromium cannot load is an error, not a quiet fallback',
+    async () => {
+      const fonts = demoFonts();
+      // a real signature, then nothing: the file looks like a font to the bundle, and no state of
+      // the feature draws the code role it serves
+      fonts['Mono-400.ttf'] = (fonts['Mono-400.ttf'] as string).slice(0, 16);
+      const { findings } = await references(
+        fontedFiles(),
+        ['NOTES-LIST'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+        fonts,
+      );
+      expect(
+        findings.filter((f) => f.severity === 'error' && f.message.includes('could not be loaded')),
+      ).toHaveLength(1);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'a request the CSS scan cannot see is blocked and reported',
+    async () => {
+      const files = fontedFiles((f) => {
+        f['design/kit/web/Status.tsx'] = `import type { KitProps } from './types';
+export default function Status({ props }: KitProps) {
+  return <img alt={String(props.label)} src="http://127.0.0.1:9/a.png" width="16" height="16" />;
+}
+`;
+      });
+      const { findings } = await references(
+        files,
+        ['NOTES-ERROR'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      expect(
+        findings.some(
+          (f) =>
+            f.severity === 'error' &&
+            f.message.includes('asks the network for http://127.0.0.1:9/a.png'),
+        ),
+      ).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'page copy that looks like a CSS address is not a network reference',
+    async () => {
+      const files = fontedFiles((f) => {
+        f['design/pages/notes/notes-list.json'] = (
+          f['design/pages/notes/notes-list.json'] as string
+        ).replace('"title": "Notes"', '"title": "Copy url(https://example.test/x)"');
+      });
+      const { findings } = await references(
+        files,
+        ['NOTES-LIST'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      expect(findings.filter((f) => f.message.includes('network'))).toEqual([]);
+    },
+    TIMEOUT,
+  );
+});
