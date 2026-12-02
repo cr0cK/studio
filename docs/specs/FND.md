@@ -346,7 +346,9 @@ where the code goes.
   after `document.fonts.ready`.
 - Each element it draws carries `data-studio-page`, `data-studio-state`, `data-studio-node`,
   and, when they apply, `data-studio-component`, `data-studio-variant`, `data-studio-entity`,
-  and `data-studio-record` (the record id, inside an `Entity` or a `Collection` item).
+  and `data-studio-record` (the record id, inside an `Entity` or a `Collection` item), and
+  `data-studio-type`, the node's type. `data-studio-variant` holds the node's variant as
+  `axis=value` pairs in the contract's axis order, joined by `;`.
 - The output is semantic HTML: landmarks from the layout zones, `button` and `a` for actions,
   labeled fields, headings from `Section` depth; an overlay's title is an `h2`, and the
   `Section`s inside an overlay start at `h3`.
@@ -677,7 +679,7 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
   and the healthy siblings render. Fallback: render each kit instance on its own and assemble
   the page from the pieces, keeping the same findings.
 - **Scope**: §3, the render checks of §4.2, `studio render`, `render --all` and its contact
-  sheet, `studio impact`, `studio check --changed`, `packages/critic`; the CI installs Chromium
+  sheet, `studio impact`, `studio check --changed` and `--quick`, `packages/critic`; the CI installs Chromium
   (`pnpm --filter @studio/critic exec playwright install --with-deps chromium`) before `pnpm check`, and the browser tests
   get a 60 s timeout.
 - **Acceptance**: the demo model renders with zero error finding at every width, viewport and
