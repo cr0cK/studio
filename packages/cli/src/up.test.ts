@@ -14,9 +14,9 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readDesignFiles } from '@studio/server';
 import { afterEach, describe, expect, test } from 'vitest';
 import { BIN, ports } from './bridge-support.js';
-import { readDesignFiles } from './design-dir.js';
 import { type Io, main } from './index.js';
 
 const FIXTURE = fileURLToPath(new URL('../../core/fixtures/notes/design', import.meta.url));

@@ -237,12 +237,23 @@ export function renderDocument(input: RenderInput): RenderOutput {
     .sort()
     .map((name) => input.model.files[`design/kit/web/${name}.css`] ?? '')
     .join('\n');
+  // The actual component can have fixed or absolute positioning, even when it is composed
+  // inline. Keep each overlay example in the flow, including a layer reached by adaptation.
+  const inlineLayers = entry.id.startsWith('@kit:')
+    ? [...used]
+        .filter((name) => model.kit[name]?.kit.layer)
+        .map(
+          (name) =>
+            `.studio-section [data-studio-component="${name}"] { position: relative !important; inset: auto !important; transform: none !important; }`,
+        )
+    : [];
   const css = [
     tokenCss(model, theme),
     `:root { --studio-min-target-px: ${model.studio?.minTarget ?? 44}px; }`,
-    fontFaceCss(model, input.fonts ?? {}),
+    fontFaceCss(model, input.fonts ?? {}, input.fontUrls),
     shellCss(model, sizeClass),
     kitCss,
+    ...inlineLayers,
     ...(input.reference === true ? [referenceCss(viewport.height)] : []),
   ]
     .join('\n')

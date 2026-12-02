@@ -144,6 +144,12 @@ importers:
       '@studio/core':
         specifier: workspace:*
         version: link:../core
+      '@studio/critic':
+        specifier: workspace:*
+        version: link:../critic
+      '@studio/renderer-web':
+        specifier: workspace:*
+        version: link:../renderer-web
 
 packages:
 

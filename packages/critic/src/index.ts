@@ -14,3 +14,4 @@ export {
   type ReferenceResult,
   renderReferences,
 } from './references.js';
+export { KitWorker, RenderError, type RenderJob } from './worker-client.js';

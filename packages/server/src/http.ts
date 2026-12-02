@@ -3,6 +3,7 @@ import { createReadStream, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { ApiError, type Bridge } from './bridge.js';
+import { type Canvas, fontPath } from './canvas.js';
 
 const MAX_BODY = 256 * 1024;
 /** The longest `studio inbox --wait` the server holds open. */
@@ -19,19 +20,38 @@ const TYPES: Record<string, string> = {
   '.map': 'application/json',
 };
 
+const FONT_TYPE: Record<string, string> = {
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+};
+
 const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'cache-control': 'no-store',
   'x-frame-options': 'DENY',
   'content-security-policy':
-    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
 } as const;
+
+const DRAW_HEADERS = {
+  'x-frame-options': 'SAMEORIGIN',
+  'content-security-policy':
+    "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:",
+};
+
+function drawingMessage(message: string): string {
+  const escaped = message.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  return `<!doctype html><meta charset="utf-8"><title>studio drawing</title><p>${escaped}</p>`;
+}
 
 export interface HttpOptions {
   port: number;
   token: string;
   bridge: Bridge;
+  canvas: Canvas;
   /** The built page; the server answers 503 where it is missing. */
   webDir: string | undefined;
 }
@@ -45,7 +65,7 @@ const sameToken = (given: string, token: string): boolean => {
 function send(
   res: ServerResponse,
   status: number,
-  body: string,
+  body: string | Buffer,
   type = 'text/plain; charset=utf-8',
   headers: Record<string, string | string[]> = {},
 ): void {
@@ -136,7 +156,17 @@ export function createHandler(o: HttpOptions) {
   const cookieName = `studio_${o.port}`;
   const hosts = new Set([`127.0.0.1:${o.port}`, `localhost:${o.port}`]);
   const origins = new Set([`http://127.0.0.1:${o.port}`, `http://localhost:${o.port}`]);
-  const { bridge } = o;
+  const { bridge, canvas } = o;
+
+  // Draw-specific headers apply to refusals and redirects as well as to rendered documents.
+  const sendDrawing = (res: ServerResponse, status: number, html: string) =>
+    send(
+      res,
+      status,
+      status === 200 ? html : drawingMessage(html),
+      'text/html; charset=utf-8',
+      DRAW_HEADERS,
+    );
 
   async function route(
     req: IncomingMessage,
@@ -146,6 +176,10 @@ export function createHandler(o: HttpOptions) {
   ): Promise<void> {
     const { pathname } = url;
     const method = req.method ?? 'GET';
+    if (pathname.startsWith('/draw/')) {
+      const { status, html } = await canvas.draw(url);
+      return sendDrawing(res, status, html);
+    }
     const isApi = pathname.startsWith('/api/') || pathname.startsWith('/agent/');
 
     if (pathname.startsWith('/agent/') && !agent) {
@@ -155,11 +189,25 @@ export function createHandler(o: HttpOptions) {
     }
     if (isApi) {
       const routes: Record<string, { method: 'GET' | 'POST'; run: () => Promise<void> | void }> = {
+        '/api/model': { method: 'GET', run: () => json(res, 200, canvas.snapshot()) },
+        [fontPath]: {
+          method: 'GET',
+          run: () => {
+            const path = url.searchParams.get('path') ?? '';
+            const data = canvas.font(path);
+            if (data === undefined) return send(res, 404, 'Font not found');
+            const type = FONT_TYPE[extname(path)] ?? 'application/octet-stream';
+            return send(res, 200, Buffer.from(data, 'base64'), type);
+          },
+        },
         '/api/state': {
           method: 'GET',
           run: async () => json(res, 200, await bridge.snapshot()),
         },
-        '/api/stream': { method: 'GET', run: () => stream(res, () => bridge.attachPage(res)) },
+        '/api/stream': {
+          method: 'GET',
+          run: () => stream(res, () => bridge.attachPage(res, () => canvas.initialError())),
+        },
         '/api/chat': {
           method: 'POST',
           run: async () => json(res, 200, bridge.chat(await readJson(req))),
@@ -220,13 +268,17 @@ export function createHandler(o: HttpOptions) {
   }
 
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    let draw = req.url?.startsWith('/draw/') ?? false;
+    const reply = (status: number, body: string, type?: string, headers = {}) =>
+      send(res, status, body, type, draw ? { ...headers, ...DRAW_HEADERS } : headers);
     try {
       // 1. Host: only the studio's own names (a rebinding page reaches us under its own).
       if (!hosts.has((req.headers.host ?? '').toLowerCase())) {
-        return send(res, 403, 'Forbidden: unexpected Host\n');
+        return reply(403, 'Forbidden: unexpected Host\n');
       }
-      if (!req.url?.startsWith('/')) return send(res, 400, 'Bad request\n');
+      if (!req.url?.startsWith('/')) return reply(400, 'Bad request\n');
       const url = new URL(req.url, `http://127.0.0.1:${o.port}`);
+      draw ||= url.pathname.startsWith('/draw/');
       const method = req.method ?? 'GET';
 
       // 2. Who: the agent's bearer, or the browser's cookie.
@@ -236,16 +288,16 @@ export function createHandler(o: HttpOptions) {
       if (authorization !== undefined) {
         const given = /^Bearer (.+)$/.exec(authorization)?.[1];
         if (given === undefined || !sameToken(given, o.token)) {
-          return send(res, 401, UNAUTHORIZED, 'text/html; charset=utf-8');
+          return reply(401, UNAUTHORIZED, 'text/html; charset=utf-8');
         }
         agent = true;
       } else {
         const exchanged = url.searchParams.get('t');
         if (exchanged !== null && method === 'GET') {
           if (!sameToken(exchanged, o.token))
-            return send(res, 401, UNAUTHORIZED, 'text/html; charset=utf-8');
+            return reply(401, UNAUTHORIZED, 'text/html; charset=utf-8');
           url.searchParams.delete('t');
-          return send(res, 302, '', 'text/plain; charset=utf-8', {
+          return reply(302, '', 'text/plain; charset=utf-8', {
             'set-cookie': `${cookieName}=${o.token}; HttpOnly; SameSite=Strict; Path=/`,
             location: `${url.pathname}${url.search}`,
           });
@@ -253,17 +305,25 @@ export function createHandler(o: HttpOptions) {
         const given = cookieOf(req, cookieName);
         owner = given !== undefined && sameToken(given, o.token);
       }
-      if (!agent && !owner) return send(res, 401, UNAUTHORIZED, 'text/html; charset=utf-8');
+      if (!agent && !owner) return reply(401, UNAUTHORIZED, 'text/html; charset=utf-8');
+
+      if (
+        (draw || url.pathname === '/api/model' || url.pathname === fontPath) &&
+        method !== 'GET'
+      ) {
+        res.setHeader('allow', 'GET');
+        return reply(405, 'Method not allowed\n');
+      }
 
       // 3. A state-changing request: a POST with a JSON body; from a browser, the studio's Origin.
       if (method !== 'GET' && method !== 'POST') {
         res.setHeader('allow', 'GET, POST');
-        return send(res, 405, 'Method not allowed\n');
+        return reply(405, 'Method not allowed\n');
       }
       if (method === 'POST' && !agent) {
         const origin = req.headers.origin;
         if (origin === undefined || !origins.has(origin)) {
-          return send(res, 403, 'Forbidden: unexpected Origin\n');
+          return reply(403, 'Forbidden: unexpected Origin\n');
         }
       }
       if (
@@ -278,6 +338,7 @@ export function createHandler(o: HttpOptions) {
       await route(req, res, url, agent);
     } catch (error) {
       if (res.headersSent) return void res.end();
+      if (draw) return sendDrawing(res, 500, 'The studio drawing failed');
       if (error instanceof ApiError) {
         return json(res, error.status, { error: { code: error.code, message: error.message } });
       }

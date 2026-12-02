@@ -1,3 +1,4 @@
+export { readDesignFiles, readFonts } from './design-files.js';
 export { ensureGitignore, GITIGNORE_LINES } from './gitignore.js';
 export { runInbox } from './inbox.js';
 export { acquireLock, isStudioProcess, type LockHandle, type LockResult } from './lock.js';

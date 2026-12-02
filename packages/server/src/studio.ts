@@ -5,6 +5,7 @@ import { createServer, type Server } from 'node:http';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { Bridge, type Mode } from './bridge.js';
+import { Canvas } from './canvas.js';
 import { createHandler } from './http.js';
 import { acquireLock, type LockHandle, type LockResult } from './lock.js';
 import {
@@ -185,6 +186,7 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
     ...(o.pingDelayMs === undefined ? {} : { pingDelayMs: o.pingDelayMs }),
     ...(o.pingTimeoutMs === undefined ? {} : { pingTimeoutMs: o.pingTimeoutMs }),
   });
+  const canvas = new Canvas(o.root, (event) => bridge.designChanged(event));
   let server: Server | undefined;
   let port = 0;
   let timers: NodeJS.Timeout[] = [];
@@ -194,6 +196,7 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
     closing ??= (async () => {
       for (const t of timers) clearInterval(t);
       timers = [];
+      canvas.close();
       bridge.close();
       if (server) {
         const closed = new Promise<void>((resolve) => server?.close(() => resolve()));
@@ -210,7 +213,7 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
     const range = o.ports ?? { first: PORT_FIRST, last: PORT_LAST };
     for (let candidate = range.first; candidate <= range.last && !server; candidate++) {
       const attempt = createServer(
-        createHandler({ port: candidate, token, bridge, webDir: o.webDir }),
+        createHandler({ port: candidate, token, bridge, canvas, webDir: o.webDir }),
       );
       if ((await listenOn(attempt, candidate)) === 'listening') {
         server = attempt;

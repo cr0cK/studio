@@ -16,10 +16,11 @@ export type WorkerRequest =
       /** The clock and the randomness are fixed before the kit loads (HOF §1). */
       deterministic: boolean;
     }
+  | { type: 'reload'; id: number; files: Record<string, string> }
   | {
       type: 'render';
       id: number;
-      /** A page id, or `@layout` for the layout's own page. */
+      /** A page id or a synthetic page id: `@layout`, `@kit:<Name>`, `@entity:<Name>`. */
       pageId: string;
       stateIndex: number;
       viewport: Viewport;
@@ -32,6 +33,7 @@ export type WorkerRequest =
       reference?: boolean | undefined;
       /** The file an action to a state leads to. */
       hrefs: Record<string, string>;
+      fontUrls?: Record<string, string>;
     };
 
 export type WorkerResponse =
@@ -43,5 +45,6 @@ export type WorkerResponse =
       failures: RenderFailure[];
       origins: Record<string, { file: string; pointer: string }>;
     }
+  | { type: 'reloaded'; id: number }
   | { type: 'error'; id: number; message: string }
   | { type: 'init-error'; message: string };

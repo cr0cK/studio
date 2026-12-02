@@ -250,11 +250,13 @@ describe('the bridge (LIV §4)', () => {
       agent: { state: 'waiting', mode: 'channel' },
     });
     await postJson(studio.port, '/agent/reply', agent(studio), { text: 'Hello' });
-    await page.wait((m) => (m.data as Snapshot).chat.length === 1);
+    await page.wait((m) => m.event === 'snapshot' && (m.data as Snapshot).chat.length === 1);
     const agentStream = await sse(studio.port, '/agent/stream', agent(studio));
-    await page.wait((m) => (m.data as Snapshot).agent.state === 'connected');
+    await page.wait(
+      (m) => m.event === 'snapshot' && (m.data as Snapshot).agent.state === 'connected',
+    );
     studio.agentEnded();
-    await page.wait((m) => (m.data as Snapshot).agent.state === 'ended');
+    await page.wait((m) => m.event === 'snapshot' && (m.data as Snapshot).agent.state === 'ended');
     // With the session ended chat is refused, the rest works.
     const chat = await postJson(studio.port, '/api/chat', owner(studio), { text: 'anyone?' });
     expect(chat.status).toBe(409);
