@@ -262,7 +262,14 @@ export function measure(args: MeasureArgs): RawFinding[] {
     const clamped =
       clamp !== undefined && clamp !== 'none' && el.scrollHeight > el.clientHeight + 1;
     // A reference clips its screen to the viewport on purpose (HOF §6): that is not cut text.
-    if (el.classList.contains('studio-screen') && !clippedX && !ellipsis && !clamped) continue;
+    if (
+      el.classList.contains('studio-screen') &&
+      !clippedX &&
+      !ellipsis &&
+      !clamped &&
+      Math.abs(el.clientHeight - window.innerHeight) <= 1
+    )
+      continue;
     if (!clippedX && !clippedY && !ellipsis && !clamped) continue;
     const comp = el.closest('[data-studio-component]');
     const name = comp?.getAttribute('data-studio-component');

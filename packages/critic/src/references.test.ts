@@ -324,7 +324,7 @@ describe('what a reference draws with', () => {
         (r) => r.theme === 'light' && r.viewport === '375',
       );
       const messages = findings.filter((f) => f.severity === 'error').map((f) => f.message);
-      expect(messages.some((m) => m.includes('url(http://127.0.0.1:9/x.png)'))).toBe(true);
+      expect(messages.some((m) => m.includes('http://127.0.0.1:9/x.png'))).toBe(true);
       expect(messages.some((m) => m.includes('//example.test/y.png'))).toBe(true);
     },
     TIMEOUT,
@@ -334,8 +334,9 @@ describe('what a reference draws with', () => {
     'a font Chromium cannot load is an error, not a quiet fallback',
     async () => {
       const fonts = demoFonts();
-      // a real signature, then nothing: the file looks like a font to the bundle
-      fonts['Sans-700.ttf'] = (fonts['Sans-700.ttf'] as string).slice(0, 16);
+      // a real signature, then nothing: the file looks like a font to the bundle, and no state of
+      // the feature draws the code role it serves
+      fonts['Mono-400.ttf'] = (fonts['Mono-400.ttf'] as string).slice(0, 16);
       const { findings } = await references(
         fontedFiles(),
         ['NOTES-LIST'],
@@ -345,6 +346,50 @@ describe('what a reference draws with', () => {
       expect(
         findings.filter((f) => f.severity === 'error' && f.message.includes('could not be loaded')),
       ).toHaveLength(1);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'a request the CSS scan cannot see is blocked and reported',
+    async () => {
+      const files = fontedFiles((f) => {
+        f['design/kit/web/Status.tsx'] = `import type { KitProps } from './types';
+export default function Status({ props }: KitProps) {
+  return <img alt={String(props.label)} src="http://127.0.0.1:9/a.png" width="16" height="16" />;
+}
+`;
+      });
+      const { findings } = await references(
+        files,
+        ['NOTES-ERROR'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      expect(
+        findings.some(
+          (f) =>
+            f.severity === 'error' &&
+            f.message.includes('asks the network for http://127.0.0.1:9/a.png'),
+        ),
+      ).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'page copy that looks like a CSS address is not a network reference',
+    async () => {
+      const files = fontedFiles((f) => {
+        f['design/pages/notes/notes-list.json'] = (
+          f['design/pages/notes/notes-list.json'] as string
+        ).replace('"title": "Notes"', '"title": "Copy url(https://example.test/x)"');
+      });
+      const { findings } = await references(
+        files,
+        ['NOTES-LIST'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      expect(findings.filter((f) => f.message.includes('network'))).toEqual([]);
     },
     TIMEOUT,
   );

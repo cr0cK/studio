@@ -6,8 +6,13 @@ import { type Context, type Job, measureArgsOf, mergeWidths, runAxe, toFinding }
 import { type MeasureArgs, measure, type RawFinding } from './measure.js';
 import { KitWorker } from './worker-client.js';
 
-/** An address that leaves the document: `url(http://…)`, `url(//…)` or an `@import` of one. */
-const EXTERNAL_URL = /(?:url\(\s*|@import\s+)["']?(?:https?:)?\/\/[^"')\s]+/gi;
+/**
+ * An address that leaves the document, in its CSS: any `http(s)://` (but the namespace of an
+ * inline SVG), or a `url(//…)` or `@import` of a scheme-relative one. Base64 has no `:`.
+ */
+const EXTERNAL_URL =
+  /https?:\/\/(?!www\.w3\.org\/)[^\s"')]+|(?:url\(\s*|@import\s+)["']?\/\/[^\s"')]+/gi;
+const STYLE = /<style[^>]*>([\s\S]*?)<\/style>/gi;
 
 export interface ReferenceOptions {
   model: Model;
@@ -203,11 +208,13 @@ export async function renderReferences(options: ReferenceOptions): Promise<Refer
       await runLanes(drawn, async ({ ref, html }) => {
         // A reference is self-contained: an address in its CSS, even one the capture never
         // requests (a hover rule), fails the export.
-        for (const [address] of html.matchAll(EXTERNAL_URL)) {
-          flag(
-            ref,
-            `the reference refers to the network (${address.trim()}): it must be self-contained`,
-          );
+        for (const [, css] of html.matchAll(STYLE)) {
+          for (const [address] of (css ?? '').matchAll(EXTERNAL_URL)) {
+            flag(
+              ref,
+              `the reference refers to the network (${address.trim()}): it must be self-contained`,
+            );
+          }
         }
         const png = await session.withPage(async (page) => {
           await page.route(/^https?:/i, (route) => {
@@ -217,11 +224,11 @@ export async function renderReferences(options: ReferenceOptions): Promise<Refer
           await page.setViewportSize({ width: ref.width, height: ref.height });
           await page.setContent(html, { waitUntil: 'load' });
           // A font Chromium cannot load (empty, truncated, not a font) would be drawn in a fallback.
-          const broken = await page.evaluate(() =>
-            document.fonts.ready.then(() =>
-              [...document.fonts].filter((f) => f.status === 'error').map((f) => f.family),
-            ),
-          );
+          // Every face is loaded, drawn or not: a role no state draws still ships its file.
+          const broken = await page.evaluate(async () => {
+            await Promise.all([...document.fonts].map((f) => f.load().catch(() => undefined)));
+            return [...document.fonts].filter((f) => f.status === 'error').map((f) => f.family);
+          });
           for (const family of broken) {
             flag(ref, `the font ${family} could not be loaded: the reference would use a fallback`);
           }

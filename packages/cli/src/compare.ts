@@ -256,14 +256,16 @@ export function runCompare(args: string[], io: Io): number {
 
     if (writes.length > 0 || stale.length > 0) {
       const dir = join(shots, 'compare');
+      let linked = false;
       try {
-        if (lstatSync(dir).isSymbolicLink()) throw new CannotCompare(`${dir} is a link`);
-      } catch (error) {
-        if (error instanceof CannotCompare) throw error;
+        linked = lstatSync(dir).isSymbolicLink();
+      } catch {
         // not there yet
       }
+      // Diffs are never written through a link; with none to write, a link is just left alone.
+      if (linked && writes.length > 0) throw new CannotCompare(`${dir} is a link`);
       try {
-        for (const name of stale) {
+        for (const name of linked ? [] : stale) {
           try {
             rmSync(join(dir, `${name}.diff.png`), { force: true });
           } catch {

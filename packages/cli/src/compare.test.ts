@@ -202,6 +202,18 @@ describe('studio compare', () => {
     expect((await compare(root, [bundle, shots])).code).toBe(0);
   });
 
+  test('a symlink where the diffs go does not fail a passing run, and is never written through', async () => {
+    const { root, bundle, shots } = setup([LIST]);
+    const elsewhere = join(root, 'elsewhere');
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, join(shots, 'compare'));
+    writeFileSync(shotPath(shots, 'LIST.light.375'), image(20, 10, WHITE, [[2, 2, 6, 4, BLUE]]));
+    expect((await compare(root, [bundle, shots])).code).toBe(0);
+    writeFileSync(shotPath(shots, 'LIST.light.375'), image(20, 10, RED));
+    expect((await compare(root, [bundle, shots])).code).toBe(2);
+    expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
   test.skipIf(process.getuid?.() === 0)(
     'a reference that cannot be read: exit 2, no stack',
     async () => {
