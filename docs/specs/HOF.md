@@ -17,21 +17,26 @@ lists what it changes from the architecture.
 
 ## 1. `studio export`
 
-- `studio export <feature> [--out <dir>]` writes the bundle of one feature (a directory of
-  `design/pages/`) into `<dir>`, by default `design/.export/<feature>/`. It adds `/.export/` to
-  `design/.gitignore` when missing.
+- `studio export <feature> [--out <dir>] [--commit <sha>]` writes the bundle of one feature (a
+  directory of `design/pages/`) into `<dir>`, by default `design/.export/<feature>/`.
+- Without `--commit` it reads the working tree, and adds `/.export/` to `design/.gitignore`
+  when missing. With `--commit` it extracts `design/` at that commit into a temporary directory
+  and checks, renders and exports from it alone, writing nothing into `design/` but the
+  destination.
 - **Destination**: `<dir>`, resolved with `realpath` on its nearest existing ancestor, must not
   contain, nor be inside, `design/` (other than `design/.export/`), and must be missing, empty, or
   a previous bundle, recognized by its `bundle.json`. Otherwise export exits 2 and writes nothing.
 - **Gate**: it runs the full `studio check` on the feature's pages and the shared files. With
   any error it exits 1 and prints the findings; when the check cannot run it exits 2; an unknown
   feature exits 2. In each case nothing is written.
-- **Atomic**: the bundle is built in a sibling directory `<dir>.tmp-<pid>`, then the previous
-  bundle is removed and the new one renamed into place. A failure at any step removes the
-  temporary directory and leaves the previous bundle as it was.
-- **Inputs**: export reads the working tree; `bundle.json` records `{ feature, studio version,
-  head, dirty }`. For the same inputs and the same studio version, every file but the PNGs is
-  byte-identical: no timestamp is written, and the render worker's clock is fixed at
+- **Atomic**: the bundle is built in a sibling directory `<dir>.tmp-<pid>`. To publish it, the
+  previous bundle is renamed to `<dir>.old-<pid>`, the new one renamed to `<dir>`, then the old
+  one removed. A failure before the second rename renames the old bundle back. An export that
+  finds `<dir>` missing and a `<dir>.old-*` left by an interrupted run renames it back first. The
+  two siblings are the only paths written outside `<dir>`.
+- **Inputs**: `bundle.json` records `{ feature, studio version, head, dirty }` (`head` is `--commit`
+  when given, and `dirty` then false). For the same inputs and the same studio version, every file
+  but the PNGs is byte-identical: no timestamp is written, and the render worker's clock is fixed at
   2026-01-01T12:00:00Z, time zone UTC.
 - Kit code runs as FND §3 and LIV §2 say: trusted product code, in the render worker. A kit
   component that throws or suspends during export is a `render` error, so export fails.
@@ -58,10 +63,11 @@ lists what it changes from the architecture.
 
 - **The closure** of a feature: every node of its pages' trees, states and overlays, and of the
   layout; for each node that is a component, its contract, and the components of its `adapt.as`,
-  recursively; for each `Entity`, `Collection` or entity reference, the entity's four views and
-  their nodes, recursively. Slot `accepts` lists are not followed. The bundle holds no reference
-  to a component, entity, icon or fixture outside it, except action targets outside the feature,
-  which `flows.json` lists.
+  recursively; for each `Entity`, `Collection` or entity reference, the entity, its icon, its four
+  views and their nodes, recursively; for each kit implementation, the files under
+  `kit/web/` it imports. Slot `accepts` lists are not followed: in the bundle they are narrowed to
+  the names the bundle holds. The bundle holds no reference to a component, entity, icon or
+  fixture outside it, except action targets outside the feature, which `flows.json` lists.
 
 ## 3. `HANDOFF.md` and the page intents
 
@@ -120,10 +126,10 @@ lists what it changes from the architecture.
 
 ## 6. References
 
-- Every state of the feature, in both themes, at 375, 768 and 1280 px wide and at its extra
-  viewports: a self-contained `reference/<STATE>.<theme>.<width>.html` and its `.png`, plus
-  `reference/index.html`, a contact sheet, and `reference/manifest.json`, the list of every
-  reference `{ state, theme, width, height }`.
+- Every state of the feature, in both themes, at the viewports `375`, `768`, `1280` and its
+  extra viewports: a self-contained `reference/<STATE>.<theme>.<viewport id>.html` and its
+  `.png` (FND §3), plus `reference/index.html`, a contact sheet, and `reference/manifest.json`,
+  the list of every reference `{ state, theme, viewport, width, height }`.
 - **Capture**: the viewport only, scrolled to the top, with no device frame: 375 × 812,
   768 × 1024, 1280 × 800, or the extra viewport's size; device scale factor 2; the fixtures each
   state names; animations, transitions and the caret off; locale `en`; the clock of §1.
@@ -137,17 +143,17 @@ lists what it changes from the architecture.
 
 ## 7. `studio compare`
 
-- `studio compare <bundle> <shots> [--states <ids>] [--themes <list>] [--widths <list>]
+- `studio compare <bundle> <shots> [--states <ids>] [--themes <list>] [--viewports <ids>]
   [--max-diff <percent>] [--json]` runs without a `design/`.
 - The selection is the references of `manifest.json` that match the filters. An empty selection,
-  an unknown state, theme or width, or a reference file missing from the bundle exits 2.
-- Each selected reference is compared with `<shots>/<STATE>.<theme>.<width>.png`. A missing
+  an unknown state, theme or viewport, or a reference file missing from the bundle exits 2.
+- Each selected reference is compared with `<shots>/<STATE>.<theme>.<viewport id>.png`. A missing
   shot fails as "missing". A shot of another size fails as "size".
 - The comparison is pixelmatch with `threshold` 0.1, anti-aliased pixels ignored; a shot passes
   when at most `--max-diff` percent of its pixels differ, 2 by default (§10 prototype). Each
   comparison writes `<shots>/compare/<name>.diff.png`. A shot not selected is ignored.
 - It prints one line per selected reference (name, differing ratio, pass or fail) and a total,
-  or with `--json` `{ results: [{ state, theme, width, ratio, outcome }], passed, failed }`;
+  or with `--json` `{ results: [{ state, theme, viewport, ratio, outcome }], passed, failed }`;
   it exits 0 when every selected reference passes, 1 otherwise.
 
 ## 8. Out of scope
@@ -178,7 +184,9 @@ lists what it changes from the architecture.
   component used only in an overlay, one reached only through `adapt.as`, a nested entity view,
   and an unused component (absent); a state using `long` exports that set; two exports are
   byte-identical; export refuses a check error, a check that cannot run, an unknown feature, and
-  each forbidden destination, leaving a previous bundle intact; golden-file tests for the three
+  each forbidden destination, leaving a previous bundle intact; a failure injected between the two
+  renames, and an interrupted run, leave the previous bundle in place; `--commit` exports a commit
+  while the working tree differs, and leaves `design/` untouched; golden-file tests for the three
   token files, with an alpha color, a shadow and a name collision; `tokens.dart` passes
   `flutter analyze` inside a small Flutter package under `packages/core/test/flutter-smoke/` that
   uses each class, and `Tokens.swift` passes `swiftc -typecheck` when those tools are present; a
@@ -190,9 +198,12 @@ lists what it changes from the architecture.
 - **Prototype, first**: a test page with text in two type roles, an icon, a list of 5 rows and a
   dialog, drawn by the FND renderer and, by hand, as a Flutter widget test captured as §6 and
   HOF-P3 say. Pass when the faithful pair differs by at most 2 %, and each of three regressions
-  (a row missing, a color role swapped, the list shifted by 8 px) differs by more. On failure,
-  the default `--max-diff` is set between the faithful pair's ratio and the smallest regression's,
-  and the PR records the measurements.
+  (a row missing, a color role swapped, the list shifted by 8 px) differs by more. When it fails
+  but the faithful pair is strictly below every regression, the default `--max-diff` is set
+  halfway between them. When it is not, the comparison becomes tiled: 16 × 16 px tiles, a tile
+  differs when more than 25 % of its pixels differ, and `--max-diff` counts tiles; the prototype
+  runs again with it. When the tiled comparison does not separate them either, the plan is
+  blocked. The PR records every measurement.
 - **Scope**: §6, §7, the acceptance section of `HANDOFF.md`.
 - **Acceptance**: references produced for the demo model with the sizes of §6; an HTML file
   loads with the network disabled and its fonts applied; a state whose render check fails only
@@ -210,11 +221,11 @@ lists what it changes from the architecture.
   directory `app/lib/src/studio_eval/`, using only the Flutter SDK, herdr's dependencies and the
   bundle; do not use herdr's existing widgets". It implements it in Flutter on a branch of
   herdr-anywhere, with widget tests that capture `FEED-BY-WS`, `FEED-SHELLS`, `FEED-SYNC-ERR` and
-  `NAV-HOME-EMPTY` at 375 in both themes, as §6 says.
+  `NAV-HOME-EMPTY` at the `375` viewport in both themes, as §6 says.
 - `evals/herdr-nav/hof-report.md` records the bundle's `bundle.json`, the Claude Code version
   and model, the agent's time and turns, the Flutter branch's commit, and the `compare` output.
 - **Acceptance**: `studio compare --states FEED-BY-WS,FEED-SHELLS,FEED-SYNC-ERR,NAV-HOME-EMPTY
-  --widths 375` passes for the 8 shots. The Flutter branch is a measurement: it is not merged
+  --viewports 375` passes for the 8 shots. The Flutter branch is a measurement: it is not merged
   into herdr. Defects of the bundle found by the run are fixed in this plan's PR.
 - **Notes**: capture by wrapping the page in a `RepaintBoundary`, setting the test view to the
   logical size and a device pixel ratio of 2, `toImage(pixelRatio: 2)`, then
