@@ -123,7 +123,7 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   none, the pin is listed in `Chat` as "Orphaned", with its comment.
 - A pin stays until the iteration that answers it ends; it then belongs to that iteration, and
   `History` shows it there (§3.7).
-- An annotation sent while an iteration runs is queued: its pin says "Queued", and the art
+- An annotation sent while an iteration has not ended (`ready` included) is queued: its pin says "Queued", and the art
   director gets it once the iteration ends.
 - Pins persist across restarts in `design/.studio/annotations.jsonl`.
 
@@ -168,9 +168,9 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
     When it fails on `Refuse`, the iteration stays `refusing` with the error and a `Retry`
     action; each refusal step can run again safely.
   - The art director gets the result as an event.
-- `failed` shows the findings left and the art director's message, and the actions `Retry`,
-  which sends the owner's comment as a new request on the same iteration, and `Abandon`, which
-  refuses it.
+- `failed` shows the findings left, the art director's message, a comment field, and the
+  actions `Retry`, which sends the comment as a new request on the same iteration, and
+  `Abandon`, which refuses it.
 - When the art director session ends during an iteration, the iteration stays as it is, and
   `Accept` and `Refuse` still work at `ready`.
 - One iteration runs at a time; queued annotations are released once it is `accepted`,
@@ -204,7 +204,8 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   two. A state that exists on one side only is labeled "Added" or "Removed"; a commit without
   a parent shows "No earlier version".
 - `Undo` is enabled only on a commit that changes nothing outside `design/`, when no iteration
-  runs and the whole checkout is clean (`git status --porcelain` empty). It asks for confirmation
+  runs and the whole checkout is clean (`git status --porcelain` empty); disabled, it says why
+  in its tooltip. It asks for confirmation
   in a dialog, then reverts the commit with a new commit (`git revert --no-edit`). On conflict,
   the server runs `git revert --abort`, checks that `HEAD`, the index and the working tree are as
   before, and the dialog lists the conflicting files.
