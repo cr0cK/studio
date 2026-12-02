@@ -280,7 +280,7 @@ describe('safety (LIV §2)', () => {
   });
 });
 
-describe('reference routes (MCP §1.2)', () => {
+describe('reference routes (MCP §1.2–1.3)', () => {
   const item = { title: 'Search', app: 'Example', sourceUrl: 'https://example.test/search' };
 
   test('refuses invalid sets without writing anything', async () => {
@@ -320,6 +320,53 @@ describe('reference routes (MCP §1.2)', () => {
     }
   });
 
+  test('only the owner can select an existing reference with a valid comment', async () => {
+    const root = repo();
+    const studio = await start(root);
+    await postJson(studio.port, '/agent/references', agent(studio), {
+      query: 'search',
+      items: [item],
+    });
+    await vi.waitFor(() => expect(studio.bridge.store.events).toHaveLength(1));
+    const selection = { set: 's1', item: 'i1' };
+    const path = '/api/reference';
+    const post = (body: unknown) => postJson(studio.port, path, owner(studio), body);
+    expect((await postJson(studio.port, path, agent(studio), selection)).status).toBe(401);
+    const get = await http(studio.port, { path, headers: owner(studio) });
+    expect(get.status).toBe(405);
+    expect(get.headers.allow).toBe('POST');
+    for (const body of [
+      { ...selection, set: 's2' },
+      { ...selection, item: 'i2' },
+    ]) {
+      const missing = await post(body);
+      expect(missing.status).toBe(404);
+      expect(JSON.parse(missing.body)).toEqual({
+        error: { code: 'unknown-reference', message: 'This reference no longer exists' },
+      });
+    }
+    for (const body of [
+      { ...selection, set: 's01' },
+      { ...selection, item: 'i13' },
+      { ...selection, item: 1 },
+      { ...selection, title: 'Overridden title' },
+      { ...selection, comment: 1 },
+      { ...selection, comment: 'x'.repeat(20_001) },
+    ]) {
+      const invalid = await post(body);
+      expect(invalid.status).toBe(400);
+      expect(JSON.parse(invalid.body).error.code).toBe('invalid-argument');
+    }
+    studio.agentEnded();
+    const noAgent = await post(selection);
+    const annotate = await postJson(studio.port, '/api/annotate', owner(studio), {});
+    expect(noAgent.status).toBe(409);
+    expect(noAgent.body).toBe(annotate.body);
+    expect(JSON.parse(noAgent.body).error.code).toBe('no-agent');
+    expect(studio.bridge.store.events.map((event) => event.kind)).toEqual(['references-ready']);
+    expect(existsSync(join(root, 'design/.studio/references.jsonl'))).toBe(false);
+  });
+
   test('serves image bytes by signature to an authenticated GET', async () => {
     const bytes = Buffer.from('ffd8ffe00000', 'hex');
     const studio = await start(repo(), {
@@ -347,8 +394,8 @@ describe('reference routes (MCP §1.2)', () => {
         query: 'search',
         at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
         items: [
-          { ...item, id: 'i1', platform: null, image: path, error: null },
-          { ...item, id: 'i2', platform: null, image: null, error: 'no image' },
+          { ...item, id: 'i1', platform: null, image: path, error: null, queued: false },
+          { ...item, id: 'i2', platform: null, image: null, error: 'no image', queued: false },
         ],
       },
     ]);
@@ -413,7 +460,7 @@ describe('reference routes (MCP §1.2)', () => {
       Array.from({ length: 20 }, (_, index) => `s${21 - index}`),
     );
     expect(references.at(-1)?.items).toEqual([
-      { ...item, id: 'i1', platform: 'web', image: null, error: 'http 404' },
+      { ...item, id: 'i1', platform: 'web', image: null, error: 'http 404', queued: false },
     ]);
     expect(existsSync(join(dir, 's1'))).toBe(false);
     expect(existsSync(join(dir, 's22'))).toBe(false);

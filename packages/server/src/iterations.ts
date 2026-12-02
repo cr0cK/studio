@@ -545,11 +545,12 @@ export class Iterations {
     id: number,
     response?: { id: number; answer: Exclude<CheckpointAnswer, { action: 'accept' }> },
   ): Promise<IterationResult<Decision>> {
+    const checkpointId = response?.id ?? this.currentRecord?.checkpoint?.id;
     return this.run(async () => {
       const record = this.currentRecord;
       if (record?.id !== id || record.outcome !== 'ready') return ignored;
       const checkpoint = record.checkpoint;
-      if (response && checkpoint?.id !== response.id) return ignored;
+      if (checkpoint?.id !== checkpointId) return ignored;
       const reviewed = await this.review(record);
       if (!reviewed.ok) return this.invalidate(record, reviewed.error);
       const saved = this.save({

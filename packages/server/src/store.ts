@@ -27,6 +27,9 @@ export interface StudioEvent {
   payload: Record<string, unknown>;
 }
 
+// Keep the queue number in the journal so a failed delivery marker cannot duplicate an event.
+type JournalEvent = StudioEvent & { referenceNumber?: number };
+
 /** One line of the chat: the owner's message, the art director's reply or question. */
 export interface ChatItem {
   n: number;
@@ -121,6 +124,7 @@ export class Store {
   private readonly eventsFile: string;
   private readonly acksFile: string;
   private readonly chatFile: string;
+  private readonly publishedReferences = new Set<number>();
   private lastChatId = 0;
 
   constructor(dir: string) {
@@ -128,7 +132,12 @@ export class Store {
     this.eventsFile = join(dir, 'events.jsonl');
     this.acksFile = join(dir, 'acks.jsonl');
     this.chatFile = join(dir, 'chat.jsonl');
-    this.events = readLines<StudioEvent>(this.eventsFile);
+    this.events = readLines<JournalEvent>(this.eventsFile).map(({ referenceNumber, ...event }) => {
+      if (event.kind === 'reference' && referenceNumber !== undefined) {
+        this.publishedReferences.add(referenceNumber);
+      }
+      return event;
+    });
     this.acked = new Set(readLines<{ id: number }>(this.acksFile).map((a) => a.id));
     for (const record of readLines<Record_>(this.chatFile)) {
       if (record.type === 'item') {
@@ -163,6 +172,7 @@ export class Store {
     kind: StudioEvent['kind'],
     payload: Record<string, unknown>,
     iteration?: number,
+    referenceNumber?: number,
   ): StudioEvent {
     const event: StudioEvent = {
       id: this.nextEventId(),
@@ -171,9 +181,15 @@ export class Store {
       ...(iteration === undefined ? {} : { iteration }),
       payload,
     };
-    appendLine(this.eventsFile, `${JSON.stringify(event)}\n`);
+    const record = referenceNumber === undefined ? event : { ...event, referenceNumber };
+    appendLine(this.eventsFile, `${JSON.stringify(record)}\n`);
     this.events.push(event);
+    if (referenceNumber !== undefined) this.publishedReferences.add(referenceNumber);
     return event;
+  }
+
+  hasReferenceEvent(n: number): boolean {
+    return this.publishedReferences.has(n);
   }
 
   has(id: number): boolean {

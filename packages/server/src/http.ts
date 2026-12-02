@@ -315,6 +315,7 @@ export function createHandler(o: HttpOptions) {
           run: async () => json(res, 200, bridge.answer(await readJson(req))),
         },
         '/api/annotate': post((body) => bridge.annotate(body), true),
+        '/api/reference': post((body) => bridge.reference(body), true),
         '/api/checkpoint-answer': post((body) => bridge.checkpointAnswer(body), true),
         ...Object.fromEntries(
           decisions.map((action) => [

@@ -4,11 +4,12 @@ import {
   readFileSync,
   renameSync,
   rmdirSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import type { Snapshot } from './bridge.js';
 import type { RunningStudio } from './studio.js';
 import {
@@ -45,9 +46,30 @@ function api(studio: RunningStudio) {
 }
 
 const plan = { level: 'entity', targets: ['order'], reason: 'Improve row layout' };
+const referenceItem = { title: 'Search', app: 'Example', sourceUrl: 'https://example.test/search' };
 const dirtyWarning = expect.stringContaining(
   'design/ has uncommitted changes: an iteration cannot start',
 );
+
+async function createReference(studio: RunningStudio) {
+  const { set } = (await api(studio).worker('references', {
+    query: 'search',
+    items: [referenceItem],
+  })) as { set: string };
+  await vi.waitFor(() =>
+    expect(studio.bridge.store.events).toContainEqual(
+      expect.objectContaining({ kind: 'references-ready', payload: { set, ok: 0, failed: 1 } }),
+    ),
+  );
+  return { set, item: 'i1' };
+}
+
+function referenceLog(root: string) {
+  return readFileSync(join(root, 'design/.studio/references.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+}
 
 function pin(root: string, record = 'order-1') {
   return {
@@ -85,8 +107,8 @@ test('persists exact pin payloads, shares the scope answer, and restores iterati
       .split('\n')
       .map((line) => JSON.parse(line)),
   ).toEqual([
-    { id: 1, ...first },
-    { id: 2, ...second },
+    { id: 1, ...first, at: expect.any(String) },
+    { id: 2, ...second, at: expect.any(String) },
   ]);
 
   const { id } = await worker('ask', {
@@ -129,10 +151,11 @@ test('persists exact pin payloads, shares the scope answer, and restores iterati
 });
 
 test.each(['accept', 'refuse', 'abandon'] as const)(
-  'releases ready pins in order after %s while chat stays immediate',
+  'releases references and pins in order after %s while chat stays immediate',
   async (action) => {
     const { root, studio } = await fixture();
     const { page, worker, state } = api(studio);
+    const selection = await createReference(studio);
     const { iteration } = await worker('plan', plan);
     await worker('activity', {
       iteration,
@@ -156,6 +179,20 @@ test.each(['accept', 'refuse', 'abandon'] as const)(
     });
     expect(working.revision?.dirty).toBe(true);
     expect(working.warnings).not.toContainEqual(dirtyWarning);
+    expect(await page('reference', { ...selection, comment: 'While working' })).toEqual({ id: 1 });
+    expect((await state()).references[0]?.items[0]?.queued).toBe(true);
+    expect(referenceLog(root)).toEqual([
+      {
+        type: 'queued',
+        n: 1,
+        at: expect.any(String),
+        ...selection,
+        ...referenceItem,
+        platform: null,
+        image: null,
+        comment: 'While working',
+      },
+    ]);
     await worker('ready', { iteration, summary: 'Improve order' });
     const { iteration: ready, warnings } = await state();
     expect(ready?.snapshot).toMatch(/^[a-f0-9]{40,64}$/);
@@ -163,9 +200,15 @@ test.each(['accept', 'refuse', 'abandon'] as const)(
     await page('annotate', pin(root, 'order-1'));
     await page('chat', { text: 'While you work' });
     await page('annotate', pin(root, 'order-2'));
-    expect((await state()).annotations.map((pin) => pin.queued)).toEqual([true, true]);
-    expect(studio.bridge.store.events.map((event) => event.kind)).toEqual(['message']);
-    expect(studio.bridge.store.events[0]?.iteration).toBe(iteration);
+    expect(await page('reference', selection)).toEqual({ id: 2 });
+    const queued = await state();
+    expect(queued.annotations.map((pin) => pin.queued)).toEqual([true, true]);
+    expect(queued.references[0]?.items[0]?.queued).toBe(true);
+    expect(studio.bridge.store.events.map((event) => event.kind)).toEqual([
+      'references-ready',
+      'message',
+    ]);
+    expect(studio.bridge.store.events[1]?.iteration).toBe(iteration);
     if (action === 'accept') {
       writeFileSync(join(root, 'outside.txt'), 'outside staged\n');
       git(root, 'add', 'outside.txt');
@@ -176,19 +219,28 @@ test.each(['accept', 'refuse', 'abandon'] as const)(
     expect(await page(`iteration/${action}`, decision)).toEqual({ applied: true });
     expect(await page(`iteration/${action}`, decision)).toEqual({ applied: false });
     expect(studio.bridge.store.events.map((event) => event.kind)).toEqual([
+      'references-ready',
       'message',
       'iteration',
+      'reference',
       'annotation',
       'annotation',
+      'reference',
     ]);
-    expect(studio.bridge.store.events[1]?.payload.outcome).toBe(
+    expect(studio.bridge.store.events[2]?.payload.outcome).toBe(
       { accept: 'accepted', refuse: 'refused', abandon: 'abandoned' }[action],
     );
-    expect(studio.bridge.store.events.slice(2).map((event) => event.payload.record)).toEqual([
+    expect(studio.bridge.store.events.slice(4, 6).map((event) => event.payload.record)).toEqual([
       'order-1',
       'order-2',
     ]);
-    expect((await state()).annotations.map((pin) => pin.queued)).toEqual([false, false]);
+    expect(referenceLog(root).slice(2)).toEqual([
+      { type: 'delivered', n: 1, at: expect.any(String) },
+      { type: 'delivered', n: 2, at: expect.any(String) },
+    ]);
+    const released = await state();
+    expect(released.annotations.map((pin) => pin.queued)).toEqual([false, false]);
+    expect(released.references[0]?.items[0]?.queued).toBe(false);
     if (action === 'accept') {
       expect(git(root, 'show', '--format=%s', '--name-only', 'HEAD')).toBe(
         'design: Improve order\n\ndesign/keep.txt',
@@ -312,6 +364,131 @@ test('IA Accept commits and Direction Choose and Refuse retain the work and deli
     { checkpoint: id, step: 'Direction', action: 'choose', choice: 2 },
     { checkpoint: revised, step: 'Direction', action: 'refuse', comment: 'Make it lighter' },
   ]);
+});
+
+test('checkpoint selections deliver in order and leave the unanswered card in working', async () => {
+  const { root, studio } = await fixture();
+  const { page, worker, state } = api(studio);
+  const selection = await createReference(studio);
+  const { iteration } = await worker('plan', plan);
+  await page('annotate', pin(root));
+  writeFileSync(join(root, 'design/IA.md'), '# Information architecture');
+  const { id } = await worker('checkpoint', {
+    iteration,
+    step: 'IA',
+    artifacts: [{ label: 'IA', path: 'design/IA.md' }],
+  });
+  expect((await state()).iteration?.outcome).toBe('ready');
+  const requests = ['first', 'second'].map((comment) =>
+    studio.bridge.reference({ ...selection, comment }),
+  );
+  expect(await Promise.all(requests)).toEqual([{ id: 1 }, { id: 2 }]);
+  const revised = await state();
+  expect(revised.iteration).toMatchObject({
+    id: iteration,
+    outcome: 'working',
+    checkpoint: { id },
+  });
+  expect(revised.chat).toMatchObject([
+    {
+      kind: 'checkpoint',
+      checkpoint: { id, step: 'IA', active: false, artifacts: [{ label: 'IA' }] },
+    },
+  ]);
+  expect(revised.chat[0]).not.toHaveProperty('checkpoint.answer');
+  expect(revised.annotations[0]?.queued).toBe(true);
+  expect(revised.references[0]?.items[0]?.queued).toBe(false);
+  expect(studio.bridge.store.events.map((event) => event.kind)).toEqual([
+    'references-ready',
+    'reference',
+    'reference',
+  ]);
+  expect(studio.bridge.store.events.slice(1).map((event) => event.payload.comment)).toEqual([
+    'first',
+    'second',
+  ]);
+});
+
+test('surfaces a checkpoint review error and leaves the reference queued', async () => {
+  const { root, studio } = await fixture();
+  const { page, worker, state } = api(studio);
+  const selection = await createReference(studio);
+  const { iteration } = await worker('plan', plan);
+  writeFileSync(join(root, 'design/IA.md'), '# Information architecture');
+  await worker('checkpoint', {
+    iteration,
+    step: 'IA',
+    artifacts: [{ label: 'IA', path: 'design/IA.md' }],
+  });
+  git(root, 'switch', '-qc', 'moved');
+  const response = await postJson(studio.port, '/api/reference', owner(studio), selection);
+  expect(response.status).toBe(409);
+  expect(JSON.parse(response.body).error.code).toBe('changed-since-review');
+  expect(referenceLog(root)).toMatchObject([{ ...selection, type: 'queued', n: 1 }]);
+  expect((await state()).references[0]?.items[0]?.queued).toBe(true);
+  expect(studio.bridge.store.events).toMatchObject([
+    { kind: 'references-ready' },
+    { kind: 'iteration', payload: { outcome: 'changed-since-review' } },
+  ]);
+  expect(await page('iteration/abandon', { iteration })).toEqual({ applied: true });
+  expect(studio.bridge.store.events.at(-1)).toMatchObject({
+    kind: 'reference',
+    payload: selection,
+  });
+});
+
+test('replays queued references after restart, protects old sets, and keeps missing items deliverable', async () => {
+  const { root, studio } = await fixture();
+  const { page, worker } = api(studio);
+  const kept = await createReference(studio);
+  const removed = await createReference(studio);
+  const { iteration } = await worker('plan', plan);
+  await page('reference', kept);
+  await page('reference', removed);
+  await page('annotate', pin(root, 'legacy'));
+  await page('annotate', pin(root, 'timestamp tie'));
+  await studio.close();
+
+  const dir = join(root, 'design/.studio');
+  const references = join(dir, 'references');
+  const saved = JSON.parse(readFileSync(join(references, kept.set, 'set.json'), 'utf8'));
+  for (let n = 3; n <= 22; n++) {
+    const id = `s${n}`;
+    mkdirSync(join(references, id));
+    writeFileSync(join(references, id, 'set.json'), JSON.stringify({ ...saved, id }));
+  }
+  rmSync(join(references, removed.set), { recursive: true });
+  const annotations = join(dir, 'annotations.jsonl');
+  const [legacy, tied] = readFileSync(annotations, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  delete legacy.at;
+  tied.at = referenceLog(root)[0].at;
+  writeFileSync(annotations, `${JSON.stringify(legacy)}\n${JSON.stringify(tied)}\n`);
+
+  const restarted = await start(root, { mode: 'inbox' });
+  const resumed = api(restarted);
+  const before = await resumed.state();
+  expect(before.references).toHaveLength(21);
+  expect(before.references.at(-1)).toMatchObject({ id: kept.set, items: [{ queued: true }] });
+  expect(before.references.some(({ id }) => id === removed.set)).toBe(false);
+  await resumed.worker('failed', { iteration, message: 'No further changes' });
+  expect(await resumed.page('iteration/abandon', { iteration })).toEqual({ applied: true });
+  const released = restarted.bridge.store.events.slice(3);
+  expect(released.map(({ kind, payload }) => [kind, payload.record ?? payload.set])).toEqual([
+    ['annotation', 'legacy'],
+    ['annotation', 'timestamp tie'],
+    ['reference', kept.set],
+    ['reference', removed.set],
+  ]);
+  expect(released.at(-1)?.payload).toEqual({
+    ...removed,
+    ...referenceItem,
+    platform: null,
+    image: null,
+  });
+  expect((await resumed.state()).references.at(-1)?.items[0]?.queued).toBe(false);
 });
 
 test('watcher advances a plan without a redraw and a state request detects a branch move', async () => {

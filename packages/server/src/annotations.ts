@@ -92,17 +92,22 @@ function annotation(body: Record<string, unknown>, id: number): Annotation {
   };
 }
 
+type StoredAnnotation = Annotation & { at?: string };
+
 export class Annotations {
-  readonly pins: Annotation[];
+  readonly pins: StoredAnnotation[];
   private readonly file: string;
 
   constructor(dir: string) {
     this.file = join(dir, 'annotations.jsonl');
-    this.pins = readLines<Annotation>(this.file);
+    this.pins = readLines<StoredAnnotation>(this.file);
   }
 
   add(body: Record<string, unknown>): Annotation {
-    const pin = annotation(body, (this.pins.at(-1)?.id ?? 0) + 1);
+    const pin = {
+      ...annotation(body, (this.pins.at(-1)?.id ?? 0) + 1),
+      at: new Date().toISOString(),
+    };
     try {
       appendLine(this.file, `${JSON.stringify(pin)}\n`);
     } catch (error) {
