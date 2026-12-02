@@ -29,6 +29,7 @@ import {
   readSeedFiles,
   readSources,
   writeFileReplacing,
+  writeFilesReplacing,
 } from './design-dir.js';
 
 /** The critic's entry points, injectable so a test need not start Chromium. */
@@ -463,9 +464,9 @@ export function runExtract(args: string[], io: Io): number {
         // none yet
       }
     }
-    for (const [path, text] of Object.entries(scan.files)) {
-      writeFileReplacing(join(where.root, path), text);
-    }
+    writeFilesReplacing(
+      Object.entries(scan.files).map(([path, text]) => [join(where.root, path), text]),
+    );
   } catch (error) {
     return cannotRun(io, `cannot write design/extract: ${(error as Error).message}`);
   }

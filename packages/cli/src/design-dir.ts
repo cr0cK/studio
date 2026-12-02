@@ -15,7 +15,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { IGNORED_DIRS } from '@studio/core';
+import { IGNORED_DIRS, isScanned } from '@studio/core';
 
 const TEXT = /\.(json|md|tsx?|css|svg)$/;
 const SKIPPED_DIRS = new Set(['.render', '.export', 'extract', 'node_modules']);
@@ -99,6 +99,26 @@ export function readDesignFiles(root: string): Record<string, string> {
  * never followed, so the file it points to stays untouched.
  */
 export function writeFileReplacing(path: string, content: string): void {
+  writeFilesReplacing([[path, content]]);
+}
+
+/**
+ * Writes several files like `writeFileReplacing`, all staged before the first is put in place: a
+ * name that cannot be staged fails the whole write before any file is replaced.
+ */
+export function writeFilesReplacing(files: [path: string, content: string][]): void {
+  const staged: { temp: string; path: string }[] = [];
+  try {
+    for (const [path, content] of files) staged.push({ temp: stageFile(path, content), path });
+    for (const { temp, path } of staged) renameSync(temp, path);
+  } catch (error) {
+    for (const { temp } of staged) rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
+/** Writes the content to a new temporary file next to `path`, and returns its name. */
+function stageFile(path: string, content: string): string {
   const temp = `${path}.${process.pid}.tmp`;
   let mode: number | undefined;
   try {
@@ -117,11 +137,11 @@ export function writeFileReplacing(path: string, content: string): void {
     } finally {
       closeSync(fd);
     }
-    renameSync(temp, path);
   } catch (error) {
     rmSync(temp, { force: true });
     throw error;
   }
+  return temp;
 }
 
 /** The seed catalog: `packages/core/seed/`, next to `src/` and `dist/` of this package. */
@@ -347,7 +367,14 @@ export function readSources(
   const files: Record<string, string> = {};
   const unread: Sources['unread'] = [];
   const ignored = new Set([...IGNORED_DIRS, '.git']);
-  const skipped = skipDir === undefined ? undefined : resolve(skipDir);
+  const real = (path: string) => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  const skipped = skipDir === undefined ? undefined : real(skipDir);
   const posix = (path: string) => path.split(sep).join('/');
   for (const input of inputs) {
     const root = resolve(cwd, input);
@@ -365,7 +392,12 @@ export function readSources(
       const rel = posix(relative(resolve(base), full));
       return rel === '' ? basename(full) : rel;
     };
-    if (skipped !== undefined && (root === skipped || root.startsWith(`${skipped}${sep}`))) {
+    // Compared as real paths: a link or an alias of design/ is design/.
+    const realRoot = real(root);
+    if (
+      skipped !== undefined &&
+      (realRoot === skipped || realRoot.startsWith(`${skipped}${sep}`))
+    ) {
       unread.push({
         file: display(root),
         reason: 'inside design/, which is the model, not a source',
@@ -380,8 +412,18 @@ export function readSources(
       }
     };
     if (stat.isFile()) {
-      if (/\.(dart|css)$/.test(root)) read(root);
-      else unread.push({ file: display(root), reason: 'not a Dart or CSS file' });
+      if (!isScanned(basename(root), false)) {
+        const generated = /\.(g|freezed)\.dart$/.test(root);
+        unread.push({
+          file: display(root),
+          reason: generated ? 'a generated file' : 'not a Dart or CSS file',
+        });
+      } else read(root);
+      continue;
+    }
+    // The directories the scanner ignores are ignored when named too; what lies above one is not judged.
+    if (ignored.has(basename(root))) {
+      unread.push({ file: display(root), reason: 'an ignored directory' });
       continue;
     }
     const walk = (dir: string) => {
@@ -397,8 +439,8 @@ export function readSources(
       )) {
         const full = join(dir, entry.name);
         if (entry.isDirectory()) {
-          if (!ignored.has(entry.name) && full !== skipped) walk(full);
-        } else if (entry.isFile() && /\.(dart|css)$/.test(entry.name)) read(full);
+          if (!ignored.has(entry.name) && real(full) !== skipped) walk(full);
+        } else if (entry.isFile() && isScanned(entry.name, false)) read(full);
       }
     };
     walk(root);

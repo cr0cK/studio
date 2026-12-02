@@ -1,4 +1,4 @@
-/** An sRGB color with 8-bit channels, alpha included. */
+/** An sRGB color, channels 0 to 255, alpha included; a fraction survives until it is read as 8 bits. */
 export interface Rgba {
   r: number;
   g: number;
@@ -10,7 +10,8 @@ const hex2 = (n: number) => n.toString(16).padStart(2, '0');
 
 /** `#rrggbbaa`, lowercase. */
 export function toHex({ r, g, b, a }: Rgba): string {
-  return `#${hex2(r)}${hex2(g)}${hex2(b)}${hex2(a)}`;
+  const channel = (n: number) => Math.min(255, Math.max(0, Math.round(n)));
+  return `#${hex2(channel(r))}${hex2(channel(g))}${hex2(channel(b))}${hex2(channel(a))}`;
 }
 
 export function fromHex(hex: string): Rgba | undefined {
@@ -33,7 +34,7 @@ export function opacityToAlpha(opacity: number): number {
 
 /**
  * Flutter's `Color.alphaBlend(foreground, background)` (3.27 and later): the foreground over the
- * background in floating point, each channel rounded when the color is read back as 8 bits.
+ * background in floating point; the result is rounded when it is read back as 8 bits (`toHex`).
  */
 export function alphaBlend(fg: Rgba, bg: Rgba): Rgba {
   const alpha = fg.a / 255;
@@ -41,13 +42,13 @@ export function alphaBlend(fg: Rgba, bg: Rgba): Rgba {
   const invAlpha = 1 - alpha;
   const backAlpha = bg.a / 255;
   if (backAlpha === 1) {
-    const mix = (f: number, b: number) => Math.round(alpha * f + invAlpha * b);
+    const mix = (f: number, b: number) => alpha * f + invAlpha * b;
     return { a: 255, r: mix(fg.r, bg.r), g: mix(fg.g, bg.g), b: mix(fg.b, bg.b) };
   }
   const back = backAlpha * invAlpha;
   const out = alpha + back;
-  const mix = (f: number, b: number) => Math.round((f * alpha + b * back) / out);
-  return { a: Math.round(out * 255), r: mix(fg.r, bg.r), g: mix(fg.g, bg.g), b: mix(fg.b, bg.b) };
+  const mix = (f: number, b: number) => (f * alpha + b * back) / out;
+  return { a: out * 255, r: mix(fg.r, bg.r), g: mix(fg.g, bg.g), b: mix(fg.b, bg.b) };
 }
 
 export interface Lab {

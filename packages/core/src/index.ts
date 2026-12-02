@@ -10,6 +10,7 @@ export {
   walkComposed,
 } from './compose.js';
 export { ciede2000, colorDistance, toLab } from './extract/color.js';
+export { tokenizeDart } from './extract/dart-tokens.js';
 export { computeDebt, type Debt, renderDebt } from './extract/debt.js';
 export {
   type Inventory,

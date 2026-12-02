@@ -241,7 +241,10 @@ export function renderDebt(inventory: Inventory): string {
     `## Components with the same or nested parameters: ${debt.sameParams.length} same, ${debt.subsets.length} nested`,
     '',
   );
-  lines.push('A nested pair needs at least two shared parameters; `key` is not counted.', '');
+  lines.push(
+    "A component is nested in another when all its parameters are among the other's; `key` is not counted.",
+    '',
+  );
   for (const g of debt.sameParams) lines.push(`- same parameters: ${g.map(code).join(', ')}`);
   for (const s of debt.subsets) lines.push(`- ${code(s.inner)} is a subset of ${code(s.outer)}`);
   if (debt.sameParams.length + debt.subsets.length > 0) lines.push('');

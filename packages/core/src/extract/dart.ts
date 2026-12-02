@@ -23,6 +23,12 @@ interface Arg {
   end: number;
 }
 
+/** A named argument and where to read it. */
+interface FontArg extends Arg {
+  f: SourceFile;
+  scope: Member | undefined;
+}
+
 interface Member {
   className?: string | undefined;
   /** `Class.name` for a factory or named constructor, else the name. */
@@ -37,6 +43,8 @@ interface Member {
   params?: [number, number];
   /** Local variables of a function: the name's initializer. */
   locals: Map<string, [number, number]>;
+  /** Names that stand for no one value here: parameters, and locals that can be assigned again. */
+  shadow: Set<string>;
 }
 
 interface ClassInfo {
@@ -56,7 +64,7 @@ interface SourceFile {
   classes: ClassInfo[];
   /** The URIs it imports or exports, and the prefixes it gives them. */
   imports: string[];
-  prefixes: Set<string>;
+  prefixes: Map<string, string[]>;
 }
 
 interface ConstEntry {
@@ -105,10 +113,18 @@ export class DartScanner {
         members: [],
         classes: [],
         imports: [],
-        prefixes: new Set(),
+        prefixes: new Map(),
       };
+      // Every declaration ends with `;` or `}`: a file that ends otherwise was cut.
+      const last = tokens[tokens.length - 1];
+      if (last && last.text !== ';' && last.text !== '}') {
+        throw new DartSyntaxError(`ends in the middle of a declaration, at line ${last.line}`);
+      }
       readImports(file);
       this.scanMembers(file, 0, tokens.length, undefined);
+      for (const m of file.members) {
+        if (m.params) for (const name of this.paramNames(file, m.params)) m.shadow.add(name);
+      }
       this.files.push(file);
     } catch (error) {
       // A file cut short can break the structure reader in ways the tokenizer did not see.
@@ -225,6 +241,7 @@ export class DartScanner {
         mods: [],
         start: i,
         locals: new Map(),
+        shadow: new Set(),
         ...partial,
       };
       f.members.push(member);
@@ -314,9 +331,16 @@ export class DartScanner {
   // ---------------------------------------------------------------- values
 
   /** The constant a name stands for, in the file that reads it: its own, an imported one, any. */
-  private constEntry(f: SourceFile, key: string): ConstEntry | undefined {
-    const entries = this.consts.get(key);
+  private constEntry(f: SourceFile, key: string, only?: string[]): ConstEntry | undefined {
+    let entries = this.consts.get(key);
     if (!entries) return undefined;
+    // Behind an import prefix, the files that prefix names.
+    if (only) {
+      const named = entries.filter((e) =>
+        only.some((uri) => importMatches(f.path, uri, e.file.path)),
+      );
+      if (named.length > 0) entries = named;
+    }
     return (
       entries.find((e) => e.file === f) ??
       entries.find((e) => f.imports.some((uri) => importMatches(f.path, uri, e.file.path))) ??
@@ -356,9 +380,14 @@ export class DartScanner {
 
   private lookup(f: SourceFile, names: string[], scope: Member | undefined): Value {
     // `prefix.Class.name`, with the prefix of an import.
-    if (names.length > 1 && f.prefixes.has(names[0] as string)) names = names.slice(1);
+    let only: string[] | undefined;
+    if (names.length > 1 && f.prefixes.has(names[0] as string)) {
+      only = f.prefixes.get(names[0] as string);
+      names = names.slice(1);
+    }
     if (names.length === 1) {
       const name = names[0] as string;
+      if (scope?.shadow.has(name) && !scope.locals.has(name)) return null;
       const local = scope?.locals.get(name);
       if (local) {
         // A local resolves within its own function, only once: no loop through itself.
@@ -372,12 +401,12 @@ export class DartScanner {
         }
       }
       const entry =
-        (scope?.className && this.constEntry(f, `${scope.className}.${name}`)) ||
-        this.constEntry(f, name);
+        (scope?.className && this.constEntry(f, `${scope.className}.${name}`, only)) ||
+        this.constEntry(f, name, only);
       return entry ? this.resolveConst(entry) : null;
     }
     if (names.length === 2) {
-      const entry = this.constEntry(f, names.join('.'));
+      const entry = this.constEntry(f, names.join('.'), only);
       return entry ? this.resolveConst(entry) : null;
     }
     return null;
@@ -530,7 +559,11 @@ export class DartScanner {
         const receiver = this.evalChain(f, segs.slice(0, -1), scope);
         if (receiver?.k !== 'color') return null;
         const x = num(last.name === 'withOpacity' ? args[0] : args.find((a) => a.name === 'alpha'));
-        return x === undefined ? null : { k: 'color', c: { ...receiver.c, a: opacityToAlpha(x) } };
+        if (x === undefined) return null;
+        // `withOpacity` rounds the alpha to 8 bits; `withValues` keeps it as written.
+        const a =
+          last.name === 'withOpacity' ? opacityToAlpha(x) : Math.min(255, Math.max(0, x * 255));
+        return { k: 'color', c: { ...receiver.c, a } };
       }
       if (callInside) return null;
       const channel = (n: number | undefined) =>
@@ -715,11 +748,21 @@ export class DartScanner {
     const themeArgs = segs.length === 1 ? root.args : segs.length === 2 ? second?.args : undefined;
     if (themeArgs && this.themeClasses.has(root.name)) {
       const m = scope;
-      const base = m
+      let base = m
         ? m.className && !m.qname.startsWith(`${m.className}.`)
           ? `${m.className}.${m.qname}`
           : m.qname
         : root.name;
+      // `final light = Tokens(...)` inside a function: the variable tells the instances apart.
+      let before = i - 1;
+      while (['const', 'new'].includes(f.tokens[before]?.text as string)) before--;
+      if (
+        m?.kind === 'func' &&
+        f.tokens[before]?.text === '=' &&
+        f.tokens[before - 1]?.type === 'ident'
+      ) {
+        base = `${base}.${(f.tokens[before - 1] as Token).text}`;
+      }
       for (const arg of this.splitArgs(f, themeArgs)) {
         if (!arg.name) continue;
         const exprChain = this.parseChain(f, arg.start);
@@ -765,30 +808,75 @@ export class DartScanner {
       return;
     }
     // A text style: `TextStyle(...)`, or any `.copyWith(...)` that sets a font property.
-    const styles = segs
-      .filter((s, idx) => s.args && (s.name === 'TextStyle' || (idx > 0 && s.name === 'copyWith')))
-      .map((s) => this.splitArgs(f, s.args as [number, number]))
-      .map((args) => args.filter((a) => a.name && FONT_KEYS.includes(a.name)));
-    if (styles.some((args) => args.length > 0))
-      this.textStyle(f, chain, i, styles.flat(), scope, out);
+    const fontArgs = this.fontArgs(f, segs, scope, 0);
+    if (fontArgs.length > 0) this.textStyle(f, chain, i, fontArgs, out);
+  }
+
+  /**
+   * The font properties a style chain sets, in order: those of the `TextStyle(...)` or local style
+   * a `copyWith` starts from, then each call's own. A later one overrides; `null` keeps the earlier.
+   */
+  private fontArgs(
+    f: SourceFile,
+    segs: Seg[],
+    scope: Member | undefined,
+    depth: number,
+  ): FontArg[] {
+    const out: FontArg[] = [];
+    const first = segs[0];
+    if (depth < 4 && first && !first.args && segs[1]?.name === 'copyWith') {
+      const init = this.findInit(f, first.name, scope);
+      const chain = init && this.parseChain(init.f, init.range[0]);
+      if (init && chain && chain.end === init.range[1]) {
+        out.push(...this.fontArgs(init.f, chain.segs, init.scope, depth + 1));
+      }
+    }
+    segs.forEach((seg, idx) => {
+      if (!seg.args || !(seg.name === 'TextStyle' || (idx > 0 && seg.name === 'copyWith'))) return;
+      for (const arg of this.splitArgs(f, seg.args)) {
+        if (
+          arg.name &&
+          FONT_KEYS.includes(arg.name) &&
+          this.text(f, arg.start, arg.end) !== 'null'
+        ) {
+          out.push({ ...arg, f, scope });
+        }
+      }
+    });
+    return out;
+  }
+
+  /** The initializer a plain name stands for: a local of the function, or a constant. */
+  private findInit(
+    f: SourceFile,
+    name: string,
+    scope: Member | undefined,
+  ): { f: SourceFile; range: [number, number]; scope: Member | undefined } | undefined {
+    const local = scope?.locals.get(name);
+    if (local) return { f, range: local, scope };
+    if (scope?.shadow.has(name)) return undefined;
+    const entry =
+      (scope?.className && this.constEntry(f, `${scope.className}.${name}`)) ||
+      this.constEntry(f, name);
+    const range = entry?.member.init;
+    return entry && range ? { f: entry.file, range, scope: entry.member } : undefined;
   }
 
   private textStyle(
     f: SourceFile,
     chain: Chain,
     i: number,
-    args: Arg[],
-    scope: Member | undefined,
+    args: FontArg[],
     out: ItemCollector,
   ): void {
     const draft: ItemDraft = { kind: 'text-style', raw: this.text(f, i, chain.end), value: null };
     const unresolved: Record<string, string> = {};
     // A later `copyWith` overrides an earlier property.
-    const last = new Map<string, Arg>();
+    const last = new Map<string, FontArg>();
     for (const arg of args) last.set(arg.name as string, arg);
     for (const arg of last.values()) {
-      const v = this.evalRange(f, arg.start, arg.end, scope);
-      const raw = this.text(f, arg.start, arg.end);
+      const v = this.evalRange(arg.f, arg.start, arg.end, arg.scope);
+      const raw = this.text(arg.f, arg.start, arg.end);
       if (arg.name === 'fontFamily') {
         if (v?.k === 'str') draft.fontFamily = v.v;
         else unresolved.fontFamily = raw;
@@ -813,10 +901,8 @@ export class DartScanner {
     let chunk: number[] = [];
     // The commas inside the `<...>` of a parameter's type do not end it.
     let angle = 0;
-    let hasDefault = false;
     const flush = () => {
       angle = 0;
-      hasDefault = false;
       const eq = chunk.findIndex((x) => (t[x] as Token).text === '=');
       const part = eq < 0 ? chunk : chunk.slice(0, eq);
       let name: string | undefined;
@@ -856,11 +942,8 @@ export class DartScanner {
         i++;
         continue;
       }
-      if (!hasDefault) {
-        if (tok.text === '=') hasDefault = true;
-        else if (tok.text === '<') angle++;
-        else if (tok.text === '>' && angle > 0) angle--;
-      }
+      if (tok.text === '<') angle++;
+      else if (tok.text === '>' && angle > 0) angle--;
       if (['(', '[', '{'].includes(tok.text)) {
         // A nested bracket: its content is not a parameter name; keep the opener's neighbors only.
         i = (pair[i] as number) + 1;
@@ -904,7 +987,10 @@ function collectLocals(f: SourceFile, member: Member, start: number, end: number
       if ((t[k] as Token).text === 'const' || (t[k] as Token).text === 'final') immutable = true;
       k--;
     }
-    if (!immutable) continue;
+    if (!immutable) {
+      member.shadow.add((t[i - 1] as Token).text);
+      continue;
+    }
     let j = i + 1;
     while (j < end && (t[j] as Token).text !== ';' && (t[j] as Token).text !== ',') {
       j = ['(', '[', '{'].includes((t[j] as Token).text) ? (pair[j] as number) + 1 : j + 1;
@@ -925,7 +1011,11 @@ function readImports(f: SourceFile): void {
     if (typeof uri === 'string') f.imports.push(uri);
     for (let j = i + 2; j < t.length && (t[j] as Token).text !== ';'; j++) {
       if ((t[j] as Token).text === 'as' && t[j + 1]?.type === 'ident') {
-        f.prefixes.add((t[j + 1] as Token).text);
+        const prefix = (t[j + 1] as Token).text;
+        f.prefixes.set(prefix, [
+          ...(f.prefixes.get(prefix) ?? []),
+          ...(typeof uri === 'string' ? [uri] : []),
+        ]);
       }
     }
   }

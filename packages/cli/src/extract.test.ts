@@ -13,7 +13,13 @@ import {
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type Inventory, inventorySchema, renderDebt, scanSources } from '@studio/core';
+import {
+  type Inventory,
+  inventorySchema,
+  renderDebt,
+  scanSources,
+  tokenizeDart,
+} from '@studio/core';
 import { afterEach, describe, expect, test } from 'vitest';
 import { type Critic, main } from './index.js';
 
@@ -172,6 +178,9 @@ describe('studio extract', () => {
     expect((await run(dir, 'extract', 'app/lib/theme.dart')).code).toBe(0);
     const second = tree(join(dir, 'design/extract'));
     expect(second['inventory.json']).not.toBe(first['inventory.json']);
+    // The report is rewritten with the inventory.
+    expect(second['debt.md']).not.toBe(first['debt.md']);
+    expect(second['debt.md']).toBe(renderDebt(inventoryOf(dir)));
     expect(inventoryOf(dir).items.map((i) => i.value)).toEqual(['#010203ff']);
     // The same scan twice is byte for byte the same.
     expect((await run(dir, 'extract', 'app/lib/theme.dart')).code).toBe(0);
@@ -257,25 +266,46 @@ describe('the sources it is given', () => {
     ]);
   });
 
-  test('a path that sits under a build directory is read when it is named', async () => {
+  test('an ignored directory is skipped when named, and what lies above it is not judged', async () => {
     const dir = await modelled();
     const outside = mkdtempSync(join(tmpdir(), 'studio-outside-'));
     made.push(outside);
     mkdirSync(join(outside, 'build/nested'), { recursive: true });
     writeFileSync(join(outside, 'build/nested/colors.dart'), 'const a = Color(0xFF010203);\n');
-    expect((await run(dir, 'extract', join(outside, 'build/nested'))).code).toBe(0);
-    expect(inventoryOf(dir).items).toHaveLength(1);
+    writeFileSync(join(outside, 'build/nested/m.g.dart'), 'const b = Color(0xFF030201);\n');
+    // A generated file named on purpose is not read either, and is not counted.
+    const result = await run(
+      dir,
+      'extract',
+      join(outside, 'build'),
+      join(outside, 'build/nested'),
+      join(outside, 'build/nested/m.g.dart'),
+    );
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('from 1 file into');
+    const inventory = inventoryOf(dir);
+    expect(inventory.items.map((i) => i.value)).toEqual(['#010203ff']);
+    expect(inventory.skipped.map((s) => s.reason)).toEqual([
+      'an ignored directory',
+      'a generated file',
+    ]);
   });
 
-  test('a file of the model itself, named, is not read back', async () => {
+  test('a file of the model itself, named or through a link, is not read back', async () => {
     const dir = await modelled();
-    const result = await run(dir, 'extract', 'design/kit/web/Button.css', 'app/web/tokens.css');
+    symlinkSync(join(dir, 'design'), join(dir, 'app/alias'));
+    const result = await run(
+      dir,
+      'extract',
+      'design/kit/web/Button.css',
+      'app/alias/kit/web/Button.css',
+      'app/web/tokens.css',
+    );
     expect(result.code).toBe(0);
+    const reason = 'inside design/, which is the model, not a source';
     expect(inventoryOf(dir).skipped).toEqual([
-      {
-        file: 'design/kit/web/Button.css',
-        reason: 'inside design/, which is the model, not a source',
-      },
+      { file: 'app/alias/kit/web/Button.css', reason },
+      { file: 'design/kit/web/Button.css', reason },
     ]);
     expect(
       inventoryOf(dir).items.every((i) => i.locations.every((l) => l.startsWith('app/'))),
@@ -297,14 +327,40 @@ describe('the sources it is given', () => {
     );
   });
 
+  test('a staging name that is taken fails before any file is replaced', async () => {
+    const dir = await modelled();
+    expect((await run(dir, 'extract', 'app')).code).toBe(0);
+    const before = tree(join(dir, 'design/extract'));
+    writeFileSync(join(dir, 'app/lib/theme.dart'), 'const c = Color(0xFF010203);\n');
+    // The second file's temporary name is already there: nothing may be replaced.
+    writeFileSync(join(dir, `design/extract/debt.md.${process.pid}.tmp`), 'mine');
+    await expect(run(dir, 'extract', 'app')).resolves.toMatchObject({ code: 2 });
+    expect(tree(join(dir, 'design/extract'))).toEqual({
+      ...before,
+      [`debt.md.${process.pid}.tmp`]: 'mine',
+    });
+  });
+
   test('no cut of a real file throws: the scan lists it or reads it', () => {
     const files: Record<string, string> = {};
     for (const name of readdirSync(HERDR)) files[name] = readFileSync(join(HERDR, name), 'utf8');
     let scans = 0;
     for (const [name, text] of Object.entries(files)) {
       for (let cut = 1; cut < text.length; cut += Math.ceil(text.length / 60)) {
-        const inventory = scanSources({ ...files, [name]: text.slice(0, cut) });
+        const slice = text.slice(0, cut);
+        const inventory = scanSources({ ...files, [name]: slice });
         inventorySchema.parse(inventory);
+        // A file that ends other than with `;` or `}` was cut: it is listed, not read.
+        let last: string | undefined;
+        try {
+          last = tokenizeDart(slice).at(-1)?.text;
+        } catch {
+          last = '(unparsable)';
+        }
+        const listed = inventory.skipped.some((s) => s.file === name);
+        expect(listed, `${name} cut at ${cut}`).toBe(
+          last !== undefined && last !== ';' && last !== '}',
+        );
         scans++;
       }
     }
@@ -313,12 +369,14 @@ describe('the sources it is given', () => {
 });
 
 describe("herdr-anywhere's design system", () => {
+  let savedDebt = '';
   async function scanHerdr(): Promise<Inventory> {
     const dir = mkdtempSync(join(tmpdir(), 'studio-herdr-'));
     made.push(dir);
     execFileSync('git', ['init', '-q'], { cwd: dir });
     cpSync(HERDR, join(dir, 'design_system'), { recursive: true });
     expect((await run(dir, 'init', '--extract', 'design_system')).code).toBe(0);
+    savedDebt = readFileSync(join(dir, 'design/extract/debt.md'), 'utf8');
     return inventoryOf(dir);
   }
 
@@ -401,11 +459,9 @@ describe("herdr-anywhere's design system", () => {
       inventory.items.find((i) => i.raw === 'Color.alphaBlend(selBg, surface)')?.value,
     ).toBeNull();
     // The off-grid spacings the NAV rebuild has to remove are in the report.
-    const md = readFileSyncSafe(inventory);
-    expect(md).toContain('| 6px |');
+    expect(savedDebt).toBe(renderDebt(inventory));
+    const md = savedDebt;
+    expect(md).toMatch(/\| 6px \| \d+ \| OFF \|/);
+    expect(md).toContain('| 8px |');
   });
 });
-
-function readFileSyncSafe(inventory: Inventory): string {
-  return renderDebt(inventory);
-}

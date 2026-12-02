@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { alphaBlend, ciede2000, fromHex, type Lab } from './extract/color.js';
+import { alphaBlend, ciede2000, fromHex, type Lab, toHex } from './extract/color.js';
 import { tokenizeDart } from './extract/dart-tokens.js';
 import {
   computeDebt,
@@ -61,21 +61,13 @@ describe('CIEDE2000', () => {
     expect(ciede2000(a, b)).toBeCloseTo(expected, 3);
   });
 
-  test('Flutter alphaBlend rounds each channel after blending in floating point', () => {
-    // Floating point, each channel rounded: 15.55 is 16 (a truncation would give 15).
-    expect(alphaBlend(fromHex('#14b8a61c') as never, fromHex('#0f151dff') as never)).toEqual({
-      r: 16,
-      g: 39,
-      b: 44,
-      a: 255,
-    });
+  test('Flutter alphaBlend blends in floating point and rounds when read back', () => {
+    const blend = (fg: string, bg: string) =>
+      toHex(alphaBlend(fromHex(fg) as never, fromHex(bg) as never));
+    // 15.55 is 16 (a truncation would give 15).
+    expect(blend('#14b8a61c', '#0f151dff')).toBe('#10272cff');
     // A translucent background: alpha 128 over alpha 128.
-    expect(alphaBlend({ r: 255, g: 0, b: 0, a: 128 }, { r: 0, g: 0, b: 255, a: 128 })).toEqual({
-      r: 170,
-      g: 0,
-      b: 85,
-      a: 192,
-    });
+    expect(blend('#ff000080', '#0000ff80')).toBe('#aa0055c0');
   });
 });
 
@@ -370,8 +362,16 @@ describe('files that are cut short or odd', () => {
       'b.dart': 'class Cut extends StatelessWidget {\n  const Cut({this.a,\n',
       'c.dart': 'const ok = Color(0xFF010203);\n',
     });
-    // `a.dart` has balanced brackets: it reads as a file with nothing in it, and does not throw.
-    expect(result.skipped.map((s) => s.file)).toEqual(['b.dart']);
+    expect(result.skipped.map((s) => [s.file, s.reason])).toEqual([
+      ['a.dart', 'not parsable as Dart: ends in the middle of a declaration, at line 1'],
+      ['b.dart', "not parsable as Dart: unclosed '{' at line 2"],
+    ]);
+    // A declaration cut before its `;` does not resolve for the others.
+    const cut = scan({
+      'cut.dart': 'abstract final class S {\n  static const double pad = 12',
+      'use.dart': 'final a = EdgeInsets.all(S.pad);\n',
+    });
+    expect(cut.items.map((i) => i.value)).toEqual([null]);
     expect(result.items.map((i) => i.value)).toEqual(['#010203ff']);
   });
 
@@ -408,6 +408,68 @@ describe('files that are cut short or odd', () => {
     ]);
     // Both declarations are listed.
     expect(result.items.filter((i) => i.name === 'Scale.pad').map((i) => i.value)).toEqual([4, 12]);
+  });
+
+  test('an import prefix names the file it was given to', () => {
+    const result = scan({
+      'a.dart': 'abstract final class Scale {\n  static const double pad = 4;\n}\n',
+      'b.dart': 'abstract final class Scale {\n  static const double pad = 12;\n}\n',
+      'c.dart':
+        "import 'a.dart' as a;\nimport 'b.dart' as b;\nfinal x = EdgeInsets.all(a.Scale.pad);\nfinal y = EdgeInsets.all(b.Scale.pad);\n",
+    });
+    expect(
+      result.items
+        .filter((i) => i.raw.endsWith('Scale.pad') && i.name === undefined)
+        .map((i) => [i.raw, i.value]),
+    ).toEqual([
+      ['a.Scale.pad', 4],
+      ['b.Scale.pad', 12],
+    ]);
+  });
+
+  test('a parameter or a variable that shadows a constant is not that constant', () => {
+    const items = scan({
+      'a.dart':
+        'const base = Colors.white;\nColor f(Color base) => base.withOpacity(0.5);\nColor g(bool dark) {\n  var base = Colors.black;\n  if (dark) base = Colors.transparent;\n  return base.withOpacity(0.5);\n}\nColor h() => base.withOpacity(0.5);\n',
+    }).items.filter((i) => i.raw.includes('withOpacity'));
+    expect(items.map((i) => i.value)).toEqual([null, '#ffffff80']);
+  });
+
+  test('a copyWith starts from the local or constant style it is called on', () => {
+    const items = scan({
+      'a.dart':
+        "const label = TextStyle(fontSize: 11, fontFamily: 'Inter');\nTextStyle f() {\n  final local = TextStyle(fontSize: 13);\n  return local.copyWith(fontWeight: FontWeight.w700, fontSize: null);\n}\nfinal b = label.copyWith(fontWeight: FontWeight.w700);\n",
+    }).items.filter((i) => i.raw.includes('copyWith'));
+    expect(items.map((i) => [i.value, i.fontFamily, i.fontWeight])).toEqual([
+      [13, undefined, 700],
+      [11, 'Inter', 700],
+    ]);
+  });
+
+  test('instances built in one function are told apart by their variable', () => {
+    const items = scan({
+      'a.dart':
+        'class T extends ThemeExtension<T> {\n  T.named({this.bg});\n}\nvoid configure() {\n  final light = T.named(bg: Colors.white);\n  final dark = T.named(bg: Colors.black);\n}\n',
+    }).items.filter((i) => i.name);
+    expect(items.map((i) => [i.name, i.value])).toEqual([
+      ['configure.light.bg', '#ffffffff'],
+      ['configure.dark.bg', '#000000ff'],
+    ]);
+  });
+
+  test('a withValues alpha keeps its fraction through a blend', () => {
+    const items = scan({
+      'a.dart': 'final c = Color.alphaBlend(Colors.black.withValues(alpha: 0.5), Colors.white);\n',
+    }).items;
+    expect(items[0]?.value).toBe('#808080ff');
+  });
+
+  test('a default value with its own generic does not split a parameter', () => {
+    const items = scan({
+      'a.dart':
+        'class W extends StatelessWidget {\n  const W({Map<String, int> values = const <String, int>{}, required this.title});\n}\n',
+    }).items;
+    expect(items[0]?.params).toEqual(['values', 'title']);
   });
 
   test('a local that is assigned again is not a value', () => {
@@ -460,6 +522,21 @@ describe('files that are cut short or odd', () => {
       fontWeight: 700,
       fontFamily: 'Inter',
       height: 1.2,
+    });
+  });
+
+  test('CSS: a font shorthand resets the weight, and a later longhand replaces it', () => {
+    const style = (css: string) =>
+      scan({ 'a.css': css }).items.find((i) => i.kind === 'text-style');
+    expect(style('.x { font-weight: 900; font: 14px / 1.2 Inter; }')).toMatchObject({
+      value: 14,
+      fontWeight: 400,
+      height: 1.2,
+      fontFamily: 'Inter',
+    });
+    expect(style('.x { font: 14px Inter; font-weight: 600; font-size: 16px; }')).toMatchObject({
+      value: 16,
+      fontWeight: 600,
     });
   });
 });

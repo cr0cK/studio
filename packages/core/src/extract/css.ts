@@ -269,7 +269,8 @@ export function scanCss(path: string, src: string, out: ItemCollector): void {
   };
   const add = (draft: ItemDraft, line: number) => out.add(draft, `${path}:${line}`);
   walk(text, 0, text.length, lineAt, (decls) => {
-    const font: Decl[] = [];
+    // The font properties the block sets; a later declaration, shorthand or not, replaces an earlier one.
+    const font = new Map<string, Decl>();
     for (const d of decls) {
       const value = textOnly(d.value);
       const hasFunction = /\b(?:var|calc|min|max|clamp)\(/i.test(value);
@@ -315,10 +316,13 @@ export function scanCss(path: string, src: string, out: ItemCollector): void {
           for (const l of lengthsIn(value))
             add({ kind, raw: l.raw, value: l.value, unit: l.unit }, d.line);
       }
-      if (/^font-(?:size|weight|family)$|^line-height$|^letter-spacing$/.test(d.prop)) font.push(d);
-      else if (d.prop === 'font') font.push(...fontShorthand(d));
+      if (/^font-(?:size|weight|family)$|^line-height$|^letter-spacing$/.test(d.prop)) {
+        font.set(d.prop, d);
+      } else if (d.prop === 'font') for (const l of fontShorthand(d)) font.set(l.prop, l);
     }
-    if (font.some((d) => /^font-(?:size|weight|family)$/.test(d.prop))) textStyle(font, add);
+    const fontDecls = [...font.values()];
+    if (fontDecls.some((d) => /^font-(?:size|weight|family)$/.test(d.prop)))
+      textStyle(fontDecls, add);
   });
 }
 
@@ -361,17 +365,19 @@ function textStyle(font: Decl[], add: (draft: ItemDraft, line: number) => void):
 function fontShorthand(d: Decl): Decl[] {
   const value = textOnly(d.value);
   if (/\b(?:var|calc|min|max|clamp)\(/i.test(value)) return [{ ...d, prop: 'font-size' }];
-  const size = new RegExp(`(?<=^|\\s)(-?\\d*\\.?\\d+(?:${UNITS}))(?:/(\\S+))?(?=\\s)`, 'i').exec(
-    d.value,
-  );
+  const size = new RegExp(
+    `(?<=^|\\s)(-?\\d*\\.?\\d+(?:${UNITS}))(?:\\s*/\\s*(\\S+))?(?=\\s)`,
+    'i',
+  ).exec(d.value);
   if (!size) return [];
   const out: Decl[] = [{ ...d, prop: 'font-size', value: size[1] as string }];
   const weight = d.value
     .slice(0, size.index)
     .split(/\s+/)
     .find((w) => /^(?:\d{3}|bold|bolder|lighter)$/i.test(w));
-  if (weight) out.push({ ...d, prop: 'font-weight', value: weight });
-  if (size[2]) out.push({ ...d, prop: 'line-height', value: size[2] });
+  // The shorthand resets what it does not name.
+  out.push({ ...d, prop: 'font-weight', value: weight ?? 'normal' });
+  out.push({ ...d, prop: 'line-height', value: size[2] ?? 'normal' });
   const family = d.value.slice(size.index + size[0].length).trim();
   if (family) out.push({ ...d, prop: 'font-family', value: family });
   return out;
