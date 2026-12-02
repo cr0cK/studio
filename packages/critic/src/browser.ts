@@ -27,16 +27,9 @@ export async function openBrowser(
   options: { deviceScaleFactor?: number } = {},
 ): Promise<BrowserSession> {
   let closed = false;
-  // The handlers are installed before Chromium starts: its process exists well before `launch`
+  // The handlers are installed before Chromium starts (below): its process exists well before `launch`
   // resolves, and a SIGINT in that window must still close it and exit 130, not kill us unhandled.
-  const launching: Promise<Browser> = chromium.launch({
-    headless: true,
-    handleSIGINT: false,
-    handleSIGTERM: false,
-    handleSIGHUP: false,
-  });
-  // A launch that fails is reported below; a close that races it must not leave it unhandled.
-  launching.catch(() => undefined);
+  let launching: Promise<Browser> | undefined;
   /** Memoized: a second signal, or `close()` during a signal, waits for the same cleanup. */
   let closing: Promise<void> | undefined;
   const close = (): Promise<void> => {
@@ -44,7 +37,7 @@ export async function openBrowser(
       closed = true;
       // A launch that never settles must not hold Ctrl-C: Chromium is on a pipe, so it ends with us.
       const started = await Promise.race([
-        launching.catch(() => undefined),
+        (launching ?? Promise.resolve(undefined)).catch(() => undefined),
         new Promise<undefined>((resolve) => {
           (setTimeout(resolve, LAUNCH_GRACE_MS) as unknown as NodeJS.Timeout).unref();
         }),
@@ -62,6 +55,14 @@ export async function openBrowser(
   const onSigterm = stop(143);
   process.on('SIGINT', onSigint);
   process.on('SIGTERM', onSigterm);
+  launching = chromium.launch({
+    headless: true,
+    handleSIGINT: false,
+    handleSIGTERM: false,
+    handleSIGHUP: false,
+  });
+  // A launch that fails is reported below; a close that races it must not leave it unhandled.
+  launching.catch(() => undefined);
   let browser: Browser;
   try {
     browser = await launching;
