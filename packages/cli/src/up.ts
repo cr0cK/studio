@@ -1,5 +1,14 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
-import { closeSync, constants, openSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  openSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -16,6 +25,7 @@ import {
 } from '@studio/server';
 import { cannotRun, EXIT, type Io, locate } from './commands.js';
 import { writeFileReplacing } from './design-dir.js';
+import { type ClaudeConfigPaths, readMobbinConfig } from './mobbin-config.js';
 
 const exec = promisify(execFile);
 
@@ -25,6 +35,8 @@ export interface UpSeams {
   pluginList?: () => Promise<string | undefined>;
   /** Runs `claude` in this terminal; the handle's `done` resolves with its exit code. */
   launch?: (args: string[], cwd: string) => { done: Promise<number>; stop: () => void };
+  /** Where to find Claude's global configuration. */
+  claudeConfig?: ClaudeConfigPaths | undefined;
   /** Opens a local HTML file by absolute path in the default browser; false when it cannot. */
   open?: (filePath: string) => Promise<boolean>;
   /** Ends the studio as Ctrl-C does, once the art director session is over. */
@@ -104,10 +116,15 @@ async function preflight(seams: UpSeams): Promise<string | undefined> {
   return undefined;
 }
 
-const MCP_CONFIG = `${JSON.stringify({ mcpServers: { studio: { command: 'studio', args: ['mcp'] } } }, null, 2)}\n`;
-
-const SETTINGS = `${JSON.stringify(
-  {
+function writeAgentConfig(root: string, studioDir: string, paths: ClaudeConfigPaths): void {
+  const mobbin = readMobbinConfig(root, paths, (path) => readFileSync(path, 'utf8'));
+  const mcpConfig = {
+    mcpServers: {
+      studio: { command: 'studio', args: ['mcp'] },
+      ...(mobbin ? { mobbin } : {}),
+    },
+  };
+  const settings = {
     permissions: {
       allow: [
         'mcp__studio__*',
@@ -117,13 +134,29 @@ const SETTINGS = `${JSON.stringify(
         'Grep',
         'Edit(design/**)',
         'Write(design/**)',
+        ...(mobbin ? ['mcp__mobbin__*'] : []),
       ],
-      deny: ['Edit(design/.studio/**)', 'Write(design/.studio/**)', 'Read(design/.studio/**)'],
+      deny: [
+        'Edit(design/.studio/**)',
+        'Write(design/.studio/**)',
+        // A recursive Read deny would block the images in design/.studio/references/.
+        // session.json holds the session token, and mcp.json may hold the copied Mobbin entry.
+        'Read(design/.studio/session.json)',
+        'Read(design/.studio/mcp.json)',
+        'Read(design/.studio/settings.json)',
+        'Read(design/.studio/lock*)',
+        'Read(design/.studio/*.jsonl)',
+        'Read(design/.studio/references.sequence)',
+      ],
     },
-  },
-  null,
-  2,
-)}\n`;
+  };
+  writeFileReplacing(
+    join(studioDir, 'mcp.json'),
+    `${JSON.stringify(mcpConfig, null, 2)}\n`,
+    mobbin ? 0o600 : undefined,
+  );
+  writeFileReplacing(join(studioDir, 'settings.json'), `${JSON.stringify(settings, null, 2)}\n`);
+}
 
 /** `studio up [--no-agent] [--inbox] [--open]` (LIV §1). */
 export async function runUp(args: string[], io: Io): Promise<number> {
@@ -241,8 +274,11 @@ export async function runUp(args: string[], io: Io): Promise<number> {
       if (!opened) io.stderr('studio: warning: could not open the browser; open the URL above\n');
     }
     if (!noAgent && !finished) {
-      writeFileReplacing(join(studioDir, 'mcp.json'), MCP_CONFIG);
-      writeFileReplacing(join(studioDir, 'settings.json'), SETTINGS);
+      writeAgentConfig(
+        root,
+        studioDir,
+        seams.claudeConfig ?? { home: homedir(), configDir: process.env.CLAUDE_CONFIG_DIR },
+      );
       const prompt = `Use the studio:direct skill: a studio up session${inbox ? ' in inbox mode' : ''}.`;
       // The prompt comes first: the channel flag takes every argument after it.
       const claudeArgs = [

@@ -15,9 +15,10 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readDesignFiles } from '@studio/server';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { BIN, ports } from './bridge-support.js';
 import { type Io, main } from './index.js';
+import { readMobbinConfig } from './mobbin-config.js';
 
 const FIXTURE = fileURLToPath(new URL('../../core/fixtures/notes/design', import.meta.url));
 const made: string[] = [];
@@ -68,6 +69,7 @@ function up(cwd: string, args: string[], seams: Io['up'] = {}): Run {
       ports: ports(),
       pluginList: async () => PLUGINS,
       launch: () => ({ done: new Promise<number>(() => undefined), stop: () => undefined }),
+      claudeConfig: { home: join(cwd, 'test-claude-home') },
       stop: controller.signal,
       webDir: join(cwd, 'no-web'),
       ...seams,
@@ -86,6 +88,102 @@ function up(cwd: string, args: string[], seams: Io['up'] = {}): Run {
 }
 
 const studioDir = (root: string) => join(root, 'design', '.studio');
+
+const STUDIO_SERVER = { command: 'studio', args: ['mcp'] };
+const STUDIO_PERMISSIONS = {
+  allow: [
+    'mcp__studio__*',
+    'Bash(studio:*)',
+    'Read',
+    'Glob',
+    'Grep',
+    'Edit(design/**)',
+    'Write(design/**)',
+  ],
+  deny: [
+    'Edit(design/.studio/**)',
+    'Write(design/.studio/**)',
+    'Read(design/.studio/session.json)',
+    'Read(design/.studio/mcp.json)',
+    'Read(design/.studio/settings.json)',
+    'Read(design/.studio/lock*)',
+    'Read(design/.studio/*.jsonl)',
+    'Read(design/.studio/references.sequence)',
+  ],
+};
+
+describe('Claude Mobbin config', () => {
+  const root = join(tmpdir(), 'product');
+  const home = join(tmpdir(), 'claude-home');
+  const globalPath = join(home, '.claude.json');
+  const projectPath = join(root, '.mcp.json');
+  const local = {
+    type: 'http',
+    url: 'https://local.example',
+    headers: { Token: `\${MOBBIN_KEY}` },
+  };
+  const projectEntry = { command: 'mobbin', args: ['serve'], env: { KEY: `\${MOBBIN_KEY}` } };
+  const user = { type: 'sse', url: 'https://user.example' };
+
+  test.each([
+    { scope: 'local', local, projectEntry, user, selected: local },
+    { scope: 'project', local: undefined, projectEntry, user, selected: projectEntry },
+    { scope: 'user', local: undefined, projectEntry: undefined, user, selected: user },
+    {
+      scope: 'none',
+      local: undefined,
+      projectEntry: undefined,
+      user: undefined,
+      selected: undefined,
+    },
+  ])('selects $scope in local, project, user order', ({ local, projectEntry, user, selected }) => {
+    const files = {
+      [globalPath]: {
+        projects: { [root]: { mcpServers: { mobbin: local } } },
+        mcpServers: { mobbin: user },
+      },
+      [projectPath]: { mcpServers: { mobbin: projectEntry } },
+    };
+    const readFile = vi.fn((path: string) => JSON.stringify(files[path]));
+    expect(readMobbinConfig(root, { home }, readFile)).toEqual(selected);
+    if (local) expect(readFile.mock.calls).toEqual([[globalPath]]);
+  });
+
+  test.each([
+    [null],
+    [[]],
+    ['mobbin'],
+    [{}],
+    [{ type: 'http', url: 23, command: 'mobbin' }],
+    [{ type: 'sse' }],
+    [{ type: 'stdio', command: 23 }],
+    [{ type: 'other', command: 'mobbin', url: 'https://wrong.example' }],
+  ])('skips a malformed server definition (%j)', (mobbin) => {
+    const global = {
+      projects: { [root]: { mcpServers: { mobbin } } },
+      mcpServers: { mobbin: user },
+    };
+    const readFile = (path: string) =>
+      JSON.stringify(path === globalPath ? global : { mcpServers: { mobbin } });
+    expect(readMobbinConfig(root, { home }, readFile)).toEqual(user);
+  });
+
+  test('ignores unreadable config and invalid JSON', () => {
+    const readFile = (path: string) => {
+      if (path === globalPath)
+        throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      return '{ invalid';
+    };
+    expect(readMobbinConfig(root, { home }, readFile)).toBeUndefined();
+    expect(
+      readMobbinConfig(root, { home }, (path) =>
+        path === globalPath
+          ? readFile(path)
+          : JSON.stringify({ mcpServers: { mobbin: projectEntry } }),
+      ),
+    ).toEqual(projectEntry);
+  });
+});
 
 describe('studio up: preflight (LIV §1, FND §8)', () => {
   test('without a design/ or a git repository it exits 2 like every command', async () => {
@@ -287,24 +385,84 @@ describe('studio up: the art director session (LIV §1)', () => {
       'server:studio',
     ]);
     expect(JSON.parse(readFileSync(join(studioDir(root), 'mcp.json'), 'utf8'))).toEqual({
-      mcpServers: { studio: { command: 'studio', args: ['mcp'] } },
+      mcpServers: { studio: STUDIO_SERVER },
     });
     expect(JSON.parse(readFileSync(join(studioDir(root), 'settings.json'), 'utf8'))).toEqual({
-      permissions: {
-        allow: [
-          'mcp__studio__*',
-          'Bash(studio:*)',
-          'Read',
-          'Glob',
-          'Grep',
-          'Edit(design/**)',
-          'Write(design/**)',
-        ],
-        deny: ['Edit(design/.studio/**)', 'Write(design/.studio/**)', 'Read(design/.studio/**)'],
-      },
+      permissions: STUDIO_PERMISSIONS,
     });
+    expect(statSync(join(studioDir(root), 'mcp.json')).mode & 0o777).toBe(0o666 & ~process.umask());
     run.stop();
     expect(await run.code).toBe(0);
+  });
+
+  test.each(['channel', 'inbox'])(
+    'copies Mobbin from CLAUDE_CONFIG_DIR in %s mode',
+    async (mode) => {
+      const root = project();
+      const configDir = join(root, 'claude-config');
+      const mcpPath = join(studioDir(root), 'mcp.json');
+      const mobbin = {
+        type: 'http',
+        url: 'https://mobbin.example',
+        headers: { Authorization: 'Bearer fixture-only' },
+      };
+      mkdirSync(configDir);
+      writeFileSync(
+        join(configDir, '.claude.json'),
+        JSON.stringify({
+          projects: { [root]: { mcpServers: { mobbin, unrelated: STUDIO_SERVER } } },
+        }),
+      );
+      // Replace an existing readable config with an owner-only file before launch.
+      mkdirSync(studioDir(root));
+      writeFileSync(mcpPath, '{}', { mode: 0o644 });
+      vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
+      const run = up(root, mode === 'inbox' ? ['--inbox'] : [], { claudeConfig: undefined });
+      try {
+        await run.url();
+        expect(JSON.parse(readFileSync(mcpPath, 'utf8'))).toEqual({
+          mcpServers: { studio: STUDIO_SERVER, mobbin },
+        });
+        expect(statSync(mcpPath).mode & 0o777).toBe(0o600);
+        expect(JSON.parse(readFileSync(join(studioDir(root), 'settings.json'), 'utf8'))).toEqual({
+          permissions: {
+            allow: [...STUDIO_PERMISSIONS.allow, 'mcp__mobbin__*'],
+            deny: STUDIO_PERMISSIONS.deny,
+          },
+        });
+        expect(run.out() + run.err()).not.toContain('fixture-only');
+      } finally {
+        vi.unstubAllEnvs();
+        run.stop();
+        expect(await run.code).toBe(0);
+      }
+    },
+  );
+
+  test('the read deny rules leave stored reference images accessible without Mobbin', async () => {
+    const root = project();
+    const run = up(root, ['--inbox']);
+    try {
+      await run.url();
+      const settings = JSON.parse(readFileSync(join(studioDir(root), 'settings.json'), 'utf8')) as {
+        permissions: { deny: string[] };
+      };
+      expect(settings.permissions).toEqual(STUDIO_PERMISSIONS);
+      // Check the parent paths too, since a deny that matches a parent blocks the image.
+      const paths = ['references', 'references/s1', 'references/s1/i1.png'];
+      for (const rule of settings.permissions.deny) {
+        const pattern = /^Read\(design\/\.studio\/(.+)\)$/.exec(rule)?.[1];
+        if (!pattern) continue;
+        const matches = new RegExp(`^${pattern.replaceAll('.', '\\.').replaceAll('*', '[^/]*')}$`);
+        expect(
+          paths.filter((path) => matches.test(path)),
+          rule,
+        ).toEqual([]);
+      }
+    } finally {
+      run.stop();
+      expect(await run.code).toBe(0);
+    }
   });
 
   test('--inbox: the prompt says so and there is no channel flag', async () => {

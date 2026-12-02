@@ -4,7 +4,7 @@ The instructions of studio's agents (FND §8), as a Claude Code plugin.
 
 | Component                                            | Role                                                                                                       |
 | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `skills/direct` (`studio:direct`)                    | The art director: change plans, workers, iterations, the first version in five steps                       |
+| `skills/direct` (`studio:direct`)                    | Art director for change plans, workers, iterations, the five-step first version, and Mobbin references     |
 | `agents/tokens`, `entities`, `kit`, `layout`, `page` | One worker per level of the design model; each edits one item and returns when `studio check` has no error |
 | `agents/visual-critic`                               | Reads screenshots with a rubric (tool `Read` only) and returns at most 10 findings                         |
 
