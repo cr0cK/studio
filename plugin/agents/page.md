@@ -76,5 +76,5 @@ Write files with the Write or Edit tool, never with shell redirection; one comma
    read) and rerun.
 4. On exit code 2, return `FAILED` with what studio printed. Otherwise, stop when there are no
    errors or after 5 rounds. Give `DONE` or `FAILED`, the file and any remaining findings.
-In a live session, use Studio MCP. Report `running`, then `passed` or `failed` with the error count
-via `mcp__studio__activity`, using your worker level and the iteration id from the art director.
+   In a live session, use Studio MCP. Report `running`, then `passed` or `failed` with the error count
+   via `mcp__studio__activity`, using your worker level and the iteration id from the art director.
