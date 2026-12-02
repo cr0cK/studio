@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawn } from 'node:child_process';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -65,6 +66,15 @@ async function run() {
     if (first) {
       first = false;
       record({ type: 'prompt', text });
+      const { childPidFile } = control();
+      if (childPidFile) {
+        const child = spawn(
+          'sh',
+          ['-c', `trap '' TERM; echo $$ > "$1"; exec sleep 300`, 'sh', childPidFile],
+          { stdio: 'ignore' },
+        );
+        child.unref();
+      }
       while (control().holdHello) await delay(10);
       record({ type: 'hello', ...(await post('hello', {})) });
       continue;

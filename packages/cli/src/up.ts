@@ -233,15 +233,17 @@ async function stopDetached(
   entry: string,
   graceMs: number,
 ): Promise<boolean> {
+  let agentPgid = agentGroup(readSession(dir), pid);
   signal(pid, 'SIGTERM');
   const deadline = Date.now() + graceMs;
   for (;;) {
     const alive = await isStudioProcess(pid, entry);
+    const currentAgentPgid = agentGroup(readSession(dir), pid);
+    agentPgid = currentAgentPgid ?? agentPgid;
     if (!alive) break;
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
-      const agentPgid = agentGroup(readSession(dir), pid);
-      if (agentPgid !== undefined) signal(-agentPgid, 'SIGKILL');
+      if (currentAgentPgid !== undefined) signal(-currentAgentPgid, 'SIGKILL');
       // The detached server leads its group, including any Git commands in flight.
       signal(-pid, 'SIGKILL');
       removeStoppedFiles(dir, pid);
@@ -249,8 +251,7 @@ async function stopDetached(
     }
     await delay(Math.min(100, remaining));
   }
-  // The server clears the group on agent exit and removes the session file on shutdown.
-  const agentPgid = agentGroup(readSession(dir), pid);
+  // The server removes the session file on shutdown, so use the last group we saw.
   if (agentPgid !== undefined && signal(-agentPgid, 0)) signal(-agentPgid, 'SIGKILL');
   return true;
 }

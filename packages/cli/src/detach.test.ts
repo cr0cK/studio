@@ -270,6 +270,46 @@ test('down sends SIGTERM only to the server after the second agent exit', async 
   expect(readSession(dir)).toBeUndefined();
 }, 7000);
 
+test('down kills a surviving agent child after the server removes its session and exits', async () => {
+  const { root, dir, env, control } = project();
+  const childPidFile = join(root, 'agent-child.pid');
+  writeFileSync(control, JSON.stringify({ childPidFile }));
+  // Simulate the server mistaking the leader's exit for the whole group's exit.
+  const source = `
+    import { main } from ${JSON.stringify(CLI)};
+    const kill = process.kill;
+    process.kill = (pid, signal) => kill(pid < 0 && signal === 0 ? -pid : pid, signal);
+    process.exitCode = await main(process.argv.slice(2), {
+      cwd: process.cwd(), stdout: (text) => process.stdout.write(text),
+      stderr: (text) => process.stderr.write(text), up: { entry: ${JSON.stringify(BIN)} }
+    });
+  `;
+  const server = launch(
+    root,
+    ['--input-type=module', '--eval', source, BIN, 'up', '--detached-server'],
+    env,
+    true,
+  );
+  const childPid = () =>
+    existsSync(childPidFile) ? Number(readFileSync(childPidFile, 'utf8')) : 0;
+  try {
+    const session = await current(dir);
+    await expect.poll(childPid).toBeGreaterThan(1);
+    expect(await launch(root, [BIN, 'down'], env).done).toMatchObject({
+      code: 0,
+      stdout: 'studio stopped\n',
+    });
+    expect((await server.done).code).toBe(0);
+    await stopped(dir, session);
+  } finally {
+    const pid = childPid();
+    if (pid > 1 && sessionAlive(pid)) {
+      process.kill(pid, 'SIGKILL');
+      await expect.poll(() => sessionAlive(pid)).toBe(false);
+    }
+  }
+}, 10_000);
+
 test.each(['--no-agent', '--inbox', '--open'])(
   'detach refuses %s before starting',
   async (flag) => {
