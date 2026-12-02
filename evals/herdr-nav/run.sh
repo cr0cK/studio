@@ -7,7 +7,9 @@
 set -u
 N=$1; W=$2; REPO=$3
 HERE=$(cd "$(dirname "$0")" && pwd)
-STUDIO=$(cd "$HERE/../.." && pwd)
+STUDIO=$(cd "$HERE/../.." && pwd -P) || exit 2
+STUDIO_GIT_DIR=$(git -C "$STUDIO" rev-parse --path-format=absolute --git-common-dir) || exit 2
+STUDIO_MAIN=$(cd "$STUDIO_GIT_DIR/.." && pwd -P) || exit 2
 MODEL=${MODEL:-claude-sonnet-5-5}
 mkdir -p "$W" || exit 2
 W=$(cd "$W" && pwd) || exit 2
@@ -23,8 +25,11 @@ for (const [r, ss] of byRoute) console.log("- `" + r + "`: " + ss.map((s) => s.i
 BRIEF=$(sed -e "s#{{STATES}}#$W/states#g" -e "s#{{BEFORE}}#$W/before#g" "$HERE/brief.md")
 BRIEF=${BRIEF//\{\{PAGES\}\}/$PAGES}
 cd "$REPO" || exit 2
-CFG=$(mktemp -d "$W/claude-config.XXXXXX") || exit 2
+CFG=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/claude-config.XXXXXX") || exit 2
 trap 'rm -rf -- "$CFG"' EXIT
+chmod 700 "$CFG" || exit 2
+CFG_REAL=$(cd "$CFG" && pwd -P) || exit 2
+CFG=$CFG_REAL
 cp -- "$HOME/.claude/.credentials.json" "$CFG/.credentials.json" || exit 2
 chmod 600 "$CFG/.credentials.json" || exit 2
 export CLAUDE_CONFIG_DIR="$CFG"
@@ -40,7 +45,7 @@ for f in Inter-Regular Inter-Medium Inter-SemiBold Inter-Bold JetBrainsMonoNL-Re
 done
 DENY=(Workflow CronCreate CronDelete CronList RemoteTrigger PushNotification WebFetch WebSearch)
 for tool in Read Grep Glob; do
-  for path in /home/alexis/workspace/studio /home/alexis/.ssh /home/alexis/.claude /home/alexis/.claude-ol; do
+  for path in "$CFG" "$STUDIO" "$STUDIO_MAIN" "$HOME/.ssh" "$HOME/.claude" "$HOME/.claude-ol"; do
     DENY+=("$tool(/$path/**)")
   done
 done
