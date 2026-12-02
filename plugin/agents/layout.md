@@ -20,7 +20,7 @@ product at stage `ia`, the app skeleton at stage `layout`, or a change). You own
   action. A zone's nodes follow the page rules: tokens only, no raw length or color.
 - `navigation` lists the product's top-level destinations: `label`, an `icon` of `design/icons/`,
   and `to`, the id of a state of a page. Every `to` of the navigation and of the zones' actions
-  must be an existing state id (`studio ia` lists pages and states; `grep '"id"' design/pages -r`).
+  must be an existing state id (Glob and Read `design/pages/**/*.json` for the `states` ids).
 - `adapt` maps each size class to `sidebar`, `bottom-bar` or `drawer`: the form the navigation
   takes. Compact is mobile first: `bottom-bar` or `drawer`; expanded: `sidebar`.
 - Compact width is the first design; the navigation controls are at least `minTarget` (from
@@ -33,7 +33,7 @@ product at stage `ia`, the app skeleton at stage `layout`, or a change). You own
 
 Write files with the Write or Edit tool, never with shell redirection; one command per Bash call (no `&&`, pipe or `cd`): run `studio` from the repository root.
 
-1. Read `layout/app.json`, `design/studio.json` (stage), `studio ia` output (`design/IA.md`), the
+1. Read `layout/app.json`, `design/studio.json` (stage), `design/IA.md` when it exists, the
    kit contracts you use, `design/DESIGN.md`.
 2. Edit. Run `studio check --json` (everything the stage checks; the layout reaches every page).
 3. Fix every `error` finding (`file` + `pointer`), rerun; `studio render <page> --viewport 375`

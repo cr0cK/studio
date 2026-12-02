@@ -61,8 +61,19 @@ describe('the studio plugin (FND §8)', () => {
   });
 
   test('every studio command and flag the instructions use exists in the CLI', () => {
-    const commands = [...HELP.matchAll(/^ {2}([a-z]+) /gm)].map((m) => m[1]);
-    expect(commands).toEqual(expect.arrayContaining(['init', 'check', 'render', 'impact', 'ia']));
+    // The help lists a command at two spaces of indent; its flags are on its own lines.
+    const blocks = new Map<string, string>();
+    let current = '';
+    for (const line of HELP.split('\n')) {
+      const m = /^ {2}([a-z]+)\b/.exec(line);
+      if (m?.[1]) {
+        current = m[1];
+        blocks.set(current, `${blocks.get(current) ?? ''}${line}\n`);
+      } else if (current) blocks.set(current, `${blocks.get(current)}${line}\n`);
+    }
+    expect([...blocks.keys()]).toEqual(
+      expect.arrayContaining(['init', 'check', 'render', 'impact', 'ia']),
+    );
     const files = [
       skill,
       ...[...WORKERS, 'visual-critic'].map(agent),
@@ -70,8 +81,9 @@ describe('the studio plugin (FND §8)', () => {
     ];
     for (const text of files) {
       for (const m of text.matchAll(/`studio ([a-z]+)([^`]*)`/g)) {
-        expect(commands, m[0]).toContain(m[1]);
-        for (const flag of m[2]?.match(/--[a-z]+/g) ?? []) expect(HELP, m[0]).toContain(flag);
+        const help = blocks.get(m[1] ?? '');
+        expect(help, m[0]).toBeDefined();
+        for (const flag of m[2]?.match(/--[a-z]+/g) ?? []) expect(help, m[0]).toContain(flag);
       }
     }
   });

@@ -40,8 +40,13 @@ Unattended (no owner; the art director takes the checkpoints and marks them `(pr
 claude -p --plugin-dir <studio repo>/plugin \
   --allowedTools "Task" "Read" "Glob" "Grep" "Edit(design/**)" "Write(design/**)" \
     "Bash(studio:*)" "Bash(git:*)" "Bash(ls:*)" "Bash(cat:*)" "Bash(cp:*)" "Bash(mkdir:*)" \
+  --max-turns 400 \
   "Use the studio:direct skill, unattended: <brief>"
 ```
+
+`--allowedTools` takes a list: give another option (`--max-turns`) between it and the prompt, or the
+prompt is read as one more tool. `--max-turns` is not in `claude --help` of 2.1.334 but is accepted and
+enforced.
 
 The instructions of each worker fit in 80 lines: they name their files, the rules of the model they must
 meet, and the loop (`studio check`, fix, at most 5 rounds).

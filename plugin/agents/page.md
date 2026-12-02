@@ -27,12 +27,12 @@ say so in your answer.
 - `data`: binding -> `{ entity, cardinality: "one"|"many", local? }`. `local: true` is data the
   device holds, never loading or in error.
 - `tree`: archetype slot -> list of nodes. `intent`: `{ summary, patterns: [{ pattern, why }] }`,
-  a pattern being a file name of `design/patterns/`. `provenance`: `{ "source": "hand" }`.
+  a pattern being a name of `design/patterns/` without `.md` (`forms`, `button`). `provenance`: `{ "source": "hand" }`.
 - A node: `{ type, id?, variant?, state?, props?, slots?, children?, when?, priority? }`. `type` is
   a primitive or a kit component; `variant` axis -> value; `props` literal values of the contract's
   prop types; `slots` slot -> nodes; `children` for primitives only.
-- Primitives: `Stack`, `Inline`, `Grid` (props `gap`: a space token path such as `space.16`,
-  `align`, `wrap`, `minColumn`); `Section` (`title`); `Text` (`role`: display, title, heading,
+- Primitives: `Stack` and `Inline` (props `gap`: a space token path such as `space.16`; `align`:
+  start, center, end, stretch; `wrap`: boolean), `Grid` (`gap`; `minColumn`: a `size.column.*` path); `Section` (`title`); `Text` (`role`: display, title, heading,
   body, label, caption, code; `text`); `Icon` (`name`); `Entity` (`bind`: a `one` binding, `view`:
   ref, row, card, header); `Collection` (`bind`: a `many` binding, `view`, `layout`: stack or
   grid, `groupBy`: a `key` field with a `ref`, `open`, `openView`). No raw length, color, position
@@ -55,10 +55,12 @@ say so in your answer.
   Bindings in those states draw nothing: show them with nodes under `when`.
 - In a `list-detail` page the `one` binding named `selected` selects the record whose detail is drawn.
 - `overlay` is a node or a list of nodes, one per layer; an overlay carries its dismiss action as a
-  node (exactly one `dismiss` unless its contract says `dismissible: false`, then none). A
+  node: a `modal` or `drawer` overlay holds exactly one `dismiss` action (none when its contract says
+  `dismissible: false`), and a primary Button is never a `dismiss`. A
   `destructive` action outside a `Dialog` needs `confirm` naming a state whose overlay is a `Dialog`
-  with a `destructive` action. At most one `primary` Button per layer; `form` and `auth` pages have
-  exactly one. A `Dialog` holds at most 3 inputs. Status never by color alone: `Status` has a label
+  with a `destructive` action. At most one `primary` Button per layer (the base layer counts once); a
+  page of an archetype with `primaryAction: "one"` (`form`, `auth`) has one on the base layer in
+  every state where no binding is `loading` or `error`. A `Dialog` holds at most 3 inputs. Status never by color alone: `Status` has a label
   and an icon.
 
 ## Loop

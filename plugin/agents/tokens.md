@@ -21,8 +21,9 @@ git.
   `danger`, `warning`, `success`, `info`, each with `on-<role>`, and `border`, `focus`. You may add
   a surface role `X` with `on-X`, a text variant `on-<role>-<variant>`, or a non-text role. Both
   theme files hold exactly the same paths; `background` is opaque.
-- Contrast, in each theme: each `on-<role>` over its `<role>` and `on-surface` over `background` at
-  least 4.5:1; each non-text role over `surface` at least 3:1.
+- Contrast, in each theme: each `on-<role>` and each variant `on-<role>-<variant>` (such as
+  `on-surface-muted`) over its `<role>` (the longest role its name starts with), and `on-surface`
+  over `background`, at least 4.5:1, a color with alpha being composited first; each non-text role over `surface` at least 3:1.
 - `space.<n>`: `n` is the value in px, a multiple of 4, plus `space.0`; at most 10 steps.
 - `size.json`: `size.border.<name>`, `size.focus-ring`, `size.icon.<name>`, `size.control.<name>`,
   `size.column.<name>`, all dimensions. Keep every `size.*` path a kit contract lists.

@@ -21,7 +21,7 @@ and never run git.
 - `views` has exactly `ref` (inline chip), `row`, `card`, `header`, each a list of nodes. A prop
   value may be `{ "bind": "<field>" }`; only entity views bind fields. Build views from kit
   components (contracts in `design/kit/`) and primitives (`Text` with `role` and `text`, `Stack`,
-  `Inline`, `Icon`, `Entity`); respect each contract's slots and prop types. In the `ListItem`
+  `Inline`, `Icon`; never `Entity` or `Collection`); respect each contract's slots and prop types. In the `ListItem`
   view, a status or state goes in the `trailing` slot as a `Status` or `Chip`; a status is never
   color alone.
 - `provenance`: `{ "source": "proposed" }` for entities you invent, `{ "source": "hand" }` when

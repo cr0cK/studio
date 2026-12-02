@@ -52,8 +52,9 @@ reaches. Then dispatch workers.
 - It starts only when `design/` has no uncommitted change (`git status --porcelain design/`). When
   it has some, ask the owner to commit or discard them; in an unattended run commit them first
   as `design: baseline`. A repository with no commit gets that first commit too.
-- The owner accepts: `git add design && git commit -m "design: <summary>"` (only `design/`). The
-  owner refuses: `git restore --staged --worktree design/` and `git clean -fd design/`. Nothing
+- The owner accepts: `git add design`, then `git commit -m "design: <summary>" -- design` (the
+  pathspec keeps anything else the owner staged out of it). The owner refuses: `git restore
+  --staged --worktree design/`, then `git clean -fd design/`: back to the last commit. Nothing
   outside `design/` is touched.
 - On acceptance, append the decisions to `design/DESIGN.md` before committing, each as `- **D<n>**
   (<YYYY-MM-DD>) <rule>`, numbered from 1 and never renumbered, with `(proposed)` after the date
@@ -66,8 +67,10 @@ reaches. Then dispatch workers.
 
 On an empty `design/`: `studio init` (add `--extract <paths>` for a brownfield product, then read
 `design/extract/debt.md`), commit it as `design: init`, write `## Intent`. Each step ends with
-`studio check` clean for its stage (`error` findings gone), a commit, and the next `stage` in
-`design/studio.json`. No page beyond the sample is filled before step 5.
+`studio check` clean for its stage (`error` findings gone) and moves `stage` on in
+`design/studio.json`; it is committed on the owner's acceptance (interactive: after the IA, after
+the direction, at the end; unattended: after each step). No page beyond the sample is filled before
+step 5.
 
 1. **IA** (`stage: ia`): the `studio:entities` worker (entities with fields, views, 3+ typical
    records each); then one `studio:page` worker per page of the brief, told "IA skeleton": id,
@@ -78,12 +81,15 @@ On an empty `design/`: `studio init` (add `--extract <paths>` for a brownfield p
    `studio:tokens` workers map `design/extract/inventory.json` (one per item, in parallel); greenfield,
    propose two or three directions (a few words each: mood, palette, type, density, radius). For each
    direction n in turn: tokens workers write it into `design/tokens/` (color pair, `type.json`,
-   `radius.json`, `elevation.json` in parallel), then `studio render <sample> --out
-   design/.render/direction-<n>` and copy `design/tokens/` to `design/.render/direction-<n>/tokens/`.
-   Show the contact sheets and stop for the owner, who picks one; a tokens worker writes the chosen
-   direction back from `design/.render/direction-<n>/tokens/`.
-3. **Kit** (`stage: kit`): one `studio:kit` worker per component the IA's pages use (and one for
-   icons the entities and pages need and `design/icons/` lacks), to fit the direction; one
+   `radius.json`, `elevation.json` in parallel), then `studio render --all --out design/.render/direction-<n>` (the sample is the only
+   filled page; it also writes that direction's contact sheet) and copy `design/tokens/` to
+   `design/.render/direction-<n>/tokens/`.
+   Show the contact sheets and stop for the owner, who picks one; one `studio:tokens` worker per
+   token item restores its file(s) from `design/.render/direction-<n>/tokens/`.
+3. **Kit** (`stage: kit`): from the brief, list the components each page will need (seed ones, or
+   new ones, each with its name and purpose). One `studio:kit` worker per component the pages use,
+   to fit the direction, and per new component (it creates it); one for icons the entities and
+   pages need and `design/icons/` lacks; one
    `studio:entities` worker for the entity views, now required. A worker with nothing to change
    returns `DONE` untouched.
 4. **Layout** (`stage: layout`): the `studio:layout` worker builds the app skeleton.
@@ -94,11 +100,12 @@ On an empty `design/`: `studio init` (add `--extract <paths>` for a brownfield p
 ## Checkpoints
 
 The owner's checkpoints are the IA (step 1) and the direction (step 2); the owner's acceptance of
-the first version is the last. At each one after step 1 (the direction, then the accepted result)
-run `studio render --all`, give the owner `design/.render/index.html` (the contact sheet), and run
+the first version is the last. At each one after step 1 (the direction, then the result), before
+the owner decides: run `studio render --all`, and run
 `studio:visual-critic` on 3 to 6 screenshots of representative states (`design/.render/<STATE>.light.375.png`,
 and a `.1280.` one), telling it the paths, the intent and the sheet. It returns at most 10 findings;
-turn them into one more change plan, run it once, re-check. Do not loop on the critic.
+turn them into one more change plan, run it once, re-check; then give the owner
+`design/.render/index.html` (the contact sheet). Do not loop on the critic.
 
 ## Unattended run
 
