@@ -34,7 +34,17 @@ mkdir -p -- "$work" || exit 2
 
 cfg=''
 snapshot=''
-trap '[[ -z "$snapshot" ]] || rm -rf -- "$snapshot"; [[ -z "$cfg" ]] || rm -rf -- "$cfg"' EXIT
+bundle_locked=0
+cleanup() {
+  local status=$?
+  if (( bundle_locked )) && ! chmod -R u+w -- "$bundle"; then
+    (( status != 0 )) || status=2
+  fi
+  [[ -z "$snapshot" ]] || rm -rf -- "$snapshot"
+  [[ -z "$cfg" ]] || rm -rf -- "$cfg"
+  exit "$status"
+}
+trap cleanup EXIT
 
 # Honor the explicit repository paths even if the caller exported Git overrides.
 git_vars=$(git rev-parse --local-env-vars) || exit 2
@@ -66,9 +76,14 @@ design=$(git -C "$repo" ls-tree HEAD -- design) || exit 2
 
 hash_bundle() (
   cd -- "$bundle" || exit 2
-  find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum --
+  export LC_ALL=C QUOTING_STYLE=shell-escape-always
+  find . \( -type f -o -type l -o -type d \) -print0 | sort -z |
+    xargs -0 -r stat --printf='%F %a %N\n' -- || exit 2
+  find . -type f -print0 | sort -z | xargs -0 -r sha256sum --
 )
 
+bundle_locked=1
+chmod -R a-w -- "$bundle" || exit 2
 manifest="$work/bundle.sha256"
 hash_bundle > "$manifest" || exit 2
 before=$(cat -- "$manifest") || exit 2
@@ -84,25 +99,46 @@ chmod 600 "$cfg/.credentials.json" || exit 2
 export CLAUDE_CONFIG_DIR="$cfg"
 export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
 
+deny=()
+for tool in Read Grep Glob; do
+  for path in "$cfg" "$checkout" "$HOME/.claude" "$HOME/.claude-ol" "$HOME/.ssh"; do
+    deny+=("$tool(/$path/**)")
+  done
+done
+
 cd -- "$repo/app" || exit 2
 log="$work/run-$attempt.txt"
 transcript="$work/transcript-$attempt.jsonl"
 printf 'started %s model=%s\n' "$(date -Is)" "$model" > "$log" || exit 2
 claude --version >> "$log" 2>&1
-timeout 5400 systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0 -- \
+# The scope deadline also stops descendants that leave timeout's process group.
+timeout -k 30 5400 systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0 \
+  -p RuntimeMaxSec=5400 -p TimeoutStopSec=30 -- \
   claude -p --strict-mcp-config --mcp-config '{"mcpServers":{}}' --setting-sources '' \
   --tools 'Read,Write,Edit,Glob,Grep,Bash' --permission-mode dontAsk \
   --allowedTools 'Read,Write,Edit,Glob,Grep,Bash(flutter:*),Bash(dart:*),Bash(studio compare:*)' \
+  --disallowedTools "${deny[@]}" \
   --model "$model" --add-dir "$bundle" --output-format stream-json --verbose \
-  "$instruction" < /dev/null > "$transcript" 2> "$work/claude-$attempt.err"
+  -- "$instruction" < /dev/null > "$transcript" 2> "$work/claude-$attempt.err"
 status=$?
 printf 'exit=%s finished %s\n' "$status" "$(date -Is)" >> "$log"
-git -C "$repo" status --porcelain --untracked-files=all | wc -l >> "$log"
+changes=$(git -C "$repo" status --porcelain --untracked-files=all 2>> "$log")
+if [[ -n "$changes" ]]; then
+  printf '%s\n' "$changes" | wc -l >> "$log"
+  printf '%s\n' "$changes" >> "$log"
+else
+  printf '0\n' >> "$log"
+fi
 
+bundle_status=0
 if after=$(hash_bundle) && [[ "$before" == "$after" ]]; then
   printf 'bundle unchanged\n' >> "$log"
 else
   printf 'BUNDLE CHANGED\n' >> "$log"
+  bundle_status=4
 fi
-node "$here/hof-stats.mjs" "$transcript" > "$work/stats-$attempt.json" 2>> "$log"
-exit "$status"
+node "$here/hof-stats.mjs" "$transcript" "$status" > "$work/stats-$attempt.json" 2>> "$log"
+stats_status=$?
+(( bundle_status == 0 )) || exit "$bundle_status"
+(( status == 0 )) || exit "$status"
+exit "$stats_status"

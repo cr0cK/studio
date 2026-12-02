@@ -5,8 +5,12 @@ const stats = {
   model: null,
   claudeCodeVersion: null,
   turns: null,
+  subtype: null,
+  isError: null,
+  permissionDenials: null,
   durationMs: null,
   costUsd: null,
+  exitStatus: process.argv[3] === undefined ? null : Number(process.argv[3]),
   toolCalls: Object.create(null),
   deniedCalls: 0,
 };
@@ -31,6 +35,11 @@ try {
     }
     if (event?.type === 'result') {
       stats.turns = event.num_turns ?? null;
+      stats.subtype = event.subtype ?? null;
+      stats.isError = event.is_error ?? null;
+      stats.permissionDenials = Array.isArray(event.permission_denials)
+        ? event.permission_denials.length
+        : null;
       stats.durationMs = event.duration_ms ?? null;
       stats.costUsd = event.total_cost_usd ?? null;
     }
@@ -53,6 +62,10 @@ try {
 } catch (error) {
   // Keep the summary available even when the transcript could not be opened or read.
   console.error(error.message);
+  process.exitCode = 1;
 }
 
 console.log(JSON.stringify(stats, null, 2));
+if (!process.exitCode && stats.exitStatus === 0 && stats.turns === null && stats.subtype === null) {
+  process.exitCode = 3;
+}
