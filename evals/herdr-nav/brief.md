@@ -28,7 +28,7 @@ viewports `landscape` (width 844, height 390) and `tablet` (width 1024, height 7
 Fonts: Inter (400, 500, 600, 700) and JetBrains Mono (400, 500, 600, 700) from `app/assets/fonts/`
 (`Inter-Regular.ttf`, `-Medium`, `-SemiBold`, `-Bold`; `JetBrainsMonoNL-*.ttf`), with their licenses
 `OFL-Inter.txt` and `OFL-JetBrainsMono.txt`. The tokens worker that writes `type.json` copies them
-into `design/fonts/` and maps each weight in `$extensions.studio.fontFiles`.
+into `design/fonts/` (relative paths from the repository root: `cp app/assets/fonts/<file> design/fonts/<file>`) and maps each weight in `$extensions.studio.fontFiles`.
 
 Brownfield: `studio init --extract app/lib/src/design_system`, then read `design/extract/debt.md`. The
 tokens and the component contracts come from the design system (extracted, corrected only to pass

@@ -15,7 +15,7 @@ the commits of this PR).
 | Names the herdr commit, the contact sheet, the proposed decisions | Below                                                                                                                      |
 
 - herdr-anywhere branch `studio/nav-model`, from `11665d2`, head **beb251319e59b7cd2ddfd820425e4ef55a23fbb5**, 7 commits
-  (`design: init` to `fidelity restore and decisions`), 197 files, `design/` only (`git diff --name-only 11665d2 HEAD` outside `design/`: none). Not pushed.
+  (`design: init` to `fidelity restore and decisions`), 197 files, `design/` only (`git diff --name-only 11665d2 HEAD` outside `design/`: none). Not pushed by this worker: the tick pushes `studio/nav-model` when it publishes this report.
 - Contact sheet (`studio render --all`, 845 files, every state at its viewports, both themes): `/home/alexis/workspace/studio/.git/sdp/FND.md.reports/fnd-p6-evidence/contact-sheet/index.html`.
   Pictures of the input, dark theme: `.../fnd-p6-evidence/before/<STATE>.png`.
 - Proposed decisions: D1 to D38 in `design/DESIGN.md` of the branch, all `(proposed)`: D1 to D5 tokens (7 roles, spacing scale 0 4 8 12 16 24 32 48, radius 0,
@@ -38,7 +38,7 @@ the mockup's own viewer, dark theme, at each state's viewport (phone, landscape,
 | Per state, median / max                 | 8 / 11                                                 | 4 / 5                |
 | Spacing values off the 4 px scale (set) | 14 (1, 2, 3, 5, 6, 7, 9, 10, 10.5, 14, 18, 34, 35, 38) | 0                    |
 
-Data: `results/metrics-before.json`, `results/metrics-after.json`. The static checks of §7 (`entity-text`, `status-role-scope`, `status-cue`, `overlay-dismiss`,
+The rebuild uses 5 of the model's 8 scale steps (24 and 48 are defined, unused in the drawn states). Both sides are measured in the dark theme; roots differ (`.phone` vs `.studio-screen`), only the first font family of a stack is compared, and `::before/::after` text is ignored. Data: `results/metrics-before.json`, `results/metrics-after.json`. The static checks of §7 (`entity-text`, `status-role-scope`, `status-cue`, `overlay-dismiss`,
 `off-scale-spacing`, `touch-target` at 48) are 0 errors in the final `studio check`.
 
 ## Times (§4.3)
@@ -58,13 +58,16 @@ One unattended run (of at most 2); no second run was needed. Started 13:43, ende
 - **Allowlist of run 1** (committed at b216f66, wider than wanted): `Task Read Glob Grep Edit(design/**) Write(design/**) Bash(studio:*) Bash(git status:*) Bash(git add:*)
   Bash(git commit:*) Bash(git log:*) Bash(git diff:*) Bash(git restore:*) Bash(git clean:*) Bash(ls:*) Bash(cat:*) Bash(mkdir design/*) Bash(cp app/assets/fonts/*) Bash(date:*)`.
   The tick's review found it too wide; `run.sh` at 4cc3224 now has `Task Read Glob Grep Edit(design/**) Write(design/**) Bash(studio:*) Bash(git add design:*) Bash(git commit:*)
-  Bash(mkdir design/fonts)` and one exact `cp` rule per font file. That narrowed list was **not** run (no second run was needed); `Read` is still unrestricted, so a worker can read the studio checkout.
+  Bash(mkdir design/fonts)` and one exact `cp` rule per font file (a later review pinned `studio` to its subcommands and `git commit` to `-m`). That narrowed list was **not** run (no second run was needed); `Read` is still unrestricted, so a worker can read the studio checkout.
 - Calls: 2131 tool calls, 1949 by sub-agents. Agents: kit 34, page 22, visual-critic 20, entities 7, tokens 5, layout 2.
 - Director discipline: it wrote only `design/DESIGN.md` (7), `design/studio.json` (5) and `design/fonts/.gitkeep` (1, outside its rule). A sub-agent or the director read the studio
   repository's checkout 7 times (a few `Grep`, one `Read` of `docs/specs/FND.md`), so the instructions alone did not carry every rule (see Follow-ups).
 - Allowlist gating (#19): 136 Bash calls fell outside the allowlist, 40 of them in sub-agents were denied (`sed` 6, `python3` 9, `mkdir` 3, `bash` 1, `cd ...; <write>` and others); 96
   ran, all read-only (`grep` 75, `cd ...; cat` 15, `which` 2, `head` 1, `sleep` 2, one compound read). So here `--allowedTools` did gate sub-agent Bash for writing commands, unlike P5's
   acceptance; read-only commands are auto-allowed by Claude Code. Classification is by the tool result's denial text, not exact.
+
+- Residual risks of the allowlist, even narrowed: `studio render --out` and `studio init`/`extract` take paths, and `git commit -m` still accepts `-a`; `Task`, `Read` and `Glob` are unrestricted.
+- **Leak the isolation does not stop**: `--setting-sources project` drops the owner's settings, but the owner's `~/.claude/CLAUDE.md` and auto-memory still load into the session (they are not setting sources). The run's outputs show no effect (English throughout, no questions), but the baseline is not hermetic.
 
 ### Time per page worker (from the director's report, seconds; build, then fidelity restore, follow-up fixes in brackets)
 

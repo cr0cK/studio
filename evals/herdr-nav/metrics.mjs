@@ -4,7 +4,7 @@
 //       Draws each state of input/NAV.html in its viewer (phone, landscape or tablet as the state
 //       says), measures it, and saves <dir>/<ID>.png.
 //   node metrics.mjs after <render dir> [--out <dir>] [--theme light|dark]
-//       Measures the files `studio render --all --out <render dir>` wrote:
+//       Measures the files `studio render --all --out <render dir>` wrote (theme dark by default, as the input):
 //       <ID>.<theme>.<viewport>.html, one per state at its input viewport (375, landscape, tablet).
 // Prints one JSON document { perState, union } and writes <out>/metrics-<mode>.json.
 //
@@ -70,7 +70,14 @@ export function measureDocument() {
   return { styles: [...styles], spacing: [...spacing] };
 }
 
-function summarize(perState) {
+function median(a) {
+  const b = [...a].sort((x, y) => x - y);
+  return b.length ? (b[(b.length - 1) >> 1] + b[b.length >> 1]) / 2 : 0;
+}
+
+function summarize(all) {
+  // A state that was not drawn (missing file) is reported, never counted as zero.
+  const perState = Object.fromEntries(Object.entries(all).filter(([, s]) => !s.missing));
   const styles = new Map();
   const spacing = new Map();
   for (const s of Object.values(perState)) {
@@ -78,7 +85,14 @@ function summarize(perState) {
     for (const [k, n] of s.spacing) spacing.set(k, (spacing.get(k) ?? 0) + n);
   }
   const sorted = (m, f) => [...m].sort((a, b) => f(a[0], b[0]));
+  const ns = Object.values(perState).map((s) => s.styles.length);
+  const nv = Object.values(perState).map((s) => s.spacing.length);
   return {
+    states: ns.length,
+    perStateMedian: { styles: median(ns), spacing: median(nv) },
+    perStateMax: { styles: Math.max(...ns), spacing: Math.max(...nv) },
+    lineHeightNormal: [...styles].filter(([k]) => k.split('|')[3] === 'normal').length,
+    offScale: [...spacing.keys()].filter((v) => v % 4 !== 0),
     textStyles: styles.size,
     spacingValues: spacing.size,
     styles: sorted(styles, (a, b) => a.localeCompare(b)),
@@ -146,7 +160,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const [mode, ...rest] = process.argv.slice(2);
   const flag = (n, d) => (rest.includes(n) ? rest[rest.indexOf(n) + 1] : d);
   const out = resolve(flag('--out', join(HERE, 'out')));
-  const theme = flag('--theme', mode === 'before' ? 'dark' : 'light');
+  const theme = flag('--theme', 'dark'); // the mockup's default; compare like with like
   mkdirSync(out, { recursive: true });
   const browser = await chromium.launch();
   try {
@@ -158,7 +172,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const missing = Object.entries(perState)
       .filter(([, s]) => s.missing)
       .map(([id]) => id);
-    if (missing.length) doc.missing = missing;
+    if (missing.length) {
+      doc.missing = missing;
+      process.exitCode = 1; // a truncated render set must not look like a lower count
+    }
     writeFileSync(join(out, `metrics-${mode}.json`), `${JSON.stringify(doc, null, 2)}\n`);
     console.log(
       JSON.stringify(

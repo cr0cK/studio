@@ -1,18 +1,71 @@
 {
   "mode": "after",
   "theme": "dark",
+  "states": 57,
+  "perStateMedian": {
+    "styles": 6,
+    "spacing": 4
+  },
+  "perStateMax": {
+    "styles": 7,
+    "spacing": 5
+  },
+  "lineHeightNormal": 0,
+  "offScale": [],
   "textStyles": 7,
   "spacingValues": 5,
   "styles": [
-    ["Inter|11.5|600|14.95|0|normal|none", 441],
-    ["Inter|11|500|14.85|0|normal|none", 1118],
-    ["Inter|12.5|400|17.5|0|normal|none", 328],
-    ["Inter|12.5|700|17.5|0|normal|none", 8],
-    ["Inter|13|700|16.9|0.5|normal|none", 136],
-    ["Inter|15|700|19.5|0|normal|none", 89],
-    ["JetBrains Mono|12|400|16.8|0|normal|none", 277]
+    [
+      "Inter|11.5|600|14.95|0|normal|none",
+      441
+    ],
+    [
+      "Inter|11|500|14.85|0|normal|none",
+      1118
+    ],
+    [
+      "Inter|12.5|400|17.5|0|normal|none",
+      328
+    ],
+    [
+      "Inter|12.5|700|17.5|0|normal|none",
+      8
+    ],
+    [
+      "Inter|13|700|16.9|0.5|normal|none",
+      136
+    ],
+    [
+      "Inter|15|700|19.5|0|normal|none",
+      89
+    ],
+    [
+      "JetBrains Mono|12|400|16.8|0|normal|none",
+      277
+    ]
   ],
-  "spacing": [[4, 3662], [8, 5186], [12, 1280], [16, 2406], [32, 132]],
+  "spacing": [
+    [
+      4,
+      3662
+    ],
+    [
+      8,
+      5186
+    ],
+    [
+      12,
+      1280
+    ],
+    [
+      16,
+      2406
+    ],
+    [
+      32,
+      132
+    ]
+  ],
   "perStateStyles": {
     "SSH-EMPTY": 6,
     "SSH-MACHINES": 6,

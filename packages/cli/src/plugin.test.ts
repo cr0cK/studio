@@ -136,9 +136,14 @@ describe('the studio plugin (FND §8)', () => {
 
   test('the settings a brownfield brief states have a writer (FND §7)', () => {
     // minTarget and viewports go through the art director, fonts through the tokens worker.
-    expect(skill).toMatch(/`minTarget`[\s\S]*`viewports`[\s\S]*when the brief states them/);
+    const tools = /## Your tools([\s\S]*?)\n## /.exec(skill)?.[1] ?? '';
+    expect(tools).toMatch(
+      /design\/studio\.json`: its `stage`, and its settings `minTarget` and `viewports`/,
+    );
     expect(skill).toMatch(/apply the settings the brief states to `design\/studio.json`/);
-    expect(agent('tokens')).toMatch(/you own `design\/fonts\/`/);
+    expect(agent('tokens')).toMatch(
+      /you own `design\/fonts\/`[\s\S]*mkdir design\/fonts[\s\S]*cp <source>/,
+    );
   });
 
   test('every studio command and flag the instructions use exists in the CLI', () => {
