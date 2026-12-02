@@ -39,4 +39,5 @@ export type WorkerResponse =
       failures: RenderFailure[];
       origins: Record<string, { file: string; pointer: string }>;
     }
-  | { type: 'error'; id: number; message: string };
+  | { type: 'error'; id: number; message: string }
+  | { type: 'init-error'; message: string };

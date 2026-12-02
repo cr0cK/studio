@@ -1,4 +1,5 @@
 export { renderDocument, sizeClassOf } from './document.js';
+export { describeThrown } from './draw.js';
 export { nodeName } from './names.js';
 export type {
   KitImpl,

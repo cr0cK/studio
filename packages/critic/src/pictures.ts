@@ -1,7 +1,7 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Finding, Model, PageEntry } from '@studio/core';
-import { sizeClassOf } from '@studio/renderer-web';
+import { describeThrown, sizeClassOf } from '@studio/renderer-web';
 import { openBrowser } from './browser.js';
 import { KitWorker } from './worker-client.js';
 
@@ -215,13 +215,15 @@ export async function renderPictures(options: PictureOptions): Promise<PictureRe
           written.push(`${picture.name}.html`, `${picture.name}.png`);
           done.push(picture);
         } catch (error) {
+          // No half pair: the picture goes with the page file that failed to follow it.
+          rmSync(join(outDir, `${picture.name}.png`), { force: true });
           findings.set(JSON.stringify([picture.name, 'draw']), {
             check: 'render',
             severity: 'error',
             file: picture.page.file,
             page: picture.page.id,
             state: state?.id ?? '',
-            message: `the state could not be drawn: ${(error as Error).message}`,
+            message: `the state could not be drawn: ${describeThrown(error)}`,
           });
         }
       }

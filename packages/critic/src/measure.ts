@@ -239,8 +239,8 @@ export function measure(args: MeasureArgs): RawFinding[] {
     let full: Element | null = el.closest('[title], [aria-label]');
     let supplied = false;
     while (full && comp?.contains(full)) {
-      const label = squash(full.getAttribute('title') ?? full.getAttribute('aria-label') ?? '');
-      if (label !== '' && label.includes(text)) {
+      const labels = ['title', 'aria-label'].map((a) => squash(full?.getAttribute(a) ?? ''));
+      if (labels.some((label) => label !== '' && label.includes(text))) {
         supplied = true;
         break;
       }

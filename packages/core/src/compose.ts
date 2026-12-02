@@ -254,9 +254,10 @@ function expandRecords(
   const targetSets = own(model.data, field.ref)?.sets;
   // A `key` of a derived set keeps the values of `typical` (FND §2.4), so it joins to `typical`
   // records; under a stress set the original ones are kept apart (`JOIN_SET`).
-  const derived = (DERIVED_SET_NAMES as readonly string[]).includes(setName);
+  const derived =
+    setName === 'typical' || (DERIVED_SET_NAMES as readonly string[]).includes(setName);
   const targets =
-    own(targetSets, JOIN_SET) ??
+    (derived ? own(targetSets, JOIN_SET) : undefined) ??
     own(targetSets, derived ? 'typical' : setName) ??
     own(targetSets, 'typical') ??
     [];

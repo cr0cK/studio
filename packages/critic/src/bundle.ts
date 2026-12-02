@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { KitMap } from '@studio/renderer-web';
+import { describeThrown } from '@studio/renderer-web';
 import { build, type Message, type Plugin } from 'esbuild';
 
 const require = createRequire(import.meta.url);
@@ -103,9 +104,9 @@ export async function loadKit(
           ? { component: mod.default as never }
           : { error: `${entry} does not default-export a component` };
     } catch (error) {
-      const failure = error as { errors?: Message[]; message?: string };
+      const failure = error as { errors?: Message[] } | null;
       kit[name] = {
-        error: `failed to build: ${describe(failure.errors?.[0]) || failure.message}`,
+        error: `failed to build: ${describe(failure?.errors?.[0]) || describeThrown(error)}`,
       };
     }
   }

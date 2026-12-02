@@ -9,7 +9,14 @@ import {
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fontFaceCss, shellCss, tokenCss } from './css.js';
-import { aloneProps, type Ctx, drawNode, instanceKey, KitNodeForCheck } from './draw.js';
+import {
+  aloneProps,
+  type Ctx,
+  describeThrown,
+  drawNode,
+  instanceKey,
+  KitNodeForCheck,
+} from './draw.js';
 import { nodeName } from './names.js';
 import type { RenderFailure, RenderInput, RenderOutput } from './types.js';
 
@@ -126,7 +133,7 @@ export function renderDocument(input: RenderInput): RenderOutput {
         }),
       );
     } catch (error) {
-      const message = `threw while rendering: ${(error as Error).message}`;
+      const message = `threw while rendering: ${describeThrown(error)}`;
       ctx.broken.set(key, message);
       report(c.type, message);
     }
@@ -201,7 +208,7 @@ export function renderDocument(input: RenderInput): RenderOutput {
     markup = renderToStaticMarkup(body() as never);
   } catch (error) {
     // The page cannot be drawn whole: draw each instance alone, each in its own guard.
-    failures.push({ message: `the page failed to render: ${(error as Error).message}` });
+    failures.push({ message: `the page failed to render: ${describeThrown(error)}` });
     const pieces = instances.map(({ node: c, record }, i) => {
       try {
         const impl = input.kit[c.type];

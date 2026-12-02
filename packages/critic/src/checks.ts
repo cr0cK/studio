@@ -9,7 +9,7 @@ import {
   STRESS_SETS,
   usesTypicalSet,
 } from '@studio/core';
-import { sizeClassOf } from '@studio/renderer-web';
+import { describeThrown, sizeClassOf } from '@studio/renderer-web';
 import type { Page } from 'playwright';
 import { type BrowserSession, openBrowser } from './browser.js';
 import { type MeasureArgs, measure, type RawFinding } from './measure.js';
@@ -289,7 +289,7 @@ export async function runRenderChecks(options: RenderChecksOptions): Promise<Fin
             width: job.width,
             viewport: job.viewport,
             theme: job.theme,
-            message: `the state could not be drawn: ${(error as Error).message}`,
+            message: `the state could not be drawn: ${describeThrown(error)}`,
           };
           failures.set(JSON.stringify([f.check, f.page, f.state, f.message]), f);
           continue;

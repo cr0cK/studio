@@ -1,3 +1,5 @@
+import { readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { afterEach, expect, test } from 'vitest';
 import { demoFiles, edit, errorIds, load, renderChecks, replaceIn } from './test-support.js';
 import { KitWorker } from './worker-client.js';
@@ -112,6 +114,9 @@ test(
     expect(list.failures).toEqual([{ component: 'Chip', message: 'threw while rendering: boom' }]);
     // siblings of the failing component draw
     expect(list.html).toContain('data-studio-component="Button"');
+    // exactly one Chip is an error box; the healthy ones of the same type still draw
+    expect(list.html.match(/<[^>]*studio-error-box[^>]*>Chip:/g)).toHaveLength(1);
+    expect(list.html).toMatch(/<[a-z]+\b[^>]*data-studio-component="Chip"/);
     const settings = await draw(files, 'settings', 'SETTINGS');
     expect(settings.html).toMatch(/role="switch"/);
     const banner = await draw(files, 'overview', 'OVERVIEW-OFFLINE');
@@ -260,4 +265,50 @@ test(
     expect(errorIds(await renderChecks(files, { pages: ['notes-list'] }))).toContain('overflow');
   },
   TIMEOUT * 2,
+);
+
+test(
+  'a component that throws null is an error box, not a failed page',
+  async () => {
+    const files = edit((f) =>
+      replaceIn(
+        f,
+        'design/kit/web/Chip.tsx',
+        'export default function Chip({ state, props }: KitProps) {',
+        "export default function Chip({ state, props }: KitProps) {\n  if (props.label === 'Pinned') throw null;",
+      ),
+    );
+    const list = await draw(files, 'notes-list', 'NOTES-LIST');
+    expect(list.failures).toEqual([{ component: 'Chip', message: 'threw while rendering: null' }]);
+    expect(list.html).toContain('data-studio-component="Button"');
+  },
+  TIMEOUT,
+);
+
+test(
+  'a kit that throws null on import fails that component alone',
+  async () => {
+    const files = edit((f) => {
+      f['design/kit/web/Chip.tsx'] = `throw null;\n${f['design/kit/web/Chip.tsx']}`;
+    });
+    const list = await draw(files, 'notes-list', 'NOTES-LIST');
+    expect(list.failures[0]?.component).toBe('Chip');
+    expect(list.failures[0]?.message).toMatch(/failed to build/);
+  },
+  TIMEOUT,
+);
+
+test(
+  'closing the worker removes the kit directory of its process',
+  async () => {
+    const files = edit(() => undefined);
+    const worker = new KitWorker(files, {}, 20_000);
+    await worker.start();
+    const before = readdirSync(tmpdir()).filter((n) => n.startsWith('studio-kit-'));
+    expect(before.length).toBeGreaterThan(0);
+    worker.close();
+    const after = readdirSync(tmpdir()).filter((n) => n.startsWith('studio-kit-'));
+    expect(after.length).toBeLessThan(before.length);
+  },
+  TIMEOUT,
 );

@@ -35,6 +35,12 @@ export interface Rendered {
 /** A render that did not complete: the worker threw, hung, or died. */
 export class RenderError extends Error {}
 
+/** Workers alive in this process: the process's exit reaps them, whatever ended it. */
+const LIVE = new Set<KitWorker>();
+process.on('exit', () => {
+  for (const worker of LIVE) worker.reap();
+});
+
 /** The render worker, seen from its parent (FND §3). */
 export class KitWorker {
   private child: ChildProcess | undefined;
@@ -66,7 +72,9 @@ export class KitWorker {
     this.ready ??= new Promise((resolve, reject) => {
       // The parent owns the directory the kit bundles are written to, so it is removed even if the
       // worker is killed while loading.
-      this.kitDir = mkdtempSync(join(tmpdir(), 'studio-kit-'));
+      const kitDir = mkdtempSync(join(tmpdir(), 'studio-kit-'));
+      this.kitDir = kitDir;
+      LIVE.add(this);
       const child = fork(workerFile(), [], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
       this.child = child;
       // Loading the kit runs the product's module code: it too may hang.
@@ -82,11 +90,15 @@ export class KitWorker {
         if (message.type === 'ready') {
           clearTimeout(timer);
           resolve(message.buildErrors);
+        } else if (message.type === 'init-error') {
+          fail(new RenderError(`loading the kit failed: ${message.message}`));
+          this.kill();
         } else this.settle(message);
       });
       child.on('error', fail);
       child.on('exit', (code, signal) => {
         // A worker that was killed, or replaced, is not a failure of the current one.
+        rmSync(kitDir, { recursive: true, force: true });
         if (this.child !== child) return;
         const error = new RenderError(`the render worker ended (${signal ?? code})`);
         fail(error);
@@ -95,14 +107,19 @@ export class KitWorker {
         this.ready = undefined;
       });
       child.on('disconnect', () => fail(new RenderError('the render worker disconnected')));
-      child.send({ type: 'init', files: this.files, fonts: this.fonts, kitDir: this.kitDir });
+      child.send({ type: 'init', files: this.files, fonts: this.fonts, kitDir });
     });
     this.ready.catch(() => undefined);
     return this.ready;
   }
 
   private settle(message: WorkerResponse): void {
-    if (message.type === 'ready' || this.pending?.id !== message.id) return;
+    if (
+      message.type === 'ready' ||
+      message.type === 'init-error' ||
+      this.pending?.id !== message.id
+    )
+      return;
     const entry = this.pending;
     clearTimeout(entry.timer);
     this.pending = undefined;
@@ -148,6 +165,14 @@ export class KitWorker {
     if (child && child.exitCode === null && !child.killed) child.kill('SIGKILL');
     if (this.kitDir) rmSync(this.kitDir, { recursive: true, force: true });
     this.kitDir = undefined;
+    LIVE.delete(this);
+  }
+
+  /** Synchronous teardown for the process's own exit (a signal included). */
+  reap(): void {
+    this.closed = true;
+    this.child?.kill('SIGKILL');
+    if (this.kitDir) rmSync(this.kitDir, { recursive: true, force: true });
   }
 
   /** Ends the process for good; a pending render fails. */

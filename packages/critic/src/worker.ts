@@ -1,5 +1,5 @@
 import { layoutPage, loadModel, type Model, type PageEntry, withStressSet } from '@studio/core';
-import { type KitMap, renderDocument } from '@studio/renderer-web';
+import { describeThrown, type KitMap, renderDocument } from '@studio/renderer-web';
 import { loadKit } from './bundle.js';
 import type { WorkerRequest, WorkerResponse } from './protocol.js';
 
@@ -62,11 +62,11 @@ async function handle(message: WorkerRequest): Promise<void> {
 
 process.on('message', (message: WorkerRequest) => {
   handle(message).catch((error: unknown) =>
-    send({
-      type: 'error',
-      id: 'id' in message ? message.id : 0,
-      message: (error as Error).message ?? String(error),
-    }),
+    send(
+      message.type === 'init'
+        ? { type: 'init-error', message: describeThrown(error) }
+        : { type: 'error', id: message.id, message: describeThrown(error) },
+    ),
   );
 });
 // The parent going away ends the worker.

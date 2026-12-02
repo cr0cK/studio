@@ -406,7 +406,23 @@ function drawKit(c: CNode, ctx: Ctx): ReactNode {
 
 /** Renders one kit node alone, with empty slots: the pre-check of FND §3 "Failures". */
 export function aloneProps(c: CNode, ctx: Ctx) {
-  return kitProps(c, ctx, {});
+  // Slots the node fills get an inert placeholder: a component that requires a slot still renders,
+  // and a failing child is not blamed on its parent.
+  const slots: Record<string, ReactNode> = {};
+  for (const name of Object.keys(c.slots)) slots[name] = <span />;
+  const first = Object.keys(ctx.model.kit[c.type]?.kit.slots ?? {})[0];
+  if (c.children.length > 0 && first && slots[first] === undefined) slots[first] = <span />;
+  return kitProps(c, ctx, slots);
+}
+
+/** What a thrown value says, whatever it is (`throw null` included). */
+export function describeThrown(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  try {
+    return String(error);
+  } catch {
+    return 'unprintable value';
+  }
 }
 
 export type { ComposedState };

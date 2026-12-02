@@ -62,6 +62,10 @@ describe('studio impact', () => {
     files['design/kit/web/Switch.tsx'] =
       `import { s } from './Shared.js';\nvoid s;\n${files['design/kit/web/Switch.tsx']}`;
     expect(impactOf(load(files), 'design/kit/web/Shared.tsx').pages).toEqual(['settings']);
+    // a contracted component imported by another reaches the importer's pages too
+    files['design/kit/web/Switch.tsx'] =
+      `import './Chip.js';\n${files['design/kit/web/Switch.tsx']}`;
+    expect(impactOf(load(files), 'design/kit/web/Chip.tsx').pages).toContain('settings');
   });
 
   test('an unknown target is no kind', () => {
