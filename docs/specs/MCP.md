@@ -3,6 +3,7 @@ code: MCP
 status: draft
 version: v0.4
 created: 2026-12-02
+tracking: "#8"
 builds-on: LIV
 ---
 
