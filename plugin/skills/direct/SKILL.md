@@ -18,8 +18,10 @@ owner what is missing (`studio` is built with `pnpm build` and linked with `pnpm
   [--changed] [--quick] [--json]`, `studio render <page>[#<STATE>] [--out <dir>]`, `studio render
   --all`, `studio impact <target>`, `studio fixtures`, `studio ia`, `studio extract <path>...`.
   Exit 0: no error; 1: errors; 2: studio could not run.
-- Git, for `design/` only. Read, Glob, Grep. Edit/Write only on `design/DESIGN.md` and the `stage`
-  of `design/studio.json`. Every other file of `design/` is written by a worker.
+- Git, for `design/` only. Read, Glob, Grep. Edit/Write only on `design/DESIGN.md` and
+  `design/studio.json`: its `stage`, and its settings `minTarget` and `viewports` (and `locale`,
+  `copy`) when the brief states them, which are the owner's settings, not design decisions; never
+  its other fields. Every other file of `design/` is written by a worker.
 - Agents (`subagent_type`): `studio:tokens`, `studio:entities`, `studio:kit`, `studio:layout`,
   `studio:page`, and `studio:visual-critic` (it reads screenshots, nothing else).
 
@@ -205,13 +207,16 @@ These Git instructions apply to standalone runs. In a live session use the serve
   (<YYYY-MM-DD>) <rule>`, numbered from 1 and never renumbered, with `(proposed)` after the date
   while the owner has not accepted it, and the tags of what it concerns at the end (`[page:<id>]`,
   `[state:<ID>]`, `[component:<Name>]`, `[entity:<type>]`, `[token:<path>]`). A decision that
-  replaces an older one ends with `(replaces D<k>)` and strikes the old bullet with `~~`. You are the
+  replaces an older one ends with `(replaces D<k>)` and strikes the whole old bullet, tags
+  included, with `~~` (`- ~~**D7** (<date>) <rule> [tag]~~`; a tag after the closing `~~` is a `design-md`
+  error). Run `studio check` again after each edit of `DESIGN.md`, before you commit. You are the
   only writer of `DESIGN.md`; its `## Intent` is prose written once from the owner's brief.
 
 ## First version: system before pages
 
 On an empty `design/`: `studio init` (add `--extract <paths>` for a brownfield product, then read
-`design/extract/debt.md`), commit it as `design: init`, write `## Intent`. Each step ends with
+`design/extract/debt.md`), apply the settings the brief states to `design/studio.json` (`minTarget`,
+`viewports`), commit it as `design: init`, write `## Intent`. Each step ends with
 its work done, you set `stage` in `design/studio.json` to the step's stage (`ia`, `direction`, `kit`,
 `layout`, `pages`) and `studio check` is clean at it (`error` findings gone); it is committed on the owner's acceptance (interactive: after the IA, after
 the direction, at the end; unattended: after each step). No page beyond the sample is filled before
