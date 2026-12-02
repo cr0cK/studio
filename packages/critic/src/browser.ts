@@ -8,6 +8,9 @@ export const INSTALL_HINT = 'run: pnpm --filter @studio/critic exec playwright i
 /** At most this many pages are open at a time (FND §4.3). */
 export const POOL_SIZE = 4;
 
+/** A signal waits this long for a Chromium that is still starting, then exits anyway. */
+const LAUNCH_GRACE_MS = 10_000;
+
 export interface BrowserSession {
   /** Runs `fn` with a free page of the pool; at most four run at a time. */
   withPage<T>(fn: (page: Page) => Promise<T>): Promise<T>;
@@ -34,13 +37,23 @@ export async function openBrowser(
   });
   // A launch that fails is reported below; a close that races it must not leave it unhandled.
   launching.catch(() => undefined);
-  const close = async (): Promise<void> => {
-    if (closed) return;
-    closed = true;
-    const started = await launching.catch(() => undefined);
-    await started?.close().catch(() => undefined);
-    process.off('SIGINT', onSigint);
-    process.off('SIGTERM', onSigterm);
+  /** Memoized: a second signal, or `close()` during a signal, waits for the same cleanup. */
+  let closing: Promise<void> | undefined;
+  const close = (): Promise<void> => {
+    closing ??= (async () => {
+      closed = true;
+      // A launch that never settles must not hold Ctrl-C: Chromium is on a pipe, so it ends with us.
+      const started = await Promise.race([
+        launching.catch(() => undefined),
+        new Promise<undefined>((resolve) => {
+          (setTimeout(resolve, LAUNCH_GRACE_MS) as unknown as NodeJS.Timeout).unref();
+        }),
+      ]);
+      await started?.close().catch(() => undefined);
+      process.off('SIGINT', onSigint);
+      process.off('SIGTERM', onSigterm);
+    })();
+    return closing;
   };
   const stop = (code: number) => () => {
     void close().finally(() => process.exit(code));
