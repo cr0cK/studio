@@ -77,6 +77,8 @@ function entriesUnder(dir: string): { path: string; regular: boolean }[] {
 
 /** The feature a directory's `bundle.json` names, when it is a bundle. */
 function bundleFeature(dir: string): string | undefined {
+  // A link is not a bundle: it is never renamed into place nor deleted as one.
+  if (!lstatOrUndefined(dir)?.isDirectory()) return undefined;
   try {
     const parsed = JSON.parse(readFileSync(join(dir, 'bundle.json'), 'utf8')) as {
       format?: unknown;
@@ -123,6 +125,10 @@ function tryCreate(lock: string): boolean {
     const fd = openSync(lock, 'wx', 0o600);
     try {
       writeFileSync(fd, `${process.pid}\n`);
+    } catch (error) {
+      // A file we created and could not fill must not stay: nobody else would remove it.
+      rmSync(lock, { force: true });
+      throw error;
     } finally {
       closeSync(fd);
     }

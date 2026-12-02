@@ -155,12 +155,13 @@ describe('token files (HOF §4)', () => {
     expect(out?.dart).toMatch(/iconExtra = 1e\+21;/);
     expect(out?.swift).toMatch(/iconExtra: Double = 1e\+21/);
     const family = editJson(notesModel(), 'design/tokens/type.json', (j: Json) => {
-      j.type.family.sans.$value = ['In\nter $x', 'sans-serif'];
+      j.type.family.sans.$value = ['In\nter $x', 'A\\B"C', 'sans-serif'];
     });
     const made = generateTokenFiles(load(family)).files;
     expect(made?.dart).toContain("'In\\u{a}ter \\$x'");
     expect(made?.swift).toContain('"In\\u{a}ter $x"');
     expect(made?.css).not.toMatch(/font-family: "In\nter/);
+    expect(made?.css).toContain('"A\\\\B\\"C"');
   });
 
   test('a color rounds half up to 0-255, and the alpha keeps 3 decimals', () => {

@@ -481,6 +481,7 @@ describe('studio export refuses', () => {
       expect(code).toBe(2);
       expect(err).toContain('taken over');
       expect(readFileSync(join(dir, 'out.lock'), 'utf8')).toBe(`${dead}\n`);
+      expect(readFileSync(join(dir, 'out.lock.takeover'), 'utf8')).toBe(`${process.pid}\n`);
       expect(existsSync(join(dir, 'out'))).toBe(false);
     });
 
@@ -517,6 +518,16 @@ describe('what the export must not touch', () => {
     writeFileSync(join(other, 'bundle.json'), '{"format":1,"feature":"settings"}');
     expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(2);
     expect(existsSync(join(other, 'bundle.json'))).toBe(true);
+  });
+
+  test('a link to a bundle at <dir>.old-<pid> is not a leftover', async () => {
+    const dir = project();
+    expect((await run(dir, ['export', 'notes', '--out', 'keep'])).code).toBe(0);
+    const dead = spawnSync(process.execPath, ['-e', '0']).pid;
+    symlinkSync(join(dir, 'keep'), join(dir, `out.old-${dead}`));
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+    expect(existsSync(join(dir, `out.old-${dead}`))).toBe(true);
+    expect(existsSync(join(dir, 'keep', 'bundle.json'))).toBe(true);
   });
 
   test('a previous bundle at <dir>.old-<own pid> comes back before anything is deleted', async () => {
