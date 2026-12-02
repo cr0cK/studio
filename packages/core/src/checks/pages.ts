@@ -14,7 +14,7 @@ export function statesRequired(entry: PageEntry): Finding[] {
     const wanted =
       def.cardinality === 'many' ? ['empty', 'loading', 'error'] : ['loading', 'error'];
     for (const value of wanted) {
-      if (!page.states.some((s) => s.data[binding] === value)) {
+      if (!page.states.some((s) => own(s.data, binding) === value)) {
         out.push(
           finding('states-required', file, `no state sets "${binding}" to ${value}`, {
             pointer: `/data/${binding}`,
@@ -254,7 +254,7 @@ function stateFindings(
     const contract = n.type !== n.sourceType ? own(model.kit, n.type)?.kit : undefined;
     if (!contract) return;
     for (const [name, def] of Object.entries(contract.props)) {
-      if (def.required && n.props[name] === undefined) {
+      if (def.required && own(n.props, name) === undefined) {
         add(
           'schema',
           n,
@@ -272,7 +272,7 @@ function stateFindings(
       }
     }
     for (const [name, def] of Object.entries(contract.props)) {
-      const v = n.props[name];
+      const v = own(n.props, name);
       const t = def.type;
       const ok =
         v === undefined ||
@@ -282,7 +282,7 @@ function stateFindings(
           : t === 'action'
             ? isAction(v)
             : t === 'icon'
-              ? typeof v === 'string'
+              ? typeof v === 'string' && Object.hasOwn(model.icons ?? {}, v)
               : typeof v === t);
       if (!ok)
         add(

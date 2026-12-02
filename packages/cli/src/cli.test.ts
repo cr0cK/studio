@@ -1,11 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import {
+  chmodSync,
   cpSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -201,6 +203,14 @@ describe('studio ia', () => {
     expect(readFileSync(outside, 'utf8')).toBe('keep');
     expect(readFileSync(join(dir, 'design/IA.md'), 'utf8')).toContain('# Information architecture');
     expect(lstatSync(join(dir, 'design/IA.md')).isSymbolicLink()).toBe(false);
+  });
+
+  test('keeps the mode of IA.md and a stale temp file of the same name', () => {
+    const dir = project();
+    expect(run(dir, 'ia').code).toBe(0);
+    chmodSync(join(dir, 'design/IA.md'), 0o600);
+    expect(run(dir, 'ia').code).toBe(0);
+    expect(statSync(join(dir, 'design/IA.md')).mode & 0o777).toBe(0o600);
   });
 
   test('does not write when the model does not load, and exits 2 outside a model', () => {

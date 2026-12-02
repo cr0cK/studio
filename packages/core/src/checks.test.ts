@@ -1025,6 +1025,47 @@ describe('review regressions, round 2', () => {
   });
 });
 
+describe('review regressions, round 3', () => {
+  test('a binding or slot named after an Object.prototype member never crashes', () => {
+    const files = editJson(base, P, (j) => {
+      j.tree.list.push({
+        type: 'Text',
+        when: { bind: '@constructor' },
+        props: { role: 'body', text: 'x' },
+      });
+      j.tree.list.push({ type: 'Stack', slots: { constructor: [] }, children: [] });
+    });
+    expect(() => checkModel(files)).not.toThrow();
+  });
+
+  test('status-role-scope: destructiveness and a class inside an attribute value do not count', () => {
+    const add = (selector: string) =>
+      editText(
+        editJson(base, 'design/kit/ListItem.json', (j) => {
+          j.tokens.push('color.danger');
+        }),
+        'design/kit/web/ListItem.css',
+        (t) => `${t}\n${selector} { color: var(--color-danger); }\n`,
+      );
+    only(add('.list-item[data-variant="destructiveness"]'), 'status-role-scope');
+    only(add('.list-item[title=".destructive"]'), 'status-role-scope');
+  });
+
+  test('asset: line breaks inside svg attribute values', () => {
+    only(
+      editText(base, 'design/icons/add.svg', (t) => t.replace(/fill="[^"]*"/, 'fill="\nred"')),
+      'asset',
+    );
+    expect(
+      run(
+        editText(base, 'design/icons/add.svg', (t) =>
+          t.replace('viewBox="0 0 24 24"', 'viewBox="\n0 0 24 24\n"'),
+        ),
+      ),
+    ).toEqual([]);
+  });
+});
+
 describe('stages (FND §4.4)', () => {
   const stage = (files: Record<string, string>, s: string) =>
     editJson(files, 'design/studio.json', (j) => {

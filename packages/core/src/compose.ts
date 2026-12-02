@@ -53,7 +53,7 @@ interface Env {
 /** The records a state gives to a binding of its page. */
 export function recordsOf(model: Model, page: Page, state: State, name: string): DataRecord[] {
   const def = own(page.data, name);
-  const binding = parseBinding(state.data[name]);
+  const binding = parseBinding(own(state.data, name));
   if (!def || binding?.kind !== 'set') return [];
   const all = own(own(model.data, def.entity)?.sets, binding.set) ?? [];
   if (def.cardinality === 'many') return all;
@@ -66,7 +66,7 @@ function isVisible(when: Node['when'], env: Env): boolean {
   return Object.entries(when).every(([key, expected]) => {
     let actual: string | boolean | undefined;
     if (key.startsWith('@')) {
-      const binding = parseBinding(env.state?.data[key.slice(1)]);
+      const binding = parseBinding(env.state ? own(env.state.data, key.slice(1)) : undefined);
       actual =
         binding === undefined ? undefined : binding.kind === 'set' ? binding.set : binding.kind;
     } else actual = env.state?.flags?.[key];

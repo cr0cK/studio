@@ -64,10 +64,17 @@ export function readDesignFiles(root: string): Record<string, string> {
  */
 export function writeFileReplacing(path: string, content: string): void {
   const temp = `${path}.${process.pid}.tmp`;
+  let mode: number | undefined;
   try {
-    writeFileSync(temp, content, { flag: 'wx' });
+    mode = statSync(path).mode & 0o777;
+  } catch {
+    // a new file keeps the default mode
+  }
+  writeFileSync(temp, content, { flag: 'wx', ...(mode === undefined ? {} : { mode }) });
+  try {
     renameSync(temp, path);
-  } finally {
+  } catch (error) {
     rmSync(temp, { force: true });
+    throw error;
   }
 }

@@ -20,16 +20,16 @@ export function iconAssets(model: Model): Finding[] {
       out.push(finding('asset', file, `${name} is not listed in icons/index.json`, { line: 1 }));
     const text = model.files[file] ?? '';
     const line = (index: number) => text.slice(0, index).split('\n').length;
-    const viewBox = /viewBox\s*=\s*(["'])(.*?)\1/.exec(text);
-    if (viewBox?.[2]?.trim() !== '0 0 24 24') {
+    const viewBox = /viewBox\s*=\s*(["'])([\s\S]*?)\1/.exec(text);
+    if (viewBox?.[2]?.trim().replace(/\s+/g, ' ') !== '0 0 24 24') {
       out.push(
         finding('asset', file, 'an icon has viewBox "0 0 24 24"', {
           line: line(viewBox?.index ?? 0),
         }),
       );
     }
-    for (const m of text.matchAll(/\b(fill|stroke)\s*=\s*(["'])(.*?)\2/g)) {
-      if (!['none', 'currentColor'].includes(m[3] as string)) {
+    for (const m of text.matchAll(/\b(fill|stroke)\s*=\s*(["'])([\s\S]*?)\2/g)) {
+      if (!['none', 'currentColor'].includes((m[3] as string).trim())) {
         out.push(
           finding('asset', file, `${m[1]}="${m[3]}": an icon is drawn with currentColor`, {
             line: line(m.index ?? 0),

@@ -92,7 +92,7 @@ export function nodeFindings(
   };
 
   const strProp = (node: Node, name: string) => {
-    const v = node.props?.[name];
+    const v = node.props ? own(node.props, name) : undefined;
     return typeof v === 'string' ? v : undefined;
   };
 
@@ -104,7 +104,7 @@ export function nodeFindings(
       }
     }
     for (const name of spec.required) {
-      if (node.props?.[name] === undefined)
+      if ((node.props ? own(node.props, name) : undefined) === undefined)
         schema(`${pointer}/props`, `${node.type} needs "${name}"`);
     }
     const at = (name: string) => `${pointer}/props/${name}`;
@@ -193,11 +193,11 @@ export function nodeFindings(
       } else if (typeof value !== t) schema(at, `${name} is a ${t}`);
     }
     for (const [name, def] of Object.entries(contract.props)) {
-      if (def.required && node.props?.[name] === undefined)
+      if (def.required && (node.props ? own(node.props, name) : undefined) === undefined)
         schema(`${pointer}/props`, `${node.type} needs "${name}"`);
     }
     for (const [slot, def] of Object.entries(contract.slots)) {
-      const list = node.slots?.[slot] ?? [];
+      const list = (node.slots ? own(node.slots, slot) : undefined) ?? [];
       if (def.required && list.length === 0)
         schema(`${pointer}/slots`, `${node.type} needs its "${slot}" slot`);
       if (!def.many && list.length > 1)
