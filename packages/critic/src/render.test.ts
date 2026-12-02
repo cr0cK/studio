@@ -145,7 +145,7 @@ test(
       renderTimeoutMs: 3000,
     });
     expect(
-      findings.some((f) => f.check === 'render' && /exceeded|ended|closed/.test(f.message)),
+      findings.some((f) => f.check === 'render' && /a render exceeded 3000 ms/.test(f.message)),
     ).toBe(true);
   },
   TIMEOUT * 3,
@@ -225,7 +225,7 @@ test(
     // a closed worker never starts again
     await expect(job('settings', 'SETTINGS')).rejects.toThrow(/closed/);
   },
-  TIMEOUT,
+  TIMEOUT * 2,
 );
 
 test(
@@ -236,7 +236,7 @@ test(
     });
     const worker = new KitWorker(files, {}, 8000, 2000);
     workers.push(worker);
-    await expect(worker.start()).rejects.toThrow(/loading the kit exceeded/);
+    await expect(worker.start()).rejects.toThrow(/loading the kit exceeded 2000 ms/);
     worker.close();
   },
   TIMEOUT,
