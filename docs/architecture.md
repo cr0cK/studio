@@ -35,7 +35,7 @@ under `design/`, versioned, read by builders and never written by them:
 | `design/entities.json` | Business entities and their canonical visuals |
 | `design/kit/` | Component contracts: name, variants, states, slots, tokens |
 | `design/patterns/` | Usage guidelines: when to use each component and pattern, and how it adapts per size class |
-| `design/layers.json` | The stack of layers: base, sticky, popover, drawer, modal, toast, and their rules |
+| `design/layers.json` | The stack of layers: base, sticky, popover, drawer, modal, toast, tooltip, and their rules |
 | `design/layout/` | App skeleton, navigation, zones |
 | `design/pages/<feature>/` | Pages as data: a JSON tree, one archetype per page |
 
@@ -57,7 +57,10 @@ Layout, kit and entities are project-level, shared by every feature.
 **Pages are data, not code.** A page is a JSON tree of primitives, kit components and entities,
 validated by a schema and interpreted by the renderer. A page cannot hold CSS or a free value: the
 schema rejects it. The tree is platform-neutral too (`Stack` is a Flutter `Column`, a SwiftUI
-`VStack`). Only kit components are code, and they may use tokens only, which the linter enforces.
+`VStack`). Only kit components are code: each is a contract plus one implementation per renderer
+(in v1, a web one), which may use tokens only, as the linter enforces. A component extracted from
+another stack, such as herdr's Flutter widgets, becomes a contract, and the kit worker writes its
+web implementation.
 
 ## Patterns: when to use what
 
@@ -138,6 +141,7 @@ stack, and apply the same design to use cases the mockup does not show:
 | `HANDOFF.md` | The entry point: how to read the bundle, implementation order (tokens, primitives, kit, layout, pages), mapping rules, acceptance |
 | `tokens/` | DTCG source, plus generated CSS, Dart and Swift |
 | `kit/`, `patterns/`, `layers.json`, `entities.json` | What each piece is, and when to use it |
+| `layout/` | The shared skeleton, navigation and zones |
 | `pages/<page>.json` + `.md` | The page tree, and its intent: states, archetype, patterns chosen and why |
 | `flows.json` | The navigation graph between states |
 | `reference/` | Static HTML and screenshots of every state, per theme and size class |
@@ -156,7 +160,8 @@ spec ─▶ 1. IA: entities, pages, navigation, an archetype per page   ◀ owne
      each step ─▶ checks ─▶ fixes ─▶ next step
 ```
 
-No page is generated before the system exists. The owner takes the two structural decisions; the
+No feature page is generated before the system exists; the sample page of step 2 only probes the
+direction, drawn with the seed kit and the proposed tokens. The owner takes the two structural decisions; the
 checks make the rest converge.
 
 - **Brownfield** (`studio init` on an existing project): step 2 starts from what exists: tokens
@@ -169,8 +174,8 @@ checks make the rest converge.
 
 | Role | Does | Context |
 |---|---|---|
-| **Art director**: the orchestrator, a Claude session on the channel | Turns each message or annotation into a typed change plan `{layer, targets, reason}`, choosing the highest layer that explains the request. Never edits. | `DESIGN.md`, entities, kit index, archetypes |
-| **Layer workers**: tokens, kit, page | One locked file each, in parallel; about one page of instructions per layer. | The targeted contract and its layer's rules only |
+| **Art director**: the orchestrator, a Claude session on the channel | Turns each message or annotation into a typed change plan `{level, targets, reason}`, `level` being token, entity, component, layout or page, and chooses the highest level that explains the request. Never edits the design; on acceptance, writes the decision in `DESIGN.md` and commits the iteration. | `DESIGN.md`, entities, kit index, archetypes |
+| **Workers**, one per level: tokens, entities, kit, layout, page | One locked file each, in parallel; about one page of instructions per level. | The targeted contract and its level's rules only |
 | **Deterministic critic**: code | Renders every touched page headless and measures: off-scale spacing, alignment, contrast, touch targets, overflow, heading order, primary actions, line length. Returns JSON findings in seconds. | None |
 | **Visual critic**: an LLM with a rubric | Reviews screenshots, at checkpoints only. | Screenshots |
 
@@ -260,7 +265,8 @@ handoff bundle, whose `reference/` HTML goes in the spec PR).
 
 **Field**: herdr-anywhere, a Flutter mobile app with its own design system and three sdp specs,
 whose UI has drifted over successive plans (its `NAV` spec carries visual rules in prose). v0.1
-proves studio by bringing its `NAV` screens back to one consistent system, then shipping the fix.
+proves studio by bringing its `NAV` screens back to one consistent system; herdr then implements
+the fix through its own sdp plans, from the handoff.
 
 Measured on its `NAV` mockup (57 states, 2026-12-02), the drift studio must remove by construction:
 
@@ -291,6 +297,21 @@ Out of v1: builder layers, project-kit renderers, multi-user, anything hosted.
   inbox file the art director's session watches.
 - Extracting a design system from Flutter code is heuristic. P1 starts with herdr's theme file and
   accepts a hand-corrected draft.
+
+## Open for the first spec
+
+The review of this document left these to the spec's interview:
+
+- How a page state is identified, how it picks its fixtures or changes the tree, and how `NAV`'s 57
+  states map to page trees.
+- What the critic checks exactly, and the semantics they need: one dismissal control per overlay, a
+  status never shown by color alone, which actions are destructive, what a long form is.
+- The handoff's visual acceptance: comparison method, threshold, capture conditions, and which
+  states, themes and size classes.
+- P1's agent entry point: the studio MCP already, or the CLI only.
+- What P1 extracts from herdr and what may be written by hand, and the provenance it keeps.
+- How layout, archetype and pattern adaptations compose with `priority`, and the checks at size
+  class boundaries.
 
 ## Diagram
 
