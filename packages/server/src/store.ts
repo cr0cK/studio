@@ -1,0 +1,181 @@
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  writeSync,
+} from 'node:fs';
+import { join } from 'node:path';
+
+/** An owner action, or a `ping`, as the art director receives it (LIV §4). */
+export interface StudioEvent {
+  id: number;
+  kind: 'message' | 'answer' | 'ping';
+  at: string;
+  iteration?: number;
+  payload: Record<string, unknown>;
+}
+
+/** One line of the chat: the owner's message, the art director's reply or question. */
+export interface ChatItem {
+  n: number;
+  at: string;
+  from: 'owner' | 'agent';
+  kind: 'message' | 'reply' | 'ask';
+  text: string;
+  /** `ask` only. */
+  options?: string[];
+  annotation?: number;
+  answer?: { text: string; at: string };
+}
+
+type Record_ =
+  | { type: 'item'; item: ChatItem }
+  | { type: 'answer'; n: number; text: string; at: string };
+
+/** Opens a log without following a link and only when it is a regular file: studio never writes through one. */
+function openLog(file: string, flags: number): number {
+  const fd = openSync(file, flags | constants.O_NOFOLLOW, 0o600);
+  const stats = fstatSync(fd);
+  if (!stats.isFile()) {
+    closeSync(fd);
+    throw Object.assign(new Error(`${file} is not a regular file`), {
+      code: stats.isDirectory() ? 'EISDIR' : undefined,
+      path: file,
+    });
+  }
+  return fd;
+}
+
+function appendLine(file: string, text: string): void {
+  const fd = openLog(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT);
+  try {
+    writeSync(fd, text);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function readLines<T>(file: string): T[] {
+  let text: string;
+  try {
+    const fd = openLog(file, constants.O_RDONLY);
+    try {
+      text = readFileSync(fd, 'utf8');
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    // A log that exists and cannot be read must not restart the ids at 1.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  // A record cut short by a crash is ended, so the next one starts on its own line.
+  if (text !== '' && !text.endsWith('\n')) appendLine(file, '\n');
+  const out: T[] = [];
+  for (const line of text.split('\n')) {
+    if (line === '') continue;
+    try {
+      out.push(JSON.parse(line) as T);
+    } catch {
+      // a line cut short by a crash: it never reached the art director either
+    }
+  }
+  return out;
+}
+
+/**
+ * The events, their acknowledgements and the chat, kept in `design/.studio/` as JSON lines:
+ * `events.jsonl` (whole), `acks.jsonl` and `chat.jsonl`. Everything is read back at start.
+ */
+export class Store {
+  readonly events: StudioEvent[];
+  private readonly acked: Set<number>;
+  readonly chat: ChatItem[] = [];
+  private readonly eventsFile: string;
+  private readonly acksFile: string;
+  private readonly chatFile: string;
+
+  constructor(dir: string) {
+    mkdirSync(dir, { recursive: true });
+    this.eventsFile = join(dir, 'events.jsonl');
+    this.acksFile = join(dir, 'acks.jsonl');
+    this.chatFile = join(dir, 'chat.jsonl');
+    this.events = readLines<StudioEvent>(this.eventsFile);
+    this.acked = new Set(readLines<{ id: number }>(this.acksFile).map((a) => a.id));
+    for (const record of readLines<Record_>(this.chatFile)) {
+      if (record.type === 'item') this.chat.push(record.item);
+      else {
+        const ask = this.chat.find((c) => c.n === record.n);
+        if (ask && !ask.answer) ask.answer = { text: record.text, at: record.at };
+      }
+    }
+  }
+
+  private nextEventId(): number {
+    return (this.events.at(-1)?.id ?? 0) + 1;
+  }
+
+  addEvent(
+    kind: StudioEvent['kind'],
+    payload: Record<string, unknown>,
+    iteration?: number,
+  ): StudioEvent {
+    const event: StudioEvent = {
+      id: this.nextEventId(),
+      kind,
+      at: new Date().toISOString(),
+      ...(iteration === undefined ? {} : { iteration }),
+      payload,
+    };
+    appendLine(this.eventsFile, `${JSON.stringify(event)}\n`);
+    this.events.push(event);
+    return event;
+  }
+
+  has(id: number): boolean {
+    return this.events.some((e) => e.id === id);
+  }
+
+  /** Records an acknowledgement; false when no event has this id. */
+  ack(id: number): boolean {
+    if (!this.has(id)) return false;
+    if (!this.acked.has(id)) {
+      appendLine(this.acksFile, `${JSON.stringify({ id, at: new Date().toISOString() })}\n`);
+      this.acked.add(id);
+    }
+    return true;
+  }
+
+  isAcked(id: number): boolean {
+    return this.acked.has(id);
+  }
+
+  /** The events not acknowledged, in id order. */
+  pending(): StudioEvent[] {
+    return this.events.filter((e) => !this.acked.has(e.id));
+  }
+
+  addChat(item: Omit<ChatItem, 'n' | 'at'>): ChatItem {
+    const full: ChatItem = {
+      n: (this.chat.at(-1)?.n ?? 0) + 1,
+      at: new Date().toISOString(),
+      ...item,
+    };
+    appendLine(this.chatFile, `${JSON.stringify({ type: 'item', item: full })}\n`);
+    this.chat.push(full);
+    return full;
+  }
+
+  /** Records the answer of a question; false when it is unknown or already answered. */
+  answer(n: number, text: string): boolean {
+    const ask = this.chat.find((c) => c.n === n && c.kind === 'ask');
+    if (!ask || ask.answer) return false;
+    const at = new Date().toISOString();
+    appendLine(this.chatFile, `${JSON.stringify({ type: 'answer', n, text, at })}\n`);
+    ask.answer = { text, at };
+    return true;
+  }
+}

@@ -211,7 +211,8 @@ annotation reaches the agent as `{page, node, component, entity, comment}`: no s
 guessing the target.
 
 The bridge to the agent is a Claude Code channel (an MCP server declared as a channel, research
-preview): `studio up` launches the art director's session with `--channels`.
+preview): `studio up` launches the art director's session with `--dangerously-load-development-channels server:studio`
+(`--inbox` falls back to polling).
 
 ## Renderers
 

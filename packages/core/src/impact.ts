@@ -35,7 +35,7 @@ const GLOBAL_FILE =
   /^design\/(studio\.json|layers\.json|icons\/index\.json|layout\/.+|fonts\/.+|tokens\/(color\.(light|dark)|space|size|type|size-class)\.json)$/;
 /** Files that change no drawing. */
 const INERT_FILE =
-  /^design\/(DESIGN\.md|IA\.md|\.gitignore|extract\/.+|\.render\/.+|\.export\/.+)$/;
+  /^design\/(DESIGN\.md|IA\.md|\.gitignore|extract\/.+|\.studio\/.+|\.render\/.+|\.export\/.+)$/;
 
 class Reach {
   private readonly pages = new Map<string, Uses>();

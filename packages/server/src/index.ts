@@ -1,6 +1,21 @@
-/** Default port of the studio server. */
-export const DEFAULT_PORT = 4310;
-
-export function serverUrl(port: number = DEFAULT_PORT): string {
-  return `http://localhost:${port}`;
-}
+export { ensureGitignore, GITIGNORE_LINES } from './gitignore.js';
+export { runInbox } from './inbox.js';
+export { acquireLock, isStudioProcess, type LockHandle, type LockResult } from './lock.js';
+export { runMcp } from './mcp.js';
+export {
+  PORT_FIRST,
+  PORT_LAST,
+  readSession,
+  type Session,
+  serverUrl,
+  sessionAlive,
+  studioDirOf,
+} from './session.js';
+export type { ChatItem, StudioEvent } from './store.js';
+export { assertUntrackedStore } from './store-guard.js';
+export {
+  type RunningStudio,
+  type StartOptions,
+  StudioStartError,
+  startStudio,
+} from './studio.js';

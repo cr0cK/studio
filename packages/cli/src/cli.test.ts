@@ -341,7 +341,9 @@ describe('studio init', () => {
       copy: { more: 'More' },
       provenance: { source: 'seed' },
     });
-    expect(readFileSync(join(dir, 'design/.gitignore'), 'utf8')).toBe('/.render/\n/.export/\n');
+    expect(readFileSync(join(dir, 'design/.gitignore'), 'utf8')).toBe(
+      '/.studio/\n/.render/\n/.export/\n',
+    );
     expect(readFileSync(join(dir, 'design/DESIGN.md'), 'utf8')).toBe(
       '# acme design\n\n## Intent\n\n## Decisions\n',
     );
