@@ -117,33 +117,38 @@ export const PATTERN_FAMILIES = [
   'empty-states',
 ];
 
+/** Splits on commas outside quotes and brackets. */
+function splitTop(s: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote = '';
+  let cur = '';
+  for (const ch of s) {
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '[' || ch === '{') depth++;
+    else if (ch === ']' || ch === '}') depth--;
+    if (ch === ',' && depth === 0 && !quote) {
+      parts.push(cur);
+      cur = '';
+    } else cur += ch;
+  }
+  parts.push(cur);
+  return parts;
+}
+
 function scalar(v: string): unknown {
   const t = v.trim();
   if (t.startsWith('[') && t.endsWith(']')) {
-    return t
-      .slice(1, -1)
-      .split(',')
+    return splitTop(t.slice(1, -1))
       .map((s) => s.trim())
       .filter(Boolean)
       .map(unquote);
   }
   if (t.startsWith('{') && t.endsWith('}')) {
     const obj: Record<string, unknown> = {};
-    const inner = t.slice(1, -1);
-    // Split on commas outside brackets.
-    let depth = 0;
-    let cur = '';
-    const parts: string[] = [];
-    for (const ch of inner) {
-      if (ch === '[') depth++;
-      if (ch === ']') depth--;
-      if (ch === ',' && depth === 0) {
-        parts.push(cur);
-        cur = '';
-      } else cur += ch;
-    }
-    parts.push(cur);
-    for (const part of parts) {
+    for (const part of splitTop(t.slice(1, -1))) {
       const i = part.indexOf(':');
       if (i > 0) obj[part.slice(0, i).trim()] = scalar(part.slice(i + 1));
     }
@@ -156,19 +161,23 @@ const unquote = (s: string) => s.replace(/^(["'])(.*)\1$/, '$2');
 /** A small front matter reader: `key: value`, flow lists and maps, one level of indented block. */
 export function parseFrontMatter(
   text: string,
-): { data: Record<string, unknown>; bodyLine: number } | { error: string } {
+):
+  | { data: Record<string, unknown>; bodyLine: number; keyLines: Record<string, number> }
+  | { error: string } {
   const lines = text.split('\n');
   if (lines[0]?.trim() !== '---') return { error: 'the file starts with a front matter (---)' };
   const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
   if (end < 0) return { error: 'the front matter is not closed (---)' };
   const data: Record<string, unknown> = {};
+  const keyLines: Record<string, number> = {};
   let key: string | undefined;
   let sub: string | undefined;
-  for (const raw of lines.slice(1, end)) {
+  for (const [offset, raw] of lines.slice(1, end).entries()) {
     if (raw.trim() === '') continue;
     const top = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(raw);
     if (top && !/^\s/.test(raw)) {
       key = top[1] as string;
+      keyLines[key] = offset + 2;
       sub = undefined;
       data[key] = (top[2] as string) === '' ? undefined : scalar(top[2] as string);
       continue;
@@ -194,7 +203,7 @@ export function parseFrontMatter(
       data[key] = map;
     }
   }
-  return { data, bodyLine: end + 2 };
+  return { data, bodyLine: end + 2, keyLines };
 }
 
 export function patternFindings(model: Model, file: string, text: string): Finding[] {
@@ -209,7 +218,9 @@ export function patternFindings(model: Model, file: string, text: string): Findi
     return out;
   }
   for (const key of Object.keys(fm.data)) {
-    if (key !== 'component' && key !== 'provenance') err(2, `unknown front matter key "${key}"`);
+    if (key !== 'component' && key !== 'provenance') {
+      err(fm.keyLines[key] ?? 2, `unknown front matter key "${key}"`);
+    }
   }
   const prov = provenanceSchema.safeParse(fm.data.provenance);
   if (!prov.success) err(2, 'the front matter carries a provenance { source, from? }');

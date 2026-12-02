@@ -1,5 +1,6 @@
 import { type Finding, finding, pointerOf } from '../finding.js';
 import { FILES, type Model } from '../model.js';
+import { own } from '../own.js';
 import type { Field } from '../schema/files.js';
 
 export const DERIVED_SETS = ['empty', 'long', 'many', 'sparse', 'i18n'];
@@ -36,7 +37,7 @@ export function fixtureFindings(model: Model): Finding[] {
   const entities = model.entities;
   if (!entities) return out;
   for (const [name, entity] of Object.entries(entities)) {
-    const data = model.data[name];
+    const data = own(model.data, name);
     if (!data) {
       if (model.failed.data.includes(`design/data/${name}.json`)) continue;
       out.push(
@@ -91,10 +92,10 @@ export function fixtureFindings(model: Model): Finding[] {
             set.add(String(value));
           }
           if (field.ref && field.key) {
-            const target = model.data[field.ref];
+            const target = own(model.data, field.ref);
             if (!target) continue;
             const targetSet = DERIVED_SETS.includes(setName) ? 'typical' : setName;
-            const ids = target.sets[targetSet]?.map((r) => r.id) ?? [];
+            const ids = own(target.sets, targetSet)?.map((r) => r.id) ?? [];
             if (!ids.includes(value)) {
               out.push(
                 finding(

@@ -28,6 +28,8 @@ describe('parseJson', () => {
     ['{"a": tru}', 1],
     ['{"a": 1}\n\nnope', 3],
     ['', 1],
+    ['{\n  "a": "x\\qy"\n}', 2],
+    ['{\n  "a": "\\u12g4"\n}', 2],
   ])('gives the line of the error in %j', (text, line) => {
     const r = parseJson(text);
     expect(r.ok).toBe(false);
@@ -168,11 +170,17 @@ describe('front matter', () => {
     expect(fm).toEqual({
       data: { component: 'Button', provenance: { source: 'extracted', from: ['a.dart:1'] } },
       bodyLine: 8,
+      keyLines: { component: 2, provenance: 3 },
     });
     expect(
       parseFrontMatter('---\nprovenance: { source: seed, from: [a:1, b:2] }\n---\n'),
     ).toMatchObject({
       data: { provenance: { source: 'seed', from: ['a:1', 'b:2'] } },
+    });
+    expect(
+      parseFrontMatter('---\nprovenance: { source: seed, from: ["a,b.ts:8", c] }\n---\n'),
+    ).toMatchObject({
+      data: { provenance: { from: ['a,b.ts:8', 'c'] } },
     });
     expect('error' in parseFrontMatter('no front matter')).toBe(true);
   });

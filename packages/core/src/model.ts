@@ -117,9 +117,10 @@ export function loadModel(files: Record<string, string>): LoadResult {
   const model: Model = {
     files,
     tokenEntries: [],
-    data: {},
-    kit: {},
-    archetypes: {},
+    // No prototype: a component named "constructor" is a name, never an inherited member.
+    data: Object.create(null),
+    kit: Object.create(null),
+    archetypes: Object.create(null),
     pages: [],
     iconFiles: [],
     states: new Map(),

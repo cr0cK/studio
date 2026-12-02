@@ -40,7 +40,14 @@ function scan(text: string): { line: number; message: string } | undefined {
         return;
       }
       if (c === '\n') fail('Unterminated string');
-      if (c === '\\') i++;
+      if (c === '\\') {
+        const e = text[i + 1];
+        if (e === undefined || !'"\\/bfnrtu'.includes(e))
+          fail('Bad escaped character in string', i);
+        if (e === 'u' && !/^[0-9a-fA-F]{4}$/.test(text.slice(i + 2, i + 6)))
+          fail('Bad Unicode escape', i);
+        i++;
+      }
       i++;
     }
     fail('Unterminated string');

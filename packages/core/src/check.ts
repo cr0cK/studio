@@ -83,7 +83,6 @@ export function checkModel(files: Record<string, string>, options: CheckOptions 
     'layout',
     'tokens',
     'icons',
-    'pages',
   ];
 
   // design-md and patterns.
@@ -140,9 +139,10 @@ export function checkModel(files: Record<string, string>, options: CheckOptions 
   }
 
   if (stageAtLeast(stage, 'direction')) {
-    // A page that failed its schema is not read: its own checks say so once.
-    if (model.failed.pages.length > 0 && !options.pages) {
-      for (const id of ['states-required', 'entity-text']) {
+    // A page that failed its schema is not read: the checks that read it, and the state ids it
+    // would hold, say so once.
+    if (model.failed.pages.length > 0) {
+      for (const id of ['states-required', 'entity-text', 'unknown-ref']) {
         out.push({
           ...finding(
             id,
@@ -159,7 +159,9 @@ export function checkModel(files: Record<string, string>, options: CheckOptions 
         stageAtLeast(stage, 'direction') ? statesRequired(entry) : [],
       );
       run(['entity-text'], ['entities', 'data'], () => entityText(model, entry));
-      run(TREE_IDS, PAGE_NEEDS, () => composedFindings(model, entry));
+      run(TREE_IDS, PAGE_NEEDS, () =>
+        composedFindings(model, entry, stageAtLeast(stage, 'layout')),
+      );
     }
   }
 

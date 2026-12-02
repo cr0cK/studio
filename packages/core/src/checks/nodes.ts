@@ -1,5 +1,6 @@
 import { type Finding, finding } from '../finding.js';
 import { type Model, walkNode } from '../model.js';
+import { own } from '../own.js';
 import { TYPE_ROLES, VIEW_NAMES } from '../schema/common.js';
 import type { Entity, Page } from '../schema/files.js';
 import { isAction, type Node } from '../schema/node.js';
@@ -55,15 +56,15 @@ export function nodeFindings(
   const pathPrefixed = (prefix: string, path: string) => paths.has(path) && path.startsWith(prefix);
 
   const visit = (node: Node, pointer: string) => {
-    const spec = PRIMITIVE_SPECS[node.type];
-    const contract = model.kit[node.type]?.kit;
+    const spec = own(PRIMITIVE_SPECS, node.type);
+    const contract = own(model.kit, node.type)?.kit;
     const isSlot = node.type === 'Slot' && scope.layout === true;
     if (!spec && !contract && !isSlot) {
       ref(`${pointer}/type`, `"${node.type}" is neither a primitive nor a kit component`);
       return;
     }
     for (const key of Object.keys(node.when ?? {})) {
-      if (key.startsWith('@') && !scope.page?.data[key.slice(1)]) {
+      if (key.startsWith('@') && !own(scope.page?.data, key.slice(1))) {
         ref(`${pointer}/when/${key}`, `${key.slice(1)} is not a binding of the page`);
       }
     }
@@ -141,7 +142,7 @@ export function nodeFindings(
         return;
       }
       const bind = strProp(node, 'bind');
-      const def = bind === undefined ? undefined : scope.page?.data[bind];
+      const def = bind === undefined ? undefined : own(scope.page?.data, bind);
       if (bind !== undefined && !def) ref(at('bind'), `${bind} is not a binding of the page`);
       if (def) {
         const want = node.type === 'Entity' ? 'one' : 'many';
@@ -149,7 +150,7 @@ export function nodeFindings(
           schema(at('bind'), `${node.type} binds a ${want} binding; ${bind} is ${def.cardinality}`);
         const groupBy = strProp(node, 'groupBy');
         const field =
-          groupBy === undefined ? undefined : model.entities?.[def.entity]?.fields[groupBy];
+          groupBy === undefined ? undefined : own(own(model.entities, def.entity)?.fields, groupBy);
         if (groupBy !== undefined && !(field?.key && field.ref)) {
           ref(at('groupBy'), `${groupBy} is not a key field with a ref of ${def.entity}`);
         }
@@ -164,7 +165,7 @@ export function nodeFindings(
   ) => {
     if (node.children) schema(`${pointer}/children`, `${node.type} takes slots, not children`);
     for (const [axis, value] of Object.entries(node.variant ?? {})) {
-      const values = contract.variants[axis];
+      const values = own(contract.variants, axis);
       if (!values) ref(`${pointer}/variant/${axis}`, `${node.type} has no variant axis "${axis}"`);
       else if (!values.includes(value))
         ref(`${pointer}/variant/${axis}`, `${node.type} has no ${axis} "${value}"`);
@@ -173,7 +174,7 @@ export function nodeFindings(
       ref(`${pointer}/state`, `${node.type} has no state "${node.state}"`);
     }
     for (const [name, value] of Object.entries(node.props ?? {})) {
-      const def = contract.props[name];
+      const def = own(contract.props, name);
       const at = `${pointer}/props/${name}`;
       if (!def) {
         schema(at, `${node.type} has no prop "${name}"`);
@@ -211,7 +212,7 @@ export function nodeFindings(
       });
     }
     for (const slot of Object.keys(node.slots ?? {})) {
-      if (!(slot in contract.slots))
+      if (!own(contract.slots, slot))
         ref(`${pointer}/slots/${slot}`, `${node.type} has no slot "${slot}"`);
     }
   };

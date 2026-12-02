@@ -1,6 +1,7 @@
 import { parseBinding } from '../compose.js';
 import { escapePointer, type Finding, finding, pointerOf } from '../finding.js';
 import { colorRoles, FILES, type Model, overlayRoots, type PageEntry } from '../model.js';
+import { own } from '../own.js';
 import { SIZE_CLASSES } from '../schema/common.js';
 import { listRoots, nodeFindings } from './nodes.js';
 
@@ -63,6 +64,14 @@ export function headerRefs(model: Model): Finding[] {
     });
   }
   model.layout?.navigation.forEach((item, i) => {
+    // Pages may have no state yet at stage ia: a target is resolved once any state exists.
+    if (model.states.size > 0 && model.failed.pages.length === 0 && !model.states.has(item.to)) {
+      ref(
+        FILES.layout,
+        `/navigation/${i}/to`,
+        `to names the state ${item.to}, which does not exist`,
+      );
+    }
     if (!icons.has(item.icon))
       ref(FILES.layout, `/navigation/${i}/icon`, `icon ${item.icon} does not exist`);
   });
@@ -106,7 +115,7 @@ export function systemRefs(model: Model): Finding[] {
       if (a.as && !(a.as in model.kit))
         ref(file, `/adapt/${cls}/as`, `component ${a.as} does not exist`);
       for (const [axis, value] of Object.entries(a.variant ?? {})) {
-        if (!kit.variants[axis]?.includes(value))
+        if (!own(kit.variants, axis)?.includes(value))
           ref(
             file,
             `/adapt/${cls}/variant/${axis}`,
@@ -144,8 +153,9 @@ export function layoutRefs(model: Model): Finding[] {
   const out: Finding[] = [];
   const layout = model.layout;
   if (!layout) return out;
+  const targets = model.failed.pages.length === 0;
   layout.navigation.forEach((item, i) => {
-    if (!model.states.has(item.to)) {
+    if (targets && !model.states.has(item.to)) {
       out.push(
         finding(
           'unknown-ref',
@@ -180,7 +190,7 @@ export function pageDeepFindings(model: Model, entry: PageEntry): Finding[] {
   const archetype = model.archetypes[page.archetype]?.archetype;
   if (archetype) {
     for (const slot of Object.keys(page.tree)) {
-      if (!(slot in archetype.slots))
+      if (!own(archetype.slots, slot))
         ref(`/tree/${escapePointer(slot)}`, `archetype ${page.archetype} has no slot "${slot}"`);
     }
     for (const [slot, def] of Object.entries(archetype.slots)) {
@@ -191,7 +201,7 @@ export function pageDeepFindings(model: Model, entry: PageEntry): Finding[] {
         schema(`/tree/${escapePointer(slot)}`, `slot "${slot}" holds one node`);
     }
   }
-  const scope = { file, page, targets: true };
+  const scope = { file, page, targets: model.failed.pages.length === 0 };
   for (const [slot, nodes] of Object.entries(page.tree)) {
     out.push(
       ...nodeFindings(model, listRoots(nodes, `/tree/${escapePointer(slot)}`), scope).map((f) => ({
@@ -207,13 +217,13 @@ export function pageDeepFindings(model: Model, entry: PageEntry): Finding[] {
         schema(`${base}/data`, `state ${state.id} does not map the binding "${binding}"`);
     }
     for (const [binding, value] of Object.entries(state.data)) {
-      const def = page.data[binding];
+      const def = own(page.data, binding);
       if (!def) {
         ref(`${base}/data/${binding}`, `${binding} is not a binding of the page`);
         continue;
       }
       const parsed = parseBinding(value);
-      const sets = model.data[def.entity]?.sets;
+      const sets = own(model.data, def.entity)?.sets;
       if (parsed?.kind === 'set' && sets) {
         const records = sets[parsed.set];
         if (!records)

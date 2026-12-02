@@ -49,6 +49,13 @@ export function tokenContrast(model: Model): Finding[] {
         .filter((r) => rest === r || rest.startsWith(`${r}-`))
         .sort((a, b) => b.length - a.length)[0];
       if (base) test(name, base, effective(base), 4.5);
+      else {
+        out.push(
+          finding('schema', file, `${name} names no role: on-<role> needs its <role>`, {
+            pointer: colors.get(name)?.entry.pointer ?? '',
+          }),
+        );
+      }
     }
     test('on-surface', 'background', background.rgba, 4.5);
     for (const role of baseRoles) {

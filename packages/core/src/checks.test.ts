@@ -7,8 +7,9 @@ const P = 'design/pages/notes/notes-list.json';
 const E = 'design/pages/notes/note-edit.json';
 
 /** Errors of a variant, which must all be of one check; returns them. */
-function only(files: Record<string, string>, check: string): Finding[] {
+function only(files: Record<string, string>, check: string, count?: number): Finding[] {
   const found = run(files);
+  if (count !== undefined) expect(found).toHaveLength(count);
   expect(found.map((f) => f.check)).not.toEqual([]);
   expect([...new Set(found.map((f) => f.check))]).toEqual([check]);
   return found;
@@ -186,7 +187,7 @@ describe('fixture', () => {
     const files = editJson(base, 'design/data/note.json', (j) => {
       j.typical = j.typical.slice(0, 2);
     });
-    at(only(files, 'fixture'), 'design/data/note.json', { pointer: '/typical' });
+    at(only(files, 'fixture', 1), 'design/data/note.json', { pointer: '/typical' });
   });
 
   test('a record that fails its fields, a repeated unique value, a dangling key', () => {
@@ -299,9 +300,9 @@ describe('token checks', () => {
   const dark = 'design/tokens/color.dark.json';
   test('token-contrast: a text role, a non-text role, a color with alpha, the dark theme', () => {
     const text = editJson(base, light, (j) => setColor(j, 'on-primary', '#3b82f6'));
-    at(only(text, 'token-contrast'), light, { pointer: '/color/on-primary' });
+    at(only(text, 'token-contrast', 1), light, { pointer: '/color/on-primary' });
     const border = editJson(base, light, (j) => setColor(j, 'border', '#e5e7eb'));
-    at(only(border, 'token-contrast'), light, { pointer: '/color/border' });
+    at(only(border, 'token-contrast', 1), light, { pointer: '/color/border' });
     const alpha = editJson(base, light, (j) => setColor(j, 'on-surface', '#111827', 0.3));
     at(only(alpha, 'token-contrast'), light, { pointer: '/color/on-surface' });
     const night = editJson(base, dark, (j) => setColor(j, 'on-surface-muted', '#4b5563'));
@@ -320,7 +321,7 @@ describe('token checks', () => {
     const off = editJson(base, space, (j) => {
       j.space['6'] = dim(6);
     });
-    at(only(off, 'space-grid'), space, { pointer: '/space/6' });
+    at(only(off, 'space-grid', 1), space, { pointer: '/space/6' });
     const renamed = editJson(base, space, (j) => {
       j.space['8'] = dim(12);
     });
@@ -335,7 +336,7 @@ describe('token checks', () => {
     const missing = editJson(base, type, (j) => {
       delete j.type.code;
     });
-    at(only(missing, 'type-roles'), type, { pointer: '/type' });
+    at(only(missing, 'type-roles', 1), type, { pointer: '/type' });
     const extra = editJson(base, type, (j) => {
       j.type.mega = j.type.body;
     });
@@ -480,7 +481,7 @@ describe('page checks', () => {
     const none = editJson(base, P, (j) => {
       delete j.sample;
     });
-    at(only(none, 'sample'), 'design/studio.json', { pointer: '/stage' });
+    at(only(none, 'sample', 1), 'design/studio.json', { pointer: '/stage' });
     const two = editJson(base, E, (j) => {
       j.sample = true;
     });
@@ -703,7 +704,7 @@ describe('page checks', () => {
     const files = editJson(base, P, (j) => {
       j.tree.list.push({ type: 'Text', props: { role: 'body', text: 'Groceries' } });
     });
-    at(only(files, 'entity-text'), P, { pointer: '/tree/list/4/props/text' });
+    at(only(files, 'entity-text', 1), P, { pointer: '/tree/list/4/props/text' });
     const overlay = editJson(base, P, (j) => {
       j.states[5].overlay.slots.body[0].props.text = 'Sprint review';
     });
@@ -808,7 +809,7 @@ describe('page checks', () => {
         ...[1, 2, 3, 4].map((n) => ({ type: 'TextField', props: { label: `F${n}` } })),
       );
     });
-    const found = only(files, 'long-form-in-modal');
+    const found = only(files, 'long-form-in-modal', 1);
     at(found, P, { pointer: '/states/5/overlay' });
     const three = editJson(base, P, (j) => {
       j.states[5].overlay.slots.body.push(
@@ -821,6 +822,121 @@ describe('page checks', () => {
   test('component adaptation: a Dialog adapted as a Sheet is still read as a Dialog', () => {
     // Dialog -> Sheet at compact; the destructive-confirmed check reads the written type.
     expect(run(base)).toEqual([]);
+  });
+});
+
+describe('review regressions', () => {
+  test('a node named like an inherited member is an unknown type, not a crash', () => {
+    const files = editJson(base, P, (j) => {
+      j.tree.list.push({ type: 'constructor' }, { type: 'toString' });
+    });
+    const found = only(files, 'unknown-ref');
+    at(found, P, { pointer: '/tree/list/4/type' });
+  });
+
+  test('a Slot nested in a layout zone still stands for the page', () => {
+    const files = editJson(base, 'design/layout/app.json', (j) => {
+      j.zones.main = [{ type: 'Stack', children: j.zones.main }];
+    });
+    const two = editJson(files, E, (j) => {
+      j.tree.actions[0].variant.kind = 'secondary';
+    });
+    only(two, 'primary-action');
+  });
+
+  test('a Dialog drawn as a Sheet is checked against the Sheet contract', () => {
+    const files = editJson(base, 'design/kit/Sheet.json', (j) => {
+      j.props.size = { type: 'string', required: true };
+    });
+    const found = only(files, 'schema');
+    expect(found.some((f) => f.message.includes('Sheet') && f.message.includes('size'))).toBe(true);
+  });
+
+  test('destructive-confirmed reads the composed target: a hidden Dialog does not count', () => {
+    const files = editJson(base, P, (j) => {
+      j.states[5].overlay.when = { '@notes': 'empty' };
+    });
+    at(only(files, 'destructive-confirmed'), P, { pointer: '/tree/detail/1' });
+  });
+
+  test('a page that failed its schema does not hide the checks of another page', () => {
+    const broken = editText(base, P, () => '[');
+    const files = editJson(broken, E, (j) => {
+      j.tree.actions[0].variant.kind = 'secondary';
+    });
+    const result = checkModel(files, { pages: ['note-edit'] });
+    expect(errors(result.findings).map((f) => f.check)).toContain('primary-action');
+  });
+
+  test('before the stage layout, the layout is not part of the sample page', () => {
+    const files = editJson(
+      editJson(base, 'design/layout/app.json', (j) => {
+        j.zones.main.push({ type: 'Button', variant: { kind: 'primary' }, props: { label: 'A' } });
+      }),
+      'design/studio.json',
+      (j) => {
+        j.stage = 'direction';
+      },
+    );
+    expect(run(files)).toEqual([]);
+  });
+
+  test('at ia a dangling navigation target is found once some state exists', () => {
+    const files = editJson(
+      editJson(base, 'design/layout/app.json', (j) => {
+        j.navigation[0].to = 'NOWHERE';
+      }),
+      'design/studio.json',
+      (j) => {
+        j.stage = 'ia';
+      },
+    );
+    expect(run(files).map((f) => f.pointer)).toEqual(['/navigation/0/to']);
+  });
+
+  test('status-role-scope: :not(.destructive) and a mixed selector list do not exempt', () => {
+    const add = (selector: string) =>
+      editText(
+        editJson(base, 'design/kit/ListItem.json', (j) => {
+          j.tokens.push('color.danger');
+        }),
+        'design/kit/web/ListItem.css',
+        (t) => `${t}\n${selector} { color: var(--color-danger); }\n`,
+      );
+    only(add('.list-item:not(.destructive)'), 'status-role-scope');
+    only(add('.list-item, .list-item--destructive'), 'status-role-scope');
+    expect(run(add('.list-item--destructive'))).toEqual([]);
+  });
+
+  test('asset: single-quoted SVG attributes are read', () => {
+    const bad = editText(base, 'design/icons/add.svg', (t) =>
+      t.replace('fill="none"', "fill='red'"),
+    );
+    only(bad, 'asset');
+    const good = editText(base, 'design/icons/add.svg', (t) =>
+      t.replace('viewBox="0 0 24 24"', "viewBox='0 0 24 24'"),
+    );
+    expect(run(good)).toEqual([]);
+  });
+
+  test('pattern: unknown front matter keys are reported on their own line', () => {
+    const files = editText(base, 'design/patterns/button.md', (t) =>
+      t.replace('component: Button', 'component: Button\nextra: 1'),
+    );
+    expect(only(files, 'pattern')[0]?.line).toBe(3);
+  });
+
+  test('an on- role without its base role is a finding, not a silent skip', () => {
+    const files = editJson(
+      editJson(base, 'design/tokens/color.light.json', (j) => {
+        j.color['on-orphan'] = j.color['on-primary'];
+      }),
+      'design/tokens/color.dark.json',
+      (j) => {
+        j.color['on-orphan'] = j.color['on-primary'];
+      },
+    );
+    only(files, 'schema');
   });
 });
 
@@ -882,7 +998,7 @@ describe('stages (FND §4.4)', () => {
     );
   });
 
-  test('at ia, references hold between pages, entities and navigation only', () => {
+  test('at ia, references hold between pages, entities and navigation only (a target once a state exists)', () => {
     const files = stage(
       editJson(base, 'design/layout/app.json', (j) => {
         j.navigation[0].to = 'NOWHERE';
@@ -891,7 +1007,7 @@ describe('stages (FND §4.4)', () => {
       'ia',
     );
     const found = run(files);
-    expect(found.map((f) => f.pointer)).toEqual(['/navigation/1/icon']);
+    expect(found.map((f) => f.pointer)).toEqual(['/navigation/0/to', '/navigation/1/icon']);
   });
 });
 

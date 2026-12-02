@@ -1,8 +1,9 @@
 import { type CNode, composeState, walkComposed } from '../compose.js';
 import { type Finding, finding } from '../finding.js';
 import { FILES, type Model, type PageEntry, walkPage } from '../model.js';
+import { own } from '../own.js';
 import { SIZE_CLASSES, type SizeClass } from '../schema/common.js';
-import { isAction, type Node } from '../schema/node.js';
+import { isAction } from '../schema/node.js';
 
 /** `states-required` (FND §2.7). */
 export function statesRequired(entry: PageEntry): Finding[] {
@@ -47,8 +48,8 @@ export function entityText(model: Model, entry: PageEntry): Finding[] {
   const { page, file } = entry;
   const values = new Map<string, string>();
   for (const def of Object.values(page.data)) {
-    const entity = model.entities?.[def.entity];
-    const data = model.data[def.entity];
+    const entity = own(model.entities, def.entity);
+    const data = own(model.data, def.entity);
     if (!entity || !data) continue;
     for (const [setName, records] of Object.entries(data.sets)) {
       for (const record of records) {
@@ -117,9 +118,10 @@ function stateFindings(
   entry: PageEntry | undefined,
   stateIndex: number,
   cls: SizeClass,
+  withLayout: boolean,
 ): Located[] {
   const out: Located[] = [];
-  const composed = composeState(model, entry, stateIndex, cls);
+  const composed = composeState(model, entry, stateIndex, cls, withLayout);
   const page = entry?.page;
   const state = page?.states[stateIndex];
   const where = (n: CNode) => ({
@@ -213,18 +215,17 @@ function stateFindings(
   }
 
   // destructive-confirmed
-  const overlayOf = (id: string) => {
+  /** Whether the state `id` opens a Dialog holding a destructive action, as composed. */
+  const opensDestructiveDialog = (id: string) => {
     const target = model.states.get(id);
-    const pageOf = model.pages.find((p) => p.id === target?.page);
-    const s = pageOf?.page.states[target?.index ?? -1];
-    if (!pageOf || !s) return [];
-    const list = s.overlay === undefined ? [] : Array.isArray(s.overlay) ? s.overlay : [s.overlay];
-    return list;
+    const targetPage = model.pages.find((p) => p.id === target?.page);
+    if (!target || !targetPage) return true; // not loaded: the reference check says so
+    return composeState(model, targetPage, target.index, cls, withLayout).overlays.some(
+      (o) =>
+        o.root.sourceType === 'Dialog' &&
+        descendants(o.root).some((n) => allActions(n).some((a) => a.kind === 'destructive')),
+    );
   };
-  const hasDestructive = (n: Node): boolean =>
-    Object.values(n.props ?? {}).some((v) => isAction(v) && v.kind === 'destructive') ||
-    Object.values(n.slots ?? {}).some((l) => l.some(hasDestructive)) ||
-    (n.children ?? []).some(hasDestructive);
   const visitRoots = [...composed.base, ...composed.overlays.map((o) => o.root)];
   walkComposed(visitRoots, (n, ancestors) => {
     for (const a of allActions(n)) {
@@ -239,13 +240,53 @@ function stateFindings(
         continue;
       }
       if (!model.states.has(a.confirm)) continue;
-      const ok = overlayOf(a.confirm).some((o) => o.type === 'Dialog' && hasDestructive(o));
-      if (!ok)
+      if (!opensDestructiveDialog(a.confirm))
         add(
           'destructive-confirmed',
           n,
           `confirm ${a.confirm} does not open a Dialog with a destructive action`,
         );
+    }
+  });
+
+  // A component drawn by `adapt.as` is checked against its own contract (FND §2.5).
+  walkComposed(visitRoots, (n) => {
+    const contract = n.type !== n.sourceType ? own(model.kit, n.type)?.kit : undefined;
+    if (!contract) return;
+    for (const [name, def] of Object.entries(contract.props)) {
+      if (def.required && n.props[name] === undefined) {
+        add(
+          'schema',
+          n,
+          `${n.sourceType} is drawn as ${n.type} at ${cls}, which needs the prop "${name}"`,
+        );
+      }
+    }
+    for (const name of Object.keys(n.props)) {
+      if (!own(contract.props, name)) {
+        add(
+          'schema',
+          n,
+          `${n.sourceType} is drawn as ${n.type} at ${cls}, which has no prop "${name}"`,
+        );
+      }
+    }
+    for (const [slot, def] of Object.entries(contract.slots)) {
+      const list = own(n.slots, slot) ?? [];
+      if (def.required && list.length === 0)
+        add('schema', n, `${n.type} needs its "${slot}" slot at ${cls}`);
+      for (const child of list) {
+        if (!def.accepts.includes(child.sourceType)) {
+          add(
+            'schema',
+            child,
+            `slot "${slot}" of ${n.type} does not accept ${child.sourceType} at ${cls}`,
+          );
+        }
+      }
+    }
+    for (const slot of Object.keys(n.slots)) {
+      if (!own(contract.slots, slot)) add('schema', n, `${n.type} has no slot "${slot}" at ${cls}`);
     }
   });
 
@@ -259,11 +300,15 @@ function stateFindings(
 }
 
 /** The checks over the composed trees of a page (or of the layout alone), at every size class. */
-export function composedFindings(model: Model, entry: PageEntry | undefined): Finding[] {
+export function composedFindings(
+  model: Model,
+  entry: PageEntry | undefined,
+  withLayout = true,
+): Finding[] {
   const count = entry ? entry.page.states.length : 1;
   const all: Located[] = [];
   for (let i = 0; i < count; i++) {
-    for (const cls of SIZE_CLASSES) all.push(...stateFindings(model, entry, i, cls));
+    for (const cls of SIZE_CLASSES) all.push(...stateFindings(model, entry, i, cls, withLayout));
   }
   // A finding that holds at every size class is one; otherwise it says where.
   const groups = new Map<string, Located[]>();

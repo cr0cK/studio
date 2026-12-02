@@ -1,5 +1,6 @@
 import { escapePointer } from './finding.js';
 import { FILES, type Model, overlayRoots, type PageEntry } from './model.js';
+import { own } from './own.js';
 import type { SizeClass } from './schema/common.js';
 import type { DataRecord, Kit, Page, State } from './schema/files.js';
 import type { Node, PropValue } from './schema/node.js';
@@ -45,14 +46,16 @@ interface Env {
   page?: Page | undefined;
   state?: State | undefined;
   inView: boolean;
+  /** What a layout `Slot` stands for, at any depth. */
+  pageRoot?: CNode | undefined;
 }
 
 /** The records a state gives to a binding of its page. */
 export function recordsOf(model: Model, page: Page, state: State, name: string): DataRecord[] {
-  const def = page.data[name];
+  const def = own(page.data, name);
   const binding = parseBinding(state.data[name]);
   if (!def || binding?.kind !== 'set') return [];
-  const all = model.data[def.entity]?.sets[binding.set] ?? [];
+  const all = own(own(model.data, def.entity)?.sets, binding.set) ?? [];
   if (def.cardinality === 'many') return all;
   if (binding.id !== undefined) return all.filter((r) => r.id === binding.id);
   return all.slice(0, 1);
@@ -74,6 +77,7 @@ function isVisible(when: Node['when'], env: Env): boolean {
 }
 
 function expand(node: Node, file: string, pointer: string, env: Env): CNode | null {
+  if (node.type === 'Slot' && file === FILES.layout && env.pageRoot) return env.pageRoot;
   if (!isVisible(node.when, env)) return null;
   const c: CNode = {
     type: node.type,
@@ -110,8 +114,8 @@ function expandData(node: Node, c: CNode, env: Env): void {
   const { model, page, state } = env;
   const bindName = node.props?.bind;
   if (!page || !state || typeof bindName !== 'string') return;
-  const def = page.data[bindName];
-  const entity = def && model.entities?.[def.entity];
+  const def = own(page.data, bindName);
+  const entity = def && own(model.entities, def.entity);
   if (!def || !entity) return;
   const records = recordsOf(model, page, state, bindName);
   const viewOf = (name: unknown) => name as keyof typeof entity.views | undefined;
@@ -147,7 +151,7 @@ function adapt(c: CNode, contract: Kit, sizeClass: SizeClass): void {
   }
   if (a.variant) c.variant = { ...c.variant, ...a.variant };
   const overflow = a.overflow;
-  const slot = overflow && c.slots[overflow.slot];
+  const slot = overflow && own(c.slots, overflow.slot);
   if (overflow && slot && slot.length > overflow.keep) {
     const rest = slot.splice(overflow.keep);
     slot.push({
@@ -195,6 +199,7 @@ export function composeState(
   entry: PageEntry | undefined,
   stateIndex: number,
   sizeClass: SizeClass,
+  withLayout = true,
 ): ComposedState {
   const layout = model.layout;
   const page = entry?.page;
@@ -209,6 +214,7 @@ export function composeState(
     children: [],
     origin: { file: entry?.file ?? FILES.layout, pointer: '' },
   };
+  env.pageRoot = pageRoot;
   if (page && entry) {
     const archetype = model.archetypes[page.archetype]?.archetype;
     let dropped: string | undefined;
@@ -230,18 +236,14 @@ export function composeState(
     }
   }
   const base: CNode[] = [];
-  const place = (nodes: readonly Node[], zone: string) => {
-    for (const [i, n] of nodes.entries()) {
-      if (n.type === 'Slot') {
-        base.push(pageRoot);
-        continue;
+  if (layout && withLayout) {
+    for (const [zone, nodes] of Object.entries(layout.zones)) {
+      for (const [i, n] of nodes.entries()) {
+        const e = expand(n, FILES.layout, `/zones/${escapePointer(zone)}/${i}`, env);
+        if (e) base.push(e);
       }
-      const e = expand(n, FILES.layout, `/zones/${escapePointer(zone)}/${i}`, env);
-      if (e) base.push(e);
     }
-  };
-  if (layout) for (const [zone, nodes] of Object.entries(layout.zones)) place(nodes, zone);
-  else base.push(pageRoot);
+  } else base.push(pageRoot);
 
   const overlays: ComposedOverlay[] = [];
   if (page && entry) {

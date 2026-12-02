@@ -271,6 +271,12 @@ export function literalProblems(prop: string, value: string): string[] {
   return problems;
 }
 
+/** Every alternative of the selector names a destructive variant, outside any :not(). */
+function isDestructiveSelector(selector: string): boolean {
+  const positive = selector.replace(/:not\([^)]*\)/gi, '');
+  return positive.split(',').every((alt) => /destructive/i.test(alt));
+}
+
 const STATUS_VAR = /^--color-(?:on-)?(?:danger|warning|success|info)(?:-[a-z0-9-]+)?$/;
 
 export function cssFindings(
@@ -320,7 +326,7 @@ export function cssFindings(
         STATUS_VAR.test(name) &&
         component &&
         !STATUS_COMPONENTS.includes(component) &&
-        !/destructive/i.test(d.selector)
+        !isDestructiveSelector(d.selector)
       ) {
         out.push(
           finding(
