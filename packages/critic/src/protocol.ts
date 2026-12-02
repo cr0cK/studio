@@ -1,0 +1,43 @@
+import type { RenderFailure } from '@studio/renderer-web';
+
+export interface Viewport {
+  id: string;
+  width: number;
+  height: number;
+}
+
+export type WorkerRequest =
+  | {
+      type: 'init';
+      files: Record<string, string>;
+      fonts: Record<string, string>;
+      /** Where the kit bundles are written; the parent removes it. */
+      kitDir: string;
+    }
+  | {
+      type: 'render';
+      id: number;
+      /** A page id, or `@layout` for the layout's own page. */
+      pageId: string;
+      stateIndex: number;
+      viewport: Viewport;
+      theme: 'light' | 'dark';
+      /** A stress set drawn in place of `typical`. */
+      fixture?: string | undefined;
+      withLayout: boolean;
+      frame?: boolean | undefined;
+      /** The file an action to a state leads to. */
+      hrefs: Record<string, string>;
+    };
+
+export type WorkerResponse =
+  | { type: 'ready'; buildErrors: Record<string, string> }
+  | {
+      type: 'rendered';
+      id: number;
+      html: string;
+      failures: RenderFailure[];
+      origins: Record<string, { file: string; pointer: string }>;
+    }
+  | { type: 'error'; id: number; message: string }
+  | { type: 'init-error'; message: string };

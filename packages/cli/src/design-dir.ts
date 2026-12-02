@@ -139,3 +139,93 @@ export function readSeedFiles(dir: string = SEED_DIR): Record<string, string> {
   walk(dir);
   return files;
 }
+
+/** The font files of `design/fonts/` as base64, by path under it (the renderer inlines them). */
+export function readFonts(root: string): Record<string, string> {
+  const fonts: Record<string, string> = {};
+  const base = join(root, 'design', 'fonts');
+  const walk = (dir: string) => {
+    let entries: import('node:fs').Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) {
+        fonts[relative(base, full).split(sep).join('/')] = readFileSync(full).toString('base64');
+      }
+    }
+  };
+  walk(base);
+  return fonts;
+}
+
+export interface Changes {
+  /** Files that exist now and differ from `HEAD` (added, modified, renamed to, untracked). */
+  present: string[];
+  /** Files `HEAD` has and the work tree no longer does (deleted, renamed from). */
+  removed: string[];
+}
+
+const git = (cwd: string, args: string[]): string =>
+  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+
+/**
+ * The files under `design/` whose work-tree content differs from `HEAD`, the untracked ones
+ * included; undefined when there is no `HEAD`. The index is not consulted: a change staged and then
+ * undone in the work tree is not a change.
+ */
+export function changedFiles(root: string): Changes | undefined {
+  try {
+    git(root, ['rev-parse', '--verify', '-q', 'HEAD^{commit}']);
+  } catch {
+    return undefined;
+  }
+  const present = new Set<string>();
+  const removed = new Set<string>();
+  const diff = git(root, [
+    'diff',
+    '--name-status',
+    '-z',
+    '-M',
+    '--relative',
+    'HEAD',
+    '--',
+    'design',
+  ]).split('\0');
+  for (let i = 0; i < diff.length; i++) {
+    const status = diff[i] as string;
+    if (status === '') continue;
+    const path = diff[++i] as string;
+    if (status.startsWith('R') || status.startsWith('C')) {
+      const to = diff[++i] as string;
+      present.add(to);
+      if (status.startsWith('R')) removed.add(path);
+    } else if (status.startsWith('D')) removed.add(path);
+    else present.add(path);
+  }
+  const untracked = git(root, ['ls-files', '-o', '--exclude-standard', '-z', '--', 'design']).split(
+    '\0',
+  );
+  for (const path of untracked) if (path !== '') present.add(path);
+  // A file deleted and then recreated is present, not removed.
+  for (const path of present) removed.delete(path);
+  return { present: [...present].sort(), removed: [...removed].sort() };
+}
+
+/** The files of `design/` as `HEAD` holds them, in the shape of `readDesignFiles`. */
+export function readHeadFiles(root: string): Record<string, string> {
+  const prefix = git(root, ['rev-parse', '--show-prefix']).replace(/\n$/, '');
+  const names = git(root, ['ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', 'design'])
+    .split('\0')
+    .filter(Boolean);
+  const files: Record<string, string> = {};
+  for (const name of names) {
+    const path = name.startsWith(prefix) ? name.slice(prefix.length) : name;
+    files[path] = TEXT.test(path) ? git(root, ['show', `HEAD:${prefix}${path}`]) : '';
+  }
+  return files;
+}

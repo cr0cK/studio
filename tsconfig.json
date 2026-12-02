@@ -5,6 +5,7 @@
     { "path": "packages/server" },
     { "path": "packages/cli" },
     { "path": "packages/renderer-web" },
+    { "path": "packages/critic" },
     { "path": "apps/web" }
   ]
 }

@@ -1,0 +1,147 @@
+import { describe, expect, test } from 'vitest';
+import { demoFiles, edit, errorIds, renderChecks, replaceIn } from './test-support.js';
+
+const TIMEOUT = 60_000;
+
+test(
+  'the demo model renders with no error at every width, viewport and theme',
+  async () => {
+    const started = Date.now();
+    const findings = await renderChecks(demoFiles());
+    const seconds = (Date.now() - started) / 1000;
+    console.info(`full render checks of the demo model: ${seconds.toFixed(1)} s`);
+    expect(findings.filter((f) => f.severity === 'error')).toEqual([]);
+    expect(seconds).toBeLessThan(180);
+  },
+  TIMEOUT * 4,
+);
+
+describe('one variant per render check raises exactly that finding', () => {
+  const variants: Record<string, { files: () => Record<string, string>; pages?: string[] }> = {
+    'off-scale-spacing': {
+      files: () =>
+        edit((f) =>
+          replaceIn(
+            f,
+            'design/kit/web/Button.css',
+            'padding: var(--space-8) var(--space-16);',
+            'padding: 6px var(--space-16);',
+          ),
+        ),
+      pages: ['notes-list'],
+    },
+    'kit-margin': {
+      files: () =>
+        edit((f) =>
+          replaceIn(f, 'design/kit/web/Button.css', '  margin: 0;', '  margin: 0 var(--space-4);'),
+        ),
+      pages: ['notes-list'],
+    },
+    alignment: {
+      files: () =>
+        edit((f) => {
+          replaceIn(
+            f,
+            'design/kit/web/Chip.css',
+            '.chip {',
+            '.chip {\n  position: relative;\n  left: 2px;',
+          );
+          replaceIn(
+            f,
+            'design/pages/notes/notes-list.json',
+            '"list": [',
+            '"list": [{"type":"Stack","props":{"align":"start"},"children":[{"type":"Text","props":{"role":"body","text":"Filters"}},{"type":"Chip","props":{"label":"Odd","onPress":{"kind":"custom"}}}]},',
+          );
+        }),
+      pages: ['notes-list'],
+    },
+    'touch-target': {
+      files: () =>
+        edit((f) => {
+          replaceIn(
+            f,
+            'design/kit/web/Button.css',
+            'min-height: var(--size-control-md);',
+            'min-height: var(--size-icon-md);',
+          );
+          replaceIn(
+            f,
+            'design/kit/web/Button.css',
+            'padding: var(--space-8) var(--space-16);',
+            'padding: 0 var(--space-16);',
+          );
+        }),
+      pages: ['notes-list'],
+    },
+    overflow: {
+      files: () =>
+        edit((f) =>
+          replaceIn(
+            f,
+            'design/kit/web/Button.css',
+            'min-width: var(--size-control-md);',
+            'min-width: 2000px;',
+          ),
+        ),
+      pages: ['notes-list'],
+    },
+    truncation: {
+      files: () =>
+        edit((f) =>
+          replaceIn(
+            f,
+            'design/kit/web/Button.css',
+            '.button {',
+            '.button {\n  max-width: 90px;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;',
+          ),
+        ),
+      pages: ['notes-list'],
+    },
+    'heading-order': {
+      files: () =>
+        edit((f) => {
+          replaceIn(
+            f,
+            'design/kit/web/Sheet.tsx',
+            'h2 className="sheet__title"',
+            'h4 className="sheet__title"',
+          );
+          replaceIn(f, 'design/kit/web/Sheet.tsx', '</h2>', '</h4>');
+        }),
+      pages: ['notes-list'],
+    },
+    axe: {
+      files: () =>
+        edit((f) =>
+          replaceIn(f, 'design/kit/web/IconButton.tsx', 'aria-label={String(props.label)}', ''),
+        ),
+      pages: ['notes-list'],
+    },
+    render: {
+      files: () =>
+        edit((f) => {
+          f['design/kit/web/Chip.tsx'] = (f['design/kit/web/Chip.tsx'] as string).replace(
+            'export default function Chip({ state, props }: KitProps) {',
+            "export default function Chip({ state, props }: KitProps) {\n  if (props.label === 'Pinned') throw new Error('boom');",
+          );
+        }),
+      pages: ['notes-list'],
+    },
+  };
+  for (const [check, variant] of Object.entries(variants)) {
+    test(
+      check,
+      async () => {
+        const findings = await renderChecks(
+          variant.files(),
+          variant.pages ? { pages: variant.pages } : {},
+        );
+        const errors = findings.filter((f) => f.severity === 'error');
+        expect(errorIds(findings), JSON.stringify(errors.slice(0, 3))).toEqual([check]);
+        const first = errors.find((f) => f.check === check);
+        expect(first?.file).toBeTruthy();
+      },
+      TIMEOUT,
+    );
+  }
+});

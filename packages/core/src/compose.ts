@@ -1,8 +1,9 @@
 import { escapePointer } from './finding.js';
+import { DERIVED_SET_NAMES } from './fixtures.js';
 import { FILES, type Model, overlayRoots, type PageEntry } from './model.js';
 import { own } from './own.js';
 import { type SizeClass, VIEW_NAMES } from './schema/common.js';
-import type { DataRecord, Kit, Page, State } from './schema/files.js';
+import type { DataRecord, Entity, Kit, Page, State } from './schema/files.js';
 import type { Node, PropValue } from './schema/node.js';
 
 /** A node of a composed tree (FND §1): after `when`, adaptation and `priority`. */
@@ -16,7 +17,11 @@ export interface CNode {
   slots: Record<string, CNode[]>;
   children: CNode[];
   id?: string | undefined;
+  /** The state written on the node. */
+  state?: string | undefined;
   origin: { file: string; pointer: string };
+  /** On a `@record` node of a per-record composition: the record its view draws. */
+  record?: { entity: string; data: DataRecord } | undefined;
 }
 
 export interface ComposedOverlay {
@@ -26,9 +31,30 @@ export interface ComposedOverlay {
   pointer: string;
 }
 
+/** The set a stress model keeps the original `typical` records under, for joins. */
+export const JOIN_SET = '@join';
+
+export interface ComposedZone {
+  name: string;
+  nodes: CNode[];
+  /** The zone holds the `Slot` where the page goes. */
+  hasSlot: boolean;
+}
+
 export interface ComposedState {
   base: CNode[];
+  /** The layout's zones in order; empty when the layout is not composed. */
+  zones: ComposedZone[];
   overlays: ComposedOverlay[];
+}
+
+export interface ComposeOptions {
+  /**
+   * Draw the view of each record of an `Entity` or `Collection` (a `@record` node per record, a
+   * `@group` node per `groupBy` value), as the renderer does. The default draws each view once,
+   * as the checks read it (FND §1).
+   */
+  perRecord?: boolean;
 }
 
 export type Binding = { kind: 'loading' | 'error' } | { kind: 'set'; set: string; id?: string };
@@ -48,6 +74,7 @@ interface Env {
   inView: boolean;
   /** What a layout `Slot` stands for, at any depth. */
   pageRoot?: CNode | undefined;
+  perRecord: boolean;
 }
 
 /** The records a state gives to a binding of its page. */
@@ -87,6 +114,7 @@ function expand(node: Node, file: string, pointer: string, env: Env): CNode | nu
     slots: {},
     children: [],
     id: node.id,
+    state: node.state,
     origin: { file, pointer },
   };
   const list = (nodes: readonly Node[] | undefined, base: string, into: CNode[]) => {
@@ -118,6 +146,10 @@ function expandData(node: Node, c: CNode, env: Env): void {
   const entity = def && own(model.entities, def.entity);
   if (!def || !entity) return;
   const records = recordsOf(model, page, state, bindName);
+  if (env.perRecord) {
+    expandRecords(node, c, env, { entityName: def.entity, entity, records });
+    return;
+  }
   const viewOf = (name: unknown) =>
     typeof name === 'string' && (VIEW_NAMES as readonly string[]).includes(name)
       ? (name as keyof typeof entity.views)
@@ -143,6 +175,113 @@ function expandData(node: Node, c: CNode, env: Env): void {
   const open = typeof openFlag === 'string' ? records.find((r) => r.id === openFlag) : undefined;
   if (records.some((r) => r !== open)) draw(node.props?.view);
   if (open) draw(node.props?.openView);
+}
+
+function viewNameOf(name: unknown): keyof Entity['views'] | undefined {
+  return typeof name === 'string' && (VIEW_NAMES as readonly string[]).includes(name)
+    ? (name as keyof Entity['views'])
+    : undefined;
+}
+
+/** A `@record` node: the view of one record, expanded with that record in scope. */
+function recordNode(
+  env: Env,
+  entityName: string,
+  entity: Entity,
+  record: DataRecord,
+  viewName: unknown,
+): CNode | undefined {
+  const view = viewNameOf(viewName);
+  if (!view) return undefined;
+  const base = `/${escapePointer(entityName)}/views/${view}`;
+  const rec: CNode = {
+    type: '@record',
+    sourceType: '@record',
+    variant: {},
+    props: {},
+    slots: {},
+    children: [],
+    origin: { file: FILES.entities, pointer: base },
+    record: { entity: entityName, data: record },
+  };
+  entity.views[view].forEach((n, i) => {
+    const e = expand(n, FILES.entities, `${base}/${i}`, { ...env, inView: true });
+    if (e) rec.children.push(e);
+  });
+  return rec;
+}
+
+/** The per-record drawing of an `Entity` or a `Collection` (see `ComposeOptions.perRecord`). */
+function expandRecords(
+  node: Node,
+  c: CNode,
+  env: Env,
+  data: { entityName: string; entity: Entity; records: DataRecord[] },
+): void {
+  const { model, state } = env;
+  const { entityName, entity, records } = data;
+  if (node.type === 'Entity') {
+    const first = records[0];
+    const rec = first && recordNode(env, entityName, entity, first, node.props?.view);
+    if (rec) c.children.push(rec);
+    return;
+  }
+  const openFlag =
+    typeof node.props?.open === 'string' ? state?.flags?.[node.props.open] : undefined;
+  const items = (list: DataRecord[], into: CNode[]) => {
+    for (const record of list) {
+      const isOpen = typeof openFlag === 'string' && record.id === openFlag;
+      const rec = recordNode(
+        env,
+        entityName,
+        entity,
+        record,
+        isOpen ? node.props?.openView : node.props?.view,
+      );
+      if (rec) into.push(rec);
+    }
+  };
+  const groupBy = typeof node.props?.groupBy === 'string' ? node.props.groupBy : undefined;
+  const field = groupBy === undefined ? undefined : own(entity.fields, groupBy);
+  if (groupBy === undefined || !field?.ref) {
+    items(records, c.children);
+    return;
+  }
+  const target = own(model.entities, field.ref);
+  const bindName = String(node.props?.bind);
+  const set = parseBinding(own(state?.data, bindName));
+  const setName = set?.kind === 'set' ? set.set : 'typical';
+  const targetSets = own(model.data, field.ref)?.sets;
+  // A `key` of a derived set keeps the values of `typical` (FND §2.4), so it joins to `typical`
+  // records; under a stress set the original ones are kept apart (`JOIN_SET`).
+  const derived =
+    setName === 'typical' || (DERIVED_SET_NAMES as readonly string[]).includes(setName);
+  const targets =
+    (derived ? own(targetSets, JOIN_SET) : undefined) ??
+    own(targetSets, derived ? 'typical' : setName) ??
+    own(targetSets, 'typical') ??
+    [];
+  const groups = new Map<string, DataRecord[]>();
+  for (const record of records) {
+    const key = String(record[groupBy]);
+    groups.set(key, [...(groups.get(key) ?? []), record]);
+  }
+  for (const [key, list] of groups) {
+    const group: CNode = {
+      type: '@group',
+      sourceType: '@group',
+      variant: {},
+      props: { key },
+      slots: {},
+      children: [],
+      origin: c.origin,
+    };
+    const header = targets.find((r) => r.id === key);
+    const headerNode = header && target && recordNode(env, field.ref, target, header, 'header');
+    if (headerNode) group.slots.header = [headerNode];
+    items(list, group.children);
+    c.children.push(group);
+  }
 }
 
 function adapt(c: CNode, contract: Kit, sizeClass: SizeClass): void {
@@ -203,11 +342,19 @@ export function composeState(
   stateIndex: number,
   sizeClass: SizeClass,
   withLayout = true,
+  options: ComposeOptions = {},
 ): ComposedState {
   const layout = model.layout;
   const page = entry?.page;
   const state: State | undefined = page?.states[stateIndex];
-  const env: Env = { model, sizeClass, page, state, inView: false };
+  const env: Env = {
+    model,
+    sizeClass,
+    page,
+    state,
+    inView: false,
+    perRecord: options.perRecord === true,
+  };
   const pageRoot: CNode = {
     type: `@page`,
     sourceType: '@page',
@@ -239,12 +386,16 @@ export function composeState(
     }
   }
   const base: CNode[] = [];
+  const zones: ComposedZone[] = [];
   if (layout && withLayout) {
     for (const [zone, nodes] of Object.entries(layout.zones)) {
+      const composed: CNode[] = [];
       for (const [i, n] of nodes.entries()) {
         const e = expand(n, FILES.layout, `/zones/${escapePointer(zone)}/${i}`, env);
-        if (e) base.push(e);
+        if (e) composed.push(e);
       }
+      base.push(...composed);
+      zones.push({ name: zone, nodes: composed, hasSlot: nodes.some(holdsSlot) });
     }
   } else base.push(pageRoot);
 
@@ -255,7 +406,15 @@ export function composeState(
       if (root) overlays.push({ root, layer: layerOf(model, root), index, pointer });
     });
   }
-  return { base, overlays };
+  return { base, zones, overlays };
+}
+
+function holdsSlot(node: Node): boolean {
+  return (
+    node.type === 'Slot' ||
+    Object.values(node.slots ?? {}).some((list) => list.some(holdsSlot)) ||
+    (node.children ?? []).some(holdsSlot)
+  );
 }
 
 /** Visits a composed tree depth first, with the ancestors of each node. */
