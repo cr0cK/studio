@@ -82,6 +82,7 @@ export interface DownloadOptions {
   ca?: ConnectionOptions['ca'];
   timeoutMs?: number;
   maxBytes?: number;
+  signal?: AbortSignal;
 }
 
 type ImageType = 'image/png' | 'image/jpeg' | 'image/webp';
@@ -90,13 +91,13 @@ type DownloadHop = Extract<DownloadResult, { ok: true }> | { location: string };
 
 class DownloadError extends Error {}
 
-const MAX_BYTES = 5 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const jpegSignature = Buffer.from([0xff, 0xd8, 0xff]);
 
-function imageType(bytes: Buffer): ImageType {
+export function imageType(bytes: Buffer): ImageType {
   if (bytes.subarray(0, pngSignature.length).equals(pngSignature)) return 'image/png';
   if (bytes.subarray(0, jpegSignature.length).equals(jpegSignature)) return 'image/jpeg';
   if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') {
@@ -206,7 +207,7 @@ async function requestImage(
         reject(new DownloadError('http 101'));
       });
       req.once('response', (response) => {
-        void readResponse(response, options.maxBytes ?? MAX_BYTES).then(resolve, reject);
+        void readResponse(response, options.maxBytes ?? MAX_IMAGE_BYTES).then(resolve, reject);
       });
       req.end();
     });
@@ -230,22 +231,29 @@ export async function downloadImage(
   options: DownloadOptions = {},
 ): Promise<DownloadResult> {
   const controller = new AbortController();
-  let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      const error = new DownloadError('timeout');
-      controller.abort(error);
-      reject(error);
-    }, options.timeoutMs ?? 10_000);
-  });
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, controller.signal])
+    : controller.signal;
+  const timer = setTimeout(
+    () => controller.abort(new DownloadError('timeout')),
+    options.timeoutMs ?? 10_000,
+  );
+  let onAbort: (() => void) | undefined;
   try {
+    signal.throwIfAborted();
+    const stopped = new Promise<never>((_, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
     // DNS lookup itself cannot be cancelled. The race bounds the wait, and an expired
     // lookup cannot open a socket because requestImage checks the signal after it returns.
-    return await Promise.race([followRedirects(input, options, controller.signal), deadline]);
+    return await Promise.race([followRedirects(input, options, signal), stopped]);
   } catch (error) {
+    if (options.signal?.aborted) return { ok: false, error: 'aborted' };
     return { ok: false, error: error instanceof DownloadError ? error.message : 'download failed' };
   } finally {
     clearTimeout(timer);
+    if (onAbort) signal.removeEventListener('abort', onAbort);
   }
 }
 

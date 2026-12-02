@@ -378,6 +378,37 @@ describe('downloadImage', () => {
     await vi.waitFor(() => expect(closed).toContain('/stall'));
   });
 
+  test('aborts an active request and closes the socket', async () => {
+    const controller = new AbortController();
+    const image = download(`${origin}/stall`, { signal: controller.signal });
+    await vi.waitFor(() => expect(requests.map(({ path }) => path)).toEqual(['/stall']));
+    controller.abort();
+    expect(await image).toEqual({ ok: false, error: 'aborted' });
+    await vi.waitFor(() => expect(closed).toContain('/stall'));
+  });
+
+  test('settles when aborted during DNS and never connects after lookup finishes', async () => {
+    let finish!: (addresses: (typeof public4)[]) => void;
+    const resolveHost = vi.fn(
+      () =>
+        new Promise<(typeof public4)[]>((done) => {
+          finish = done;
+        }),
+    );
+    const controller = new AbortController();
+    const image = download(`${origin}/png`, {
+      resolve: resolveHost,
+      signal: controller.signal,
+      timeoutMs: 2000,
+    });
+    expect(resolveHost).toHaveBeenCalledOnce();
+    controller.abort();
+    expect(await image).toEqual({ ok: false, error: 'aborted' });
+    finish([public4]);
+    await new Promise<void>((done) => setImmediate(done));
+    expect(connections).toHaveLength(0);
+  });
+
   test('uses the same deadline for the initial DNS lookup and a redirect lookup', async () => {
     let finishInitialLookup!: (addresses: (typeof public4)[]) => void;
     let finishRedirectLookup!: (addresses: (typeof public6)[]) => void;
