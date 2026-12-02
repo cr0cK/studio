@@ -1,0 +1,108 @@
+#!/bin/bash
+# HOF-P3 unattended run on a disposable snapshot of herdr-anywhere.
+set -u
+set -o pipefail
+
+fail() {
+  printf '%s\n' "$*" >&2
+  exit 2
+}
+
+[[ $# == 5 ]] || fail "usage: $0 <attempt> <work dir> <herdr model checkout> <herdr commit> <bundle dir>"
+attempt=$1
+[[ -n "$attempt" && "$attempt" != */* ]] || fail 'attempt must be a nonempty filename component'
+here=$(cd -- "$(dirname -- "$0")" && pwd -P) || exit 2
+work=$(realpath -m -- "$2") || exit 2
+checkout=$(cd -- "$3" && pwd -P) || exit 2
+commit=$4
+bundle=$(cd -- "$5" && pwd -P) || exit 2
+repo="$work/repo"
+model=${MODEL:-claude-sonnet-5-5}
+
+studio=$(type -P studio) || fail 'studio is not on PATH'
+type -P flutter > /dev/null || fail 'flutter is not on PATH'
+studio_dir=$(cd -- "$(dirname -- "$studio")" && pwd -P) || exit 2
+export PATH="$studio_dir:$PATH"
+
+[[ "$work/" != "$checkout/"* && "$checkout/" != "$repo/"* ]] ||
+  fail 'work dir and snapshot must keep the herdr checkout read-only'
+[[ "$work/" != "$bundle/"* && "$bundle/" != "$repo/"* ]] ||
+  fail 'bundle must be separate from the work output and snapshot'
+[[ ! -L "$repo" ]] || fail 'snapshot repo must not be a symlink'
+[[ ! -e "$repo/design" && ! -L "$repo/design" ]] || fail 'snapshot repo contains design/'
+mkdir -p -- "$work" || exit 2
+
+cfg=''
+snapshot=''
+trap '[[ -z "$snapshot" ]] || rm -rf -- "$snapshot"; [[ -z "$cfg" ]] || rm -rf -- "$cfg"' EXIT
+
+# Honor the explicit repository paths even if the caller exported Git overrides.
+git_vars=$(git rev-parse --local-env-vars) || exit 2
+while IFS= read -r git_var; do
+  unset "$git_var"
+done <<< "$git_vars"
+
+if [[ ! -e "$repo" ]]; then
+  commit=$(git -C "$checkout" rev-parse --verify --end-of-options "$commit^{commit}") || exit 2
+  short_commit=$(git -C "$checkout" rev-parse --short "$commit") || exit 2
+  # Publish the snapshot only after the archive and initial commit both succeed.
+  snapshot=$(mktemp -d "$work/.repo.XXXXXX") || exit 2
+  git -C "$checkout" archive "$commit" -- . ':(exclude)design' | tar -xf - -C "$snapshot" || exit 2
+  rm -rf -- "$snapshot/design" || exit 2
+  git -C "$snapshot" init -q -b main || exit 2
+  git -C "$snapshot" config --local user.name eval || exit 2
+  git -C "$snapshot" config --local user.email eval@example.invalid || exit 2
+  git -C "$snapshot" add --force -- . || exit 2
+  git -C "$snapshot" -c core.hooksPath=/dev/null commit -q --allow-empty \
+    -m "herdr at $short_commit, without design/" || exit 2
+  mv -T -- "$snapshot" "$repo" || exit 2
+  snapshot=''
+fi
+
+[[ -d "$repo/.git" && ! -L "$repo/.git" ]] || fail 'snapshot must be a standalone git repo'
+commits=$(git -C "$repo" rev-list --all --count HEAD) || exit 2
+design=$(git -C "$repo" ls-tree HEAD -- design) || exit 2
+[[ "$commits" == 1 && -z "$design" ]] || fail 'snapshot must have one commit without design/'
+
+hash_bundle() (
+  cd -- "$bundle" || exit 2
+  find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum --
+)
+
+manifest="$work/bundle.sha256"
+hash_bundle > "$manifest" || exit 2
+before=$(cat -- "$manifest") || exit 2
+instruction=$(cat -- "$here/hof-instruction.md") || exit 2
+instruction=${instruction//\{\{BUNDLE\}\}/"$bundle"}
+
+cfg=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/claude-config.XXXXXX") || exit 2
+chmod 700 "$cfg" || exit 2
+cfg_real=$(cd -- "$cfg" && pwd -P) || exit 2
+cfg=$cfg_real
+cp -- "$HOME/.claude/.credentials.json" "$cfg/.credentials.json" || exit 2
+chmod 600 "$cfg/.credentials.json" || exit 2
+export CLAUDE_CONFIG_DIR="$cfg"
+export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+
+cd -- "$repo" || exit 2
+log="$work/run-$attempt.txt"
+transcript="$work/transcript-$attempt.jsonl"
+printf 'started %s model=%s\n' "$(date -Is)" "$model" > "$log" || exit 2
+claude --version >> "$log" 2>&1
+timeout 5400 systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0 -- \
+  claude -p --strict-mcp-config --mcp-config '{"mcpServers":{}}' --setting-sources '' \
+  --tools 'Read,Write,Edit,Glob,Grep,Bash' --permission-mode dontAsk \
+  --allowedTools 'Read,Write,Edit,Glob,Grep,Bash(flutter:*),Bash(dart:*),Bash(studio compare:*)' \
+  --model "$model" --add-dir "$bundle" --output-format stream-json --verbose \
+  "$instruction" < /dev/null > "$transcript" 2> "$work/claude-$attempt.err"
+status=$?
+printf 'exit=%s finished %s\n' "$status" "$(date -Is)" >> "$log"
+git -C "$repo" status --porcelain --untracked-files=all | wc -l >> "$log"
+
+if after=$(hash_bundle) && [[ "$before" == "$after" ]]; then
+  printf 'bundle unchanged\n' >> "$log"
+else
+  printf 'BUNDLE CHANGED\n' >> "$log"
+fi
+node "$here/hof-stats.mjs" "$transcript" > "$work/stats-$attempt.json" 2>> "$log"
+exit "$status"
