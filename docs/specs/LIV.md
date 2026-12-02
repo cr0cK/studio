@@ -26,9 +26,10 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
 - **One studio per checkout**: it first creates `design/.studio/lock` exclusively (`O_EXCL`),
   holding its pid. When the file exists and names a live process (`kill(pid, 0)`) whose command
   line holds studio's entry script (`/proc/<pid>/cmdline` on Linux; elsewhere liveness alone), it
-  exits 2 with the running studio's URL. Otherwise the lock is stale: it writes its own to a
-  temporary file, renames it over the lock, reads it back, and exits 2 if another pid won. It
-  removes the lock when it stops.
+  exits 2 with the running studio's URL. Otherwise the lock is stale: it renames it to
+  `lock.stale-<own pid>`, deletes that file when it still names the stale pid (and renames it
+  back and exits 2 otherwise), then creates the lock exclusively again; losing that race exits 2.
+  It removes the lock when it stops.
 - It starts the studio server on `127.0.0.1` only, on port 4600, or the next free port up to
   4619; with none free it exits 2 with "no free port in 4600-4619". This replaces the
   placeholder `DEFAULT_PORT` of `packages/server`.
@@ -61,13 +62,15 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
 
 - **Trust**: the product repo is trusted code, as when its tests run: studio renders its kit
   (FND §3) for the current checkout and for the commits `History` lists (§3.7), and nothing
-  else. A render that runs over 10 s, or a render worker over 1 GB of heap (it runs with
-  `--max-old-space-size=1024`), is killed, and the render is a `render` finding.
+  else, and the parents of those commits. A render that runs over 10 s is killed, and the render
+  worker runs with V8's old space capped at 1 GB (`--max-old-space-size=1024`); a killed or
+  crashed render is a `render` finding.
 - **Browser session**: the printed URL's `?t=<token>`, once, sets an `HttpOnly`,
   `SameSite=Strict` cookie named `studio_<port>`, then redirects to the same URL without `t`.
   Every later request, the event stream and the drawings included, needs that cookie with the
   current token. Without it the server answers 401 with a page saying "Open the URL that studio
-  up printed".
+  up printed". A browser sends the cookies of every studio on `127.0.0.1`; each studio reads only
+  its own.
 - **Host and Origin**: a request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`
   gets 403. Every state-changing request is a `POST` with a JSON body and an `Origin` equal to
   `http://127.0.0.1:<port>` or `http://localhost:<port>`; a missing or other `Origin` gets 403.
@@ -123,8 +126,7 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   nothing.
 - **Invalid model**: when a file fails its schema, the canvas keeps the last good drawing, under
   a banner "design/ has errors" that lists the `schema` findings. With no good drawing yet, the
-  banner stands alone. A page whose kit bundle fails to build keeps its last drawing the same
-  way; a component that throws is drawn as FND §3 says.
+  banner stands alone. A kit component that fails to build or throws is drawn as FND §3 says.
 
 ### 3.3 Annotations
 
@@ -138,21 +140,22 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
 | Field | Value |
 |---|---|
 | `id` | Increasing number |
-| `page`, `state` | The drawn page and state; `null` on a kit sheet or the layout |
+| `page`, `state` | The drawn page and state; `null` on a kit sheet, an entity sheet or the layout |
 | `layout` | `true` on the layout, else absent |
 | `node`, `type` | `data-studio-node`, `data-studio-type` (FND §3) |
 | `component`, `variant` | `data-studio-component`, and `data-studio-variant` read as an object `{ axis: value }` (FND §3) |
 | `entity`, `record` | `data-studio-entity`, `data-studio-record`, when present |
+| `fixture` | On an entity sheet, the set of the drawn record (`typical` or `long`) |
 | `width`, `theme` | The drawn frame's width and theme |
 | `revision` | `{ head, dirty }`: the `HEAD` commit, and whether `design/` had changes |
 | `comment` | The owner's text |
 
-- After a redraw a pin reattaches to the element with the same node and record; when there is
+- After a redraw a pin reattaches to the element with the same node, record and fixture; when there is
   none, the pin is listed in `Chat` as "Orphaned", with its comment.
 - An annotation sent while no iteration is open is delivered at once. One sent while an
   iteration is open (`ready` included) is queued: its pin says "Queued" until the iteration is
-  `accepted`, `refused` or `abandoned`; the queued annotations are then delivered in order, one
-  event each, and the pins lose "Queued". A chat message is never queued.
+  `accepted`, `refused` or `abandoned`; the queued annotations then become events, in order, one
+  each, and the pins lose "Queued". A chat message is never queued.
 - A pin stays until an iteration that lists its annotation ends (§3.5); it then belongs to that
   iteration, and `History` shows it there (§3.7).
 - Pins persist across restarts in `design/.studio/annotations.jsonl`.
@@ -166,17 +169,17 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   `ask` naming the annotation, and the page shows the question on its pin too, with options
   such as "this element", "every `Button` primary", "the `label` type role". Either place answers
   it.
-- **Checkpoints** (FND §8) belong to the open iteration of their step. The art director calls
-  `checkpoint(iteration, step, artifacts)`; the chat shows a compact card for the step (`IA` or
+- **Checkpoints** (FND §8) belong to the open iteration of their step, which a `checkpoint` call
+  makes `ready` (§3.5). The art director calls `checkpoint(iteration, step, artifacts)`; the chat shows a compact card for the step (`IA` or
   `Direction`) with its artifacts: `IA.md` rendered, or one link per direction that draws the
   sample page in the canvas with that direction's tokens, kept in FND's
   `design/.render/direction-<n>/`.
   - `IA` has `Accept`, which accepts the iteration as `Accept` does (§3.5), and `Refuse`.
-  - `Direction` has one `Choose` per direction and `Refuse`. `Choose` sends the choice; the art
-    director has a tokens worker write it back, then ends the iteration with `ready`, and the
-    owner accepts it as any other.
-  - `Refuse` opens a comment field and sends the refusal with it; the art director revises and
-    calls `checkpoint` again.
+  - `Direction` has one `Choose` per direction and `Refuse`. `Choose` sends the choice and puts
+    the iteration back to `working`; the art director has a tokens worker write it back, then
+    ends the iteration with `ready`, and the owner accepts it as any other.
+  - `Refuse` opens a comment field, sends the refusal with it, and puts the iteration back to
+    `working`; the art director revises and calls `checkpoint` again.
 
 ### 3.5 Iterations
 
@@ -186,28 +189,35 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
 |---|---|---|
 | (none) | `planned` | the art director's `plan` |
 | `planned` | `working` | the server, at the first `activity` or change under `design/` |
-| `planned`, `working` | `ready`, `failed` | the art director's `ready`, `failed` |
+| `planned`, `working` | `ready`, `failed` | the art director's `ready` or `checkpoint`, `failed` |
+| `ready` | `working` | the server, when `design/` changed since review; the owner's checkpoint `Choose` or `Refuse` (§3.4) |
 | `ready` | `accepting`, `refusing` | the owner's `Accept`, `Refuse` |
 | `accepting` | `accepted`, or `ready` on a git failure | the server |
 | `refusing` | `refused` | the server |
 | `failed` | `working` | the owner's `Retry`, whose comment is delivered as a request on the same iteration |
-| `planned`, `working`, `ready`, `failed` | `abandoned` | the owner's `Abandon`: in `failed`, and in any of these once the art director session has ended; it refuses the iteration's changes, as `Refuse` does |
+| `planned`, `working`, `ready`, `failed` | `abandoned` | the owner's `Abandon`: in `failed`, and in any of these once the art director session has ended or `design/` in `HEAD` moved; it refuses the iteration's changes as `Refuse` does, except when `design/` in `HEAD` moved, where it touches nothing |
 
 - `plan` fails with `busy` while an iteration is open, and with `dirty` when `design/` has
   uncommitted changes. The page then shows those changes with two owner actions: `Commit`
-  (`design: baseline`, as `Accept` commits) and `Discard` (as `Refuse` restores, to `HEAD`).
+  (`design: baseline`, as `Accept` commits) and `Discard` (as `Refuse` restores, to `HEAD`; not
+  offered in a repository with no commit).
 - At `plan`, the server records the baseline, `HEAD` and the branch (`null` when detached), and
   the annotations the plan names. Every change under `design/` until the iteration ends belongs
   to it.
-- Before `ready`, the art director writes the iteration's decisions into `DESIGN.md`. At
-  `ready`, the server records the reviewed snapshot: a SHA-256 over the paths of `git ls-files
-  -co --exclude-standard -- design/`, sorted, each with its mode and content.
+- Before `ready`, the art director writes the iteration's decisions into `DESIGN.md`, without
+  `(proposed)`: `Accept` is the owner's acceptance of them. At `ready`, the server records the
+  reviewed snapshot: the git tree id of `design/` as the working tree holds it (in a temporary
+  index read from `HEAD`, `git add -A -- design/`, then the `design` entry of `git write-tree`),
+  ignored files excluded.
 - `ready` shows a `Before / After` switch on the canvas for each state it touched, and two
   actions: `Accept` (primary) and `Refuse`.
-  - `Accept`: the server runs `git add -A -- design/`, then `git commit --only -m "design:
-    <summary>" -- design/`; the summary is one line of at most 72 characters. Hooks run as the
-    repository configures them. Files staged outside `design/` stay staged and out of the commit.
-    With nothing to commit, the iteration is `accepted` without a commit.
+  - `Accept`: the server builds the commit in a temporary index (`HEAD`, then `git add -A --
+    design/`), checks that its `design` tree is the reviewed snapshot, writes it with `git
+    commit-tree` and the message `design: <summary>` (one line, at most 72 characters), moves the
+    branch with `git update-ref HEAD <new> <old>`, which fails if `HEAD` moved, then runs `git
+    reset -q -- design/` so the index matches. No hook runs. Files staged outside `design/` stay
+    staged and out of the commit. With nothing to commit, the iteration is `accepted` without a
+    commit.
   - `Refuse`: the server restores `design/` to the baseline (`git restore --source=<baseline>
     --staged --worktree -- design/`, then `git clean -fd -- design/`). Ignored paths are never
     touched.
@@ -221,8 +231,8 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
     When `design/` in `HEAD` moved, only `Abandon` remains.
   - When git fails on `Accept`, the iteration goes back to `ready`, with the git error shown.
     When it fails on `Refuse`, the iteration stays `refusing` with the error and a `Retry`
-    action; each refusal step can run again safely, and the outcome is recorded once both are
-    done.
+    action, which runs both steps again without the review checks; the outcome is recorded once
+    both are done.
   - The art director gets the result as an event.
 - `failed` shows the findings left, the art director's message, a comment field, and the
   actions `Retry` and `Abandon`.
@@ -242,7 +252,8 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   as a subprocess after each change once the canvas is redrawn. With no change since `HEAD` it
   says "No change to check". One check runs at a time; changes during a run coalesce into one
   next run. Each result names the snapshot (§3.5) it checked; when the model has changed since,
-  the list is marked "Outdated" until the next result.
+  the list is marked "Outdated" until the next result. The server takes the snapshot before and
+  after each run; a result whose two snapshots differ is shown "Outdated" at once.
 - A finding shows its location after its message: the width or viewport, the theme, and the
   stress set when it has one (`360 · Light · long`).
 - A finding with a page and a state opens a diagnostic drawing: unframed, at the finding's width
@@ -261,7 +272,8 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   into `design/.studio/history/<commit>/`, kept as a cache and removed when studio stops. The
   touched states are those whose dependencies changed between the two; the first 24 are drawn,
   then "and <n> more". A state that exists on one side only is labeled "Added" or "Removed",
-  once, on its tab; a commit without a parent shows "No earlier version" on its before side. A
+  once, on its tab, and its missing side says "No earlier version" or "No later version"; a
+  commit without a parent shows "No earlier version" on its before side. A
   side whose model fails or whose render fails shows "Could not draw" with the reason.
 - `Undo` is offered on a `design:` commit, not on a revert or a merge commit. It is enabled only
   when the commit changes nothing outside `design/` (`git show --name-only --no-renames`), no
@@ -290,8 +302,9 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   result) is an event `{ id, kind, at, iteration?, payload }`, `id` increasing, appended to
   `design/.studio/events.jsonl`, which is kept whole.
 - **Delivery** is at least once. The art director calls `ack(id)` once it has handled an event;
-  the server records the last acknowledged id. Each time `studio mcp` connects, it delivers the
-  events after that id. The art director ignores an event id it has already handled.
+  the server records the acknowledged ids. Each time `studio mcp` connects, it delivers every
+  event not acknowledged, in id order. The art director ignores an event id it has already
+  handled.
 - **Channel**: `studio mcp` declares itself a Claude Code channel and delivers each event as a
   channel notification whose content is the event's JSON.
 - **Readiness and fallback**: at its start the art director calls `hello()` (below). In channel
@@ -299,19 +312,18 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   when no `ack` of it arrives within 60 s, the page shows a banner "The art director does not
   receive events: restart with studio up --inbox", and the server stays usable; a later `ack`
   removes the banner. In inbox mode the art director runs `studio inbox --wait`, which prints the
-  next event after the last acknowledged one as one JSON line and exits, in a loop, until the
-  session ends.
+  first event not acknowledged as one JSON line and exits, in a loop, until the session ends.
 - **Tools**, for the art director, and for workers where noted. Every tool returns at once;
-  answers from the owner arrive as events. A tool fails with an MCP tool error `{ code, message
-  }`.
+  answers from the owner arrive as events. A tool fails with a `CallToolResult` marked `isError`
+  whose text is the JSON `{ code, message }`.
 
 | Tool | Returns |
 |---|---|
-| `hello()` | `{ mode, lastAcked, iteration }`: `channel` or `inbox`, the last acknowledged event id, the open iteration or `null` |
+| `hello()` | `{ mode, pending, iteration }`: `channel` or `inbox`, the ids of the events not acknowledged, the open iteration or `null` |
 | `ack(id)` | `{}` |
 | `reply(text)` | `{}`: posts a chat message |
 | `ask(question, options, annotation?)` | `{ id }`: posts a question (§3.4) |
-| `checkpoint(iteration, step, artifacts)` | `{ id }`: §3.4; `artifacts` is `[{ label, path }]` |
+| `checkpoint(iteration, step, artifacts)` | `{ id }`: §3.4, and the iteration becomes `ready`; `artifacts` is `[{ label, path }]` |
 | `plan(level, targets, reason, annotations?)` | `{ iteration }`, or `busy`, `dirty` |
 | `ready(iteration, summary)` / `failed(iteration, message)` | `{}`, or `unknown-iteration`, `not-open` |
 | `activity(iteration, worker, file, state, errors?)` | `{}`; workers too (the art director gives them the iteration id) |
@@ -339,7 +351,8 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   is allowed to load a channel that is not on the allowlist may change; the PR records the
   Claude Code version verified and the exact command line `studio up` runs.
 - Browser tests run in CI with the Chromium that FND-P3 installs.
-- **Needs**: LIV-P1 needs no FND plan; LIV-P2 and LIV-P3 need FND-P3; LIV-P4 needs FND-P6.
+- **Needs**: LIV-P1 needs FND-P5 (the plugin its launch runs); LIV-P2 and LIV-P3 need FND-P3;
+  LIV-P4 needs FND-P6.
 
 ## 7. Changes to FND
 
@@ -362,7 +375,7 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   interactive Claude Code session run in a pseudo-terminal: the session calls `hello`, its turn
   ends, and with the session idle at its prompt and no input from anyone, the server sends a
   `ping`; pass when the session calls `ack` within 5 s each time, with no confirmation asked
-  after launch. On failure, `inbox` becomes the default mode (and `--channel` opts in), and the
+  after the one a development channel asks at launch, which the owner gives once per session. On failure, `inbox` becomes the default mode (and `--channel` opts in), and the
   PR says so.
 - **Scope**: §1, §2, §3.1 with `Chat` only, §3.4 without the scope chooser on pins nor
   checkpoints, §3.8, §4 with `hello`, `ack`, `reply` and `ask`, `studio mcp`, `studio inbox`,
@@ -371,7 +384,7 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   no history (LIV-P4). The other panels are absent until their plan.
 - **Acceptance**: tests for each refusal of §2 (no cookie, wrong token, wrong `Host`, missing
   and wrong `Origin`, a `GET` that would change state), the cookie exchange, two studios in two
-  checkouts on two ports with their own cookies, the port range, the lock (concurrent start,
+  checkouts on two ports, each refusing the other's cookie, the port range, the lock (concurrent start,
   stale lock with a live unrelated pid), the preflight; chat to a stub session and back: the stub
   is an MCP client on `studio mcp`'s stdio that asserts the channel notifications, and drives
   the inbox mode the same way; an event delivered again after a reconnection until it is
@@ -404,8 +417,8 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   `Accept` commits only `design/` with a file staged outside it left staged, and `Refuse`
   restores the baseline with new, changed and deleted files; a double `Accept`; a git failure
   back to `ready`; `failed` then `Retry` and `Abandon`; `Abandon` after the session ended;
-  `Accept` refused after a file changed since `ready`, and with a commit outside `design/`
-  accepted; a `Refuse` whose clean step fails, then `Retry`; `iterations.jsonl` written; a
+  `Accept` refused after a file changed since `ready` (back to `working`), a write during
+  `accepting` left out of the commit, and a commit outside `design/` accepted; a `Refuse` whose clean step fails, then `Retry`; `iterations.jsonl` written; a
   finding of the quick check at 1280 opens its diagnostic drawing, and so does an injected
   finding at 599 with the `long` set; an outdated finding list.
 
@@ -420,7 +433,8 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   report names, 10 requests, each an annotation on a node, written in the PR before the run from
   the visual critic's findings on that model's contact sheet (completed from FND-P6's listed
   deviations when the critic gives fewer than 10), sent one at a time by a script that posts as
-  the page does (cookie and `Origin`) and also posts `Accept` at each `ready`. The PR records
+  the page does (cookie and `Origin`) and also posts `Accept` at each `ready` and `Abandon` at
+  each `failed`. The PR records
   each request, its outcome and its time, and the hot reload time on herdr's model; the median of
   the 10 times, failed ones counted to their `failed`, is at most 90 s. A median above it is
   recorded with an issue naming the slowest step, and does not block the PR.

@@ -689,7 +689,8 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
   are asserted on a rendered page; action links lead to existing files; Chromium is gone after a
   normal exit, a thrown error and SIGINT, asserted in a subprocess test; impact tests for a
   token, a layout component and a pattern; CI is green with the browser tests; the time of a full
-  `studio check` of the demo model is printed.
+  `studio check` of the demo model is printed; `--quick` does not report a variant whose only
+  error appears at 600, in the dark theme or with a stress set.
 - **Notes**: Playwright drives Chromium (`playwright` package, documented in the README);
   `@axe-core/playwright`'s `AxeBuilder.withTags()`. Measure computed styles with
   `getComputedStyle`. Keep the pool at 4 pages; Vitest keeps its 2 workers.
