@@ -23,31 +23,24 @@ export interface BrowserSession {
 export async function openBrowser(
   options: { deviceScaleFactor?: number } = {},
 ): Promise<BrowserSession> {
-  let browser: Browser;
-  try {
-    browser = await chromium.launch({
-      headless: true,
-      handleSIGINT: false,
-      handleSIGTERM: false,
-      handleSIGHUP: false,
-    });
-  } catch (error) {
-    throw new BrowserUnavailable(
-      `cannot start Chromium (${(error as Error).message.split('\n')[0]}); ${INSTALL_HINT}`,
-    );
-  }
-  let context: BrowserContext | undefined;
-  const idle: Page[] = [];
-  const waiting: ((page: Page) => void)[] = [];
-  let created = 0;
   let closed = false;
-
+  // The handlers are installed before Chromium starts: its process exists well before `launch`
+  // resolves, and a SIGINT in that window must still close it and exit 130, not kill us unhandled.
+  const launching: Promise<Browser> = chromium.launch({
+    headless: true,
+    handleSIGINT: false,
+    handleSIGTERM: false,
+    handleSIGHUP: false,
+  });
+  // A launch that fails is reported below; a close that races it must not leave it unhandled.
+  launching.catch(() => undefined);
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
+    const started = await launching.catch(() => undefined);
+    await started?.close().catch(() => undefined);
     process.off('SIGINT', onSigint);
     process.off('SIGTERM', onSigterm);
-    await browser.close().catch(() => undefined);
   };
   const stop = (code: number) => () => {
     void close().finally(() => process.exit(code));
@@ -56,6 +49,20 @@ export async function openBrowser(
   const onSigterm = stop(143);
   process.on('SIGINT', onSigint);
   process.on('SIGTERM', onSigterm);
+  let browser: Browser;
+  try {
+    browser = await launching;
+  } catch (error) {
+    process.off('SIGINT', onSigint);
+    process.off('SIGTERM', onSigterm);
+    throw new BrowserUnavailable(
+      `cannot start Chromium (${(error as Error).message.split('\n')[0]}); ${INSTALL_HINT}`,
+    );
+  }
+  let context: BrowserContext | undefined;
+  const idle: Page[] = [];
+  const waiting: ((page: Page) => void)[] = [];
+  let created = 0;
 
   const acquire = async (): Promise<Page> => {
     const free = idle.pop();

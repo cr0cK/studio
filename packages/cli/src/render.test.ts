@@ -22,7 +22,8 @@ const made: string[] = [];
 const TIMEOUT = 120_000;
 
 afterEach(() => {
-  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of made.splice(0))
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 function project(edit?: (dir: string) => void): string {
