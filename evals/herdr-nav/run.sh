@@ -56,6 +56,8 @@ for tool in Read Grep Glob; do
     DENY+=("$tool(/$path/**)")
   done
 done
+# The post-run check compares the whole worktree with design/: start from a clean one.
+[ -z "$(git status --porcelain --untracked-files=all)" ] || { echo "herdr worktree is not clean" >&2; exit 2; }
 echo "started $(date -Is) model=$MODEL" > "$W/run-$N.txt"
 timeout 5400 systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0 -- \
   claude -p --plugin-dir "$STUDIO/plugin" --setting-sources project --strict-mcp-config --model "$MODEL" \

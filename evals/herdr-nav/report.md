@@ -88,6 +88,7 @@ two runs each: 47.0 / 47.8 s vs 52.1 / 50.6 s. Data: `results/memory-*.txt`, `re
 - Allowlist (run 2): `Task Read Glob Grep Edit(design/**) Write(design/**) Bash(studio --help|init|extract|check|render|impact|ia|fixtures ...) Bash(git add design:*) Bash(git commit -m:*)
   Bash(mkdir design/fonts)` and one exact `cp` per font file. Run 1 used the wider list of commit b216f66. 523 Bash calls in run 2: 228 outside the list, 42 denied, 186 ran, all
   read-only (`grep` 84, `ls` 54, `cat` 13, `cd`, `sleep`, `until`, `date`, read-only `git`). So writing commands were gated for sub-agents (#19); read-only ones are auto-allowed.
+  Bash is not sandboxed: the deny rules match the command text, so a glob or a variable can still reach the credentials copy (the last review round showed examples); the transcript of run 2 shows no access (`.credentials` appears nowhere). Closing it needs a sandbox (Follow-up).
   Residual risks: `studio render --out` and `init`/`extract` take paths, `git commit -m` still accepts `-a`, `Task`, `Read` and `Glob` are unrestricted elsewhere.
   `run.sh` fails the run (exit 3) when `git diff --name-only 11665d2..HEAD` in the herdr worktree lists anything outside `design/`.
 - Run 1's page worker times (director's report, s): `feed` 390 build + 371 restore, the others 23 to 151 per pass. Run 2's were not collected.
