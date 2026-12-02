@@ -237,7 +237,7 @@ describe('studio check --changed', () => {
   });
 });
 
-describe('studio impact and studio up', () => {
+describe('studio impact', () => {
   const none: Critic = recorder([]);
   test('prints the pages one per line, or as JSON', async () => {
     const dir = project();
@@ -255,12 +255,6 @@ describe('studio impact and studio up', () => {
     expect((await run(dir, none, 'impact', 'Nope')).code).toBe(2);
     expect((await run(dir, none, 'impact')).code).toBe(2);
     expect((await run(tmpdir(), none, 'impact', 'Button')).code).toBe(2);
-  });
-
-  test('studio up arrives with LIV', async () => {
-    const result = await run(project(), none, 'up');
-    expect(result.code).toBe(2);
-    expect(result.err).toContain('studio up arrives with LIV');
   });
 });
 

@@ -1,0 +1,84 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+}
+body {
+  margin: 0;
+}
+.studio {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  height: 100vh;
+}
+header {
+  display: flex;
+  gap: 1rem;
+  align-items: baseline;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid #8884;
+}
+.connection {
+  margin-left: auto;
+}
+.banner {
+  margin: 0;
+  padding: 0.4rem 1rem;
+  background: #f5c84233;
+  border-bottom: 1px solid #f5c842;
+}
+main {
+  display: grid;
+  grid-template-columns: 1fr 24rem;
+  min-height: 0;
+}
+nav {
+  padding: 1rem;
+}
+.chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 1rem 1rem;
+  border-left: 1px solid #8884;
+}
+.chat h2 {
+  font-size: 1rem;
+}
+.chat ol {
+  flex: 1;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chat-item {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  background: #8882;
+}
+.chat-item.owner {
+  margin-left: 2rem;
+  background: #3b82f622;
+}
+.chat-item p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.chat-item time {
+  font-size: 0.75rem;
+  opacity: 0.6;
+}
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0.5rem 0;
+}
+.chat form {
+  display: flex;
+  gap: 0.25rem;
+}
+.chat form input {
+  flex: 1;
+}

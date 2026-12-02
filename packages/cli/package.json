@@ -25,6 +25,8 @@
     "pngjs": "7.0.0"
   },
   "devDependencies": {
-    "@types/pngjs": "6.0.5"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@types/pngjs": "6.0.5",
+    "zod": "^4.6.7"
   }
 }

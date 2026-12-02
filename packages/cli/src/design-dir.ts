@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { IGNORED_DIRS, isScanned } from '@studio/core';
 
 const TEXT = /\.(json|md|tsx?|css|svg)$/;
-const SKIPPED_DIRS = new Set(['.render', '.export', 'extract', 'node_modules']);
+const SKIPPED_DIRS = new Set(['.studio', '.render', '.export', 'extract', 'node_modules']);
 
 function isRealDirectory(path: string): boolean {
   try {

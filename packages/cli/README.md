@@ -34,8 +34,18 @@ The `studio` command.
   no `design/` and no repository. Exit 0 when every selected reference passes, 1 when one does not, 2 when it
   cannot run (an unknown state, theme or viewport, an empty selection, a reference missing from the bundle, a
   shot that is not a PNG).
-- `studio fixtures` (rewrites the derived fixture sets), `studio ia` (rewrites `design/IA.md`), `studio up`
-  (arrives with LIV).
+- `studio fixtures` (rewrites the derived fixture sets), `studio ia` (rewrites `design/IA.md`).
+- `studio up [--no-agent] [--inbox] [--open]` (LIV): the live studio. It takes `design/.studio/lock` (one studio per
+  checkout), serves the page on `127.0.0.1`, port 4600 or the next free one up to 4619, prints
+  `http://127.0.0.1:<port>/?t=<token>` and runs the art director's `claude` session in the same terminal:
+  `claude "<prompt>" --mcp-config design/.studio/mcp.json --strict-mcp-config --settings design/.studio/settings.json
+  --dangerously-load-development-channels server:studio` (verified on Claude Code 2.1.334; with `--inbox` the channel flag
+  is left out and the art director polls `studio inbox --wait`). It needs `claude` and the `studio` plugin
+  (`--no-agent` runs the server alone). Ctrl-C or SIGTERM stops it; Ctrl-C belongs to `claude` while its session runs.
+- `studio mcp`: the MCP server `studio` on stdio, a Claude Code channel, started by `claude` from `design/.studio/mcp.json`.
+- `studio inbox [--wait]`: prints the first event not acknowledged as one JSON line (inbox mode).
+
+The page needs `pnpm build` first (`apps/web/dist`).
 
 Exit codes: 0 no error, 1 at least one error, 2 studio could not run (no `design/`, not a git repository,
 unsupported model, no browser). `export` also exits 2 for a stage before `pages`, an unknown feature or commit,

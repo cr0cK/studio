@@ -1,0 +1,289 @@
+import { timingSafeEqual } from 'node:crypto';
+import { createReadStream, statSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { extname, join, normalize, sep } from 'node:path';
+import { ApiError, type Bridge } from './bridge.js';
+
+const MAX_BODY = 256 * 1024;
+/** The longest `studio inbox --wait` the server holds open. */
+const MAX_WAIT_S = 120;
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.woff2': 'font/woff2',
+  '.map': 'application/json',
+};
+
+const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'cache-control': 'no-store',
+  'x-frame-options': 'DENY',
+  'content-security-policy':
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+} as const;
+
+export interface HttpOptions {
+  port: number;
+  token: string;
+  bridge: Bridge;
+  /** The built page; the server answers 503 where it is missing. */
+  webDir: string | undefined;
+}
+
+const sameToken = (given: string, token: string): boolean => {
+  const a = Buffer.from(given);
+  const b = Buffer.from(token);
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+
+function send(
+  res: ServerResponse,
+  status: number,
+  body: string,
+  type = 'text/plain; charset=utf-8',
+  headers: Record<string, string | string[]> = {},
+): void {
+  res.writeHead(status, { ...SECURITY_HEADERS, 'content-type': type, ...headers });
+  res.end(body);
+}
+
+const json = (res: ServerResponse, status: number, value: unknown) =>
+  send(res, status, JSON.stringify(value), 'application/json; charset=utf-8');
+
+const UNAUTHORIZED = `<!doctype html><meta charset="utf-8"><title>studio</title>
+<p>Open the URL that studio up printed.</p>
+`;
+
+function cookieOf(req: IncomingMessage, name: string): string | undefined {
+  for (const part of (req.headers.cookie ?? '').split(';')) {
+    const at = part.indexOf('=');
+    if (at > 0 && part.slice(0, at).trim() === name) return part.slice(at + 1).trim();
+  }
+  return undefined;
+}
+
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_BODY) throw new ApiError('too-large', 'the body is too large', 413);
+    chunks.push(chunk as Buffer);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  } catch {
+    throw new ApiError('invalid-json', 'the body is not JSON');
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new ApiError('invalid-json', 'the body must be a JSON object');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function serveStatic(res: ServerResponse, webDir: string | undefined, pathname: string): void {
+  if (webDir === undefined) {
+    send(res, 503, 'The studio page is not built: run pnpm build.\n');
+    return;
+  }
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    send(res, 400, 'Bad request\n');
+    return;
+  }
+  const relative = normalize(decoded).replace(/^[/\\]+/, '');
+  let file = join(webDir, relative);
+  if (file !== webDir && !file.startsWith(webDir + sep)) {
+    send(res, 404, 'Not found\n');
+    return;
+  }
+  try {
+    if (!statSync(file).isFile()) throw new Error('not a file');
+  } catch {
+    // An unknown path that is not an asset is a page route.
+    if (extname(relative) !== '') {
+      send(res, 404, 'Not found\n');
+      return;
+    }
+    file = join(webDir, 'index.html');
+  }
+  try {
+    const size = statSync(file).size;
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
+      'content-length': size,
+    });
+    createReadStream(file).pipe(res);
+  } catch {
+    send(res, 503, 'The studio page is not built: run pnpm build.\n');
+  }
+}
+
+/** The request handler of the studio server: LIV §2 first, then the routes. */
+export function createHandler(o: HttpOptions) {
+  const cookieName = `studio_${o.port}`;
+  const hosts = new Set([`127.0.0.1:${o.port}`, `localhost:${o.port}`]);
+  const origins = new Set([`http://127.0.0.1:${o.port}`, `http://localhost:${o.port}`]);
+  const { bridge } = o;
+
+  async function route(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    agent: boolean,
+  ): Promise<void> {
+    const { pathname } = url;
+    const method = req.method ?? 'GET';
+    const isApi = pathname.startsWith('/api/') || pathname.startsWith('/agent/');
+
+    if (pathname.startsWith('/agent/') && !agent) {
+      return json(res, 401, {
+        error: { code: 'unauthorized', message: 'a bearer token is required' },
+      });
+    }
+    if (isApi) {
+      const routes: Record<string, { method: 'GET' | 'POST'; run: () => Promise<void> | void }> = {
+        '/api/state': {
+          method: 'GET',
+          run: async () => json(res, 200, await bridge.snapshot()),
+        },
+        '/api/stream': { method: 'GET', run: () => stream(res, () => bridge.attachPage(res)) },
+        '/api/chat': {
+          method: 'POST',
+          run: async () => json(res, 200, bridge.chat(await readJson(req))),
+        },
+        '/api/answer': {
+          method: 'POST',
+          run: async () => json(res, 200, bridge.answer(await readJson(req))),
+        },
+        '/agent/stream': { method: 'GET', run: () => stream(res, () => bridge.attachAgent(res)) },
+        '/agent/next': {
+          method: 'GET',
+          run: async () => {
+            const wait = Math.min(
+              Math.max(Number(url.searchParams.get('wait') ?? 0), 0),
+              MAX_WAIT_S,
+            );
+            const gone = new AbortController();
+            res.on('close', () => gone.abort());
+            const event = await bridge.next((Number.isFinite(wait) ? wait : 0) * 1000, gone.signal);
+            if (event) json(res, 200, event);
+            else send(res, 204, '');
+          },
+        },
+        '/agent/hello': { method: 'POST', run: async () => json(res, 200, bridge.hello()) },
+        '/agent/ack': {
+          method: 'POST',
+          run: async () => json(res, 200, bridge.ack((await readJson(req)).id)),
+        },
+        '/agent/reply': {
+          method: 'POST',
+          run: async () => json(res, 200, bridge.reply(await readJson(req))),
+        },
+        '/agent/ask': {
+          method: 'POST',
+          run: async () => json(res, 200, bridge.ask(await readJson(req))),
+        },
+      };
+      const entry = Object.hasOwn(routes, pathname) ? routes[pathname] : undefined;
+      if (!entry) return json(res, 404, { error: { code: 'not-found', message: 'no such route' } });
+      // A GET never changes state: it is not a way to reach a POST route.
+      if (method !== entry.method) {
+        res.setHeader('allow', entry.method);
+        return json(res, 405, { error: { code: 'method', message: `use ${entry.method}` } });
+      }
+      return entry.run();
+    }
+    if (method !== 'GET') {
+      res.setHeader('allow', 'GET');
+      return send(res, 405, 'Method not allowed\n');
+    }
+    return serveStatic(res, o.webDir, pathname);
+  }
+
+  return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    try {
+      // 1. Host: only the studio's own names (a rebinding page reaches us under its own).
+      if (!hosts.has((req.headers.host ?? '').toLowerCase())) {
+        return send(res, 403, 'Forbidden: unexpected Host\n');
+      }
+      if (!req.url?.startsWith('/')) return send(res, 400, 'Bad request\n');
+      const url = new URL(req.url, `http://127.0.0.1:${o.port}`);
+      const method = req.method ?? 'GET';
+
+      // 2. Who: the agent's bearer, or the browser's cookie.
+      const authorization = req.headers.authorization;
+      let agent = false;
+      let owner = false;
+      if (authorization !== undefined) {
+        const given = /^Bearer (.+)$/.exec(authorization)?.[1];
+        if (given === undefined || !sameToken(given, o.token)) {
+          return send(res, 401, UNAUTHORIZED, 'text/html; charset=utf-8');
+        }
+        agent = true;
+      } else {
+        const exchanged = url.searchParams.get('t');
+        if (exchanged !== null && method === 'GET') {
+          if (!sameToken(exchanged, o.token))
+            return send(res, 401, UNAUTHORIZED, 'text/html; charset=utf-8');
+          url.searchParams.delete('t');
+          return send(res, 302, '', 'text/plain; charset=utf-8', {
+            'set-cookie': `${cookieName}=${o.token}; HttpOnly; SameSite=Strict; Path=/`,
+            location: `${url.pathname}${url.search}`,
+          });
+        }
+        const given = cookieOf(req, cookieName);
+        owner = given !== undefined && sameToken(given, o.token);
+      }
+      if (!agent && !owner) return send(res, 401, UNAUTHORIZED, 'text/html; charset=utf-8');
+
+      // 3. A state-changing request: a POST with a JSON body; from a browser, the studio's Origin.
+      if (method !== 'GET' && method !== 'POST') {
+        res.setHeader('allow', 'GET, POST');
+        return send(res, 405, 'Method not allowed\n');
+      }
+      if (method === 'POST' && !agent) {
+        const origin = req.headers.origin;
+        if (origin === undefined || !origins.has(origin)) {
+          return send(res, 403, 'Forbidden: unexpected Origin\n');
+        }
+      }
+      if (
+        method === 'POST' &&
+        !(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')
+      ) {
+        return json(res, 415, {
+          error: { code: 'content-type', message: 'send application/json' },
+        });
+      }
+      await route(req, res, url, agent);
+    } catch (error) {
+      if (res.headersSent) return void res.end();
+      if (error instanceof ApiError) {
+        return json(res, error.status, { error: { code: error.code, message: error.message } });
+      }
+      json(res, 500, { error: { code: 'internal', message: 'the studio server failed' } });
+    }
+  };
+}
+
+/** Opens a server-sent events response, then lets `attach` write to it. */
+function stream(res: ServerResponse, attach: () => Promise<void> | void): Promise<void> {
+  res.writeHead(200, {
+    ...SECURITY_HEADERS,
+    'content-type': 'text/event-stream; charset=utf-8',
+    connection: 'keep-alive',
+  });
+  res.write(': open\n\n');
+  return Promise.resolve(attach());
+}

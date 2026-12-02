@@ -40,6 +40,11 @@ export type Critic = Pick<
 
 export interface Io {
   cwd: string;
+  /** The pipes `studio mcp` speaks MCP on; the process's own by default. */
+  stdin?: import('node:stream').Readable;
+  stdoutStream?: import('node:stream').Writable;
+  /** Test seams of `studio up`. */
+  up?: import('./up.js').UpSeams;
   /** Renders and render checks; the real critic by default. */
   critic?: Critic;
   /** Where the seed catalog is read from; the one of `packages/core/seed/` by default. */
@@ -53,13 +58,13 @@ export interface Io {
 /** Exit codes: 0 done, 1 the model has errors, 2 studio could not run. */
 export const EXIT = { ok: 0, errors: 1, cannotRun: 2 } as const;
 
-function cannotRun(io: Io, message: string): number {
+export function cannotRun(io: Io, message: string): number {
   io.stderr(`studio: ${message}\n`);
   return EXIT.cannotRun;
 }
 
 /** The design root, or the reason the command cannot run. */
-function locate(io: Io): { root: string } | { error: string } {
+export function locate(io: Io): { root: string } | { error: string } {
   const root = findDesignRoot(io.cwd);
   if (!root) return { error: 'no design/ found; run studio init' };
   // The working directory itself, not only the model's: inside .git there is no work tree.
@@ -319,11 +324,6 @@ export function runImpact(args: string[], io: Io): number {
     json ? `${JSON.stringify(result.pages)}\n` : result.pages.map((p) => `${p}\n`).join(''),
   );
   return EXIT.ok;
-}
-
-/** `studio up` arrives with LIV (FND §5). */
-export function runUp(io: Io): number {
-  return cannotRun(io, 'studio up arrives with LIV');
 }
 
 /** `studio ia`: rewrites `design/IA.md` from the model. */
