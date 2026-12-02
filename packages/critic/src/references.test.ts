@@ -231,7 +231,7 @@ export default function Status({ props }: KitProps) {
     if (tz) process.env.TZ = tz;
     if (lang) process.env.LC_ALL = lang;
     try {
-      const worker = new KitWorker(files, demoFonts(), 30_000, deterministic);
+      const worker = new KitWorker(files, demoFonts(), 30_000, 60_000, deterministic);
       workers.push(worker);
       const page = model.pages.find((p) => p.id === 'notes-list');
       const stateIndex = page?.page.states.findIndex((s) => s.id === 'NOTES-ERROR') ?? -1;

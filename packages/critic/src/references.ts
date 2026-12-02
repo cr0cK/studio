@@ -4,7 +4,7 @@ import { describeThrown, sizeClassOf } from '@studio/renderer-web';
 import { openBrowser } from './browser.js';
 import { type Context, type Job, measureArgsOf, mergeWidths, runAxe, toFinding } from './checks.js';
 import { type MeasureArgs, measure, type RawFinding } from './measure.js';
-import { KitWorker } from './worker-client.js';
+import { KIT_LOAD_TIMEOUT_MS, KitWorker } from './worker-client.js';
 
 /**
  * An address that leaves the document, in its CSS: any `http(s)://` (but the namespace of an
@@ -77,6 +77,7 @@ export async function renderReferences(options: ReferenceOptions): Promise<Refer
     options.files,
     options.fonts,
     options.renderTimeoutMs ?? 30_000,
+    KIT_LOAD_TIMEOUT_MS,
     true,
     locale,
   );
