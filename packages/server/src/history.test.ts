@@ -367,6 +367,80 @@ test('checks current branch membership before extracting commits, including cach
   expect(extract).not.toHaveBeenCalled();
 });
 
+test('shares the design log across draws and refreshes it when HEAD changes', async () => {
+  const root = demo();
+  const first = commit(root, 'design: baseline');
+  const { detail, draw, get } = await open(root);
+  const commands = vi.spyOn(iterationGit, 'git');
+  const logs = () => commands.mock.calls.filter(([, args]) => args[0] === 'log');
+
+  await Promise.all(Array.from({ length: 4 }, () => drawing(draw(first, 'after'))));
+  await json(detail(first));
+  expect((await get(`/api/design-font?commit=${first}&side=after&path=f.woff2`)).status).toBe(404);
+  expect(
+    (await json(get('/api/history'))).entries.map(({ commit }: { commit: string }) => commit),
+  ).toEqual([first]);
+  expect(logs()).toHaveLength(1);
+
+  git(root, 'switch', '-qc', 'same-tip');
+  await json(get('/api/history'));
+  expect(logs()).toHaveLength(2);
+
+  change(root, OVERVIEW, 'Storage used', 'Space remaining');
+  const second = commit(root, 'design: update overview');
+  const { entries } = await json(get('/api/history'));
+  expect(entries.map(({ commit }: { commit: string }) => commit)).toEqual([second, first]);
+  expect(logs()).toHaveLength(3);
+
+  git(root, 'reset', '-q', first);
+  await drawing(draw(second, 'after'), 404);
+  expect(logs()).toHaveLength(4);
+});
+
+test('discards a listing if HEAD moves while it loads and retries failed logs', async () => {
+  const root = demo();
+  commit(root, 'design: baseline');
+  const { get } = await open(root);
+  let resume = () => {};
+  const pause = new Promise<void>((done) => {
+    resume = done;
+  });
+  const run = iterationGit.git;
+  let firstLog = true;
+  const commands = vi.spyOn(iterationGit, 'git').mockImplementation(async (...args) => {
+    if (args[1][0] === 'log' && firstLog) {
+      firstLog = false;
+      await pause;
+    }
+    return run(...args);
+  });
+  const pending = get('/api/history');
+  try {
+    await expect.poll(() => firstLog).toBe(false);
+    change(root, OVERVIEW, 'Storage used', 'Space remaining');
+    const second = commit(root, 'design: update overview');
+    resume();
+    expect((await json(pending)).entries[0].commit).toBe(second);
+
+    git(root, 'switch', '-qc', 'retry-log');
+    let failed = false;
+    commands.mockImplementation(async (...args) => {
+      if (args[1][0] === 'log' && !failed) {
+        failed = true;
+        throw new Error('injected git log failure');
+      }
+      return run(...args);
+    });
+    expect(await json(get('/api/history'), 500)).toMatchObject({
+      error: { code: 'git', message: 'injected git log failure' },
+    });
+    expect((await json(get('/api/history'))).entries[0].commit).toBe(second);
+  } finally {
+    resume();
+    await pending.catch(() => undefined);
+  }
+});
+
 test('serves historical fonts for the requested side and enforces authentication and methods', async () => {
   const root = demo();
   const name = 'nested/Test Font.woff2';

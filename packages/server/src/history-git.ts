@@ -1,7 +1,6 @@
 import { lstat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
-  type GitError,
   GitFailure,
   type GitHead,
   type GitOptions,
@@ -9,6 +8,7 @@ import {
   git,
   readHead,
   result,
+  unsafeUndo,
 } from './iteration-git.js';
 
 export interface DesignCommit {
@@ -25,12 +25,7 @@ type UndoUnavailable = { enabled: false; reason: string };
 type UndoAvailability = { enabled: true } | UndoUnavailable;
 
 const dirtyReason = 'Commit or remove the changes outside design/ first.';
-const unsafeUndo: GitError = {
-  code: 'undo-unsafe',
-  message: 'Undo failed and the checkout is not as it was; run git status.',
-};
-
-async function designCommits(
+export async function designCommitsAt(
   root: string,
   head: string | null,
   options: GitOptions,
@@ -65,7 +60,7 @@ export function listDesignCommits(
   root: string,
   options: GitOptions = {},
 ): Promise<GitResult<DesignCommit[]>> {
-  return result(async () => designCommits(root, (await readHead(root, options)).head, options));
+  return result(async () => designCommitsAt(root, (await readHead(root, options)).head, options));
 }
 
 async function changedFiles(root: string, commit: string, options: GitOptions): Promise<string[]> {
@@ -156,13 +151,10 @@ async function hasIgnoredCollision(
 
 async function assessUndo(
   root: string,
-  commit: string,
+  target: DesignCommit | undefined,
   state: UndoState,
-  head: string | null,
   options: GitOptions,
 ): Promise<{ enabled: true; paths: string[] } | UndoUnavailable> {
-  const commits = await designCommits(root, head, options);
-  const target = commits.find((entry) => entry.commit === commit);
   if (target?.kind !== 'design' || target.parents.length > 1) {
     throw new GitFailure({ code: 'not-undoable', message: 'Undo is not offered on this commit.' });
   }
@@ -170,7 +162,7 @@ async function assessUndo(
   if (state.iterationOpen) {
     return { enabled: false, reason: 'Undo is unavailable while an iteration runs.' };
   }
-  const paths = await changedFiles(root, commit, options);
+  const paths = await changedFiles(root, target.commit, options);
   if (paths.some((path) => !path.startsWith('design/'))) {
     return { enabled: false, reason: 'This commit changes files outside design/.' };
   }
@@ -186,13 +178,19 @@ async function assessUndo(
 
 export function undoAvailability(
   root: string,
-  commit: string,
+  commit: string | DesignCommit,
   state: UndoState,
   options: GitOptions = {},
 ): Promise<GitResult<UndoAvailability>> {
   return result(async () => {
-    const { head } = await readHead(root, options);
-    const availability = await assessUndo(root, commit, state, head, options);
+    // History detail has already resolved its target against the current listing.
+    const target =
+      typeof commit === 'string'
+        ? (await designCommitsAt(root, (await readHead(root, options)).head, options)).find(
+            (entry) => entry.commit === commit,
+          )
+        : commit;
+    const availability = await assessUndo(root, target, state, options);
     return availability.enabled ? { enabled: true } : availability;
   });
 }
@@ -300,7 +298,9 @@ export function undoCommit(
 ): Promise<GitResult<{ commit: string }>> {
   return result(async () => {
     const head = await readHead(root, options);
-    const availability = await assessUndo(root, commit, state, head.head, options);
+    const commits = await designCommitsAt(root, head.head, options);
+    const target = commits.find((entry) => entry.commit === commit);
+    const availability = await assessUndo(root, target, state, options);
     if (!availability.enabled) {
       throw new GitFailure({ code: 'undo-unavailable', message: availability.reason });
     }
@@ -308,6 +308,7 @@ export function undoCommit(
     try {
       await git(root, ['revert', '--no-edit', commit], { ...options, undo: true });
     } catch (failure) {
+      if (failure instanceof GitFailure && failure.error.code === 'undo-unsafe') throw failure;
       return recoverUndo(root, head, availability.paths, failure);
     }
 

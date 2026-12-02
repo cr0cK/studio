@@ -289,6 +289,58 @@ test('kills a timed-out revert’s hook before it can write again', async () => 
   expect(existsSync(join(root, '.git/hook-marker'))).toBe(false);
 });
 
+test('gives up on a stuck revert process and leaves the checkout for inspection', async () => {
+  const root = iterationRepo();
+  const target = commit(root, 'design: change', { 'design/keep.txt': 'changed\n' });
+  hook(root, '.git/hooks/prepare-commit-msg', 'echo started > .git/hook-started\nexec sleep 10');
+  const commands = vi.spyOn(iterationGit, 'git');
+  const kill = process.kill.bind(process);
+  let stuckGroup: number | undefined;
+  vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+    if (pid < 0 && signal === 'SIGKILL') {
+      // Simulate a process that keeps Git's pipes open after SIGKILL.
+      stuckGroup = pid;
+      return true;
+    }
+    return kill(pid, signal);
+  });
+  try {
+    const start = performance.now();
+    expect(
+      await undoCommit(root, target, idle, { undoTimeoutMs: 500, undoKillWaitMs: 100 }),
+    ).toEqual({
+      ok: false,
+      error: {
+        code: 'undo-unsafe',
+        message:
+          'Undo failed and the checkout is not as it was; run git status. A process of the revert did not exit.',
+      },
+    });
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(stuckGroup).toBeDefined();
+    expect(readFileSync(join(root, '.git/hook-started'), 'utf8')).toBe('started\n');
+    expect(commands.mock.calls.at(-1)?.[1]).toEqual(['revert', '--no-edit', target]);
+    expect(git(root, 'rev-parse', 'HEAD')).toBe(target);
+    expect(git(root, 'show', ':design/keep.txt')).toBe('baseline');
+  } finally {
+    if (stuckGroup !== undefined) kill(stuckGroup, 'SIGKILL');
+  }
+});
+
+test('allows more than one MiB of revert hook output', async () => {
+  const root = iterationRepo();
+  const target = commit(root, 'design: change', { 'design/keep.txt': 'changed\n' });
+  hook(root, '.git/hooks/prepare-commit-msg', 'head -c 2097152 /dev/zero');
+
+  const reverted = value(await undoCommit(root, target, idle)).commit;
+  expect(checkout(root)).toMatchObject({
+    head: reverted,
+    status: '',
+    content: 'baseline\n',
+  });
+  expect(git(root, 'rev-parse', 'HEAD^')).toBe(target);
+});
+
 test('removes a re-created file from the index and working tree after a hook refuses', async () => {
   const root = iterationRepo();
   const file = 'design/deleted[1].txt';

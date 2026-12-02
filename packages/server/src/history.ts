@@ -13,8 +13,8 @@ import {
   type ReviewSide,
   readReviewDesign,
 } from './canvas.js';
-import { type DesignCommit, listDesignCommits, undoAvailability } from './history-git.js';
-import { extractDesign, type GitResult } from './iteration-git.js';
+import { type DesignCommit, designCommitsAt, undoAvailability } from './history-git.js';
+import { extractDesign, type GitHead, type GitResult, gitHead, result } from './iteration-git.js';
 import type { IterationRecord } from './iterations.js';
 import { studioDirOf } from './session.js';
 
@@ -56,6 +56,7 @@ function gitValue<T>(result: GitResult<T>): T {
 export class History {
   private readonly dir: string;
   private readonly controller = new AbortController();
+  private listing: (GitHead & { loaded: Promise<DesignCommit[] | undefined> }) | undefined;
   private readonly cache = new Map<string, CachedDesign>();
   private evicting: Promise<void> | undefined;
   private evictionFailure: { reason: unknown } | undefined;
@@ -68,8 +69,32 @@ export class History {
   }
 
   private async commits() {
-    this.controller.signal.throwIfAborted();
-    return gitValue(await listDesignCommits(this.root, this.controller));
+    const read = async () => {
+      this.controller.signal.throwIfAborted();
+      return gitValue(await gitHead(this.root, this.controller));
+    };
+    for (;;) {
+      const { head, branch } = await read();
+      const matches = (candidate?: GitHead) =>
+        candidate?.head === head && candidate.branch === branch;
+      let listing = this.listing;
+      if (!listing || !matches(listing)) {
+        const loaded = result(() => designCommitsAt(this.root, head, this.controller)).then(
+          // A log runs against the captured hash. Recheck HEAD before any waiter uses it.
+          async (logged) => (matches(await read()) ? gitValue(logged) : undefined),
+        );
+        listing = { head, branch, loaded };
+        this.listing = listing;
+      }
+      try {
+        const commits = await listing.loaded;
+        if (commits !== undefined && this.listing === listing) return commits;
+      } catch (error) {
+        if (this.listing === listing) this.listing = undefined;
+        throw error;
+      }
+      if (this.listing === listing) this.listing = undefined;
+    }
   }
 
   private async listed(id: string | null): Promise<DesignCommit> {
@@ -130,19 +155,20 @@ export class History {
     return { entries: entries.sort((a, b) => Date.parse(b.date) - Date.parse(a.date)) };
   }
 
-  private async undo(commit: string, iterationOpen: boolean): Promise<Undo> {
+  private async undo(commit: DesignCommit, iterationOpen: boolean): Promise<Undo> {
     const result = await undoAvailability(this.root, commit, { iterationOpen }, this.controller);
     if (!result.ok && result.error.code === 'not-undoable') return { offered: false };
     return { offered: true, ...gitValue(result) };
   }
 
   async detail(id: string | null, iterationOpen: boolean) {
-    const { commit, subject, date, parents } = await this.listed(id);
+    const target = await this.listed(id);
+    const { commit, subject, date, parents } = target;
     const parent = parents[0] ?? null;
     const [before, after, undo] = await Promise.all([
       this.read(parent),
       this.read(commit),
-      this.undo(commit, iterationOpen),
+      this.undo(target, iterationOpen),
     ]);
     const { states, viewports } = compareReviewDesigns(before, after);
     return {

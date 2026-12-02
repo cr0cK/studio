@@ -39,11 +39,16 @@ export interface AcceptIntent extends GitHead {
 export interface GitOptions {
   signal?: AbortSignal;
   undoTimeoutMs?: number;
+  undoKillWaitMs?: number;
 }
 
 export const changedSinceReview: GitError = {
   code: 'changed-since-review',
   message: 'design/ changed since review',
+};
+export const unsafeUndo: GitError = {
+  code: 'undo-unsafe',
+  message: 'Undo failed and the checkout is not as it was; run git status.',
 };
 
 // The server's private files stay out of the index even while someone is editing .gitignore.
@@ -75,8 +80,9 @@ export async function result<T>(operation: () => Promise<T>): Promise<GitResult<
 
 const exec = promisify(execFile);
 
-async function waitForKilledGroup(pid: number): Promise<void> {
+async function waitForKilledGroup(pid: number, signal: AbortSignal): Promise<void> {
   for (;;) {
+    signal.throwIfAborted();
     try {
       process.kill(-pid, 0);
     } catch (error) {
@@ -85,7 +91,10 @@ async function waitForKilledGroup(pid: number): Promise<void> {
     }
     // Close waits for inherited pipes, but a hook can redirect them. Orphaned zombies
     // may still occupy the group until their new parent reaps them.
-    const { stdout } = await exec('ps', ['-ax', '-o', 'pgid=', '-o', 'stat=']);
+    const { stdout } = await exec('ps', ['-ax', '-o', 'pgid=', '-o', 'stat='], {
+      signal,
+      killSignal: 'SIGKILL',
+    });
     const live = stdout
       .trim()
       .split('\n')
@@ -94,7 +103,7 @@ async function waitForKilledGroup(pid: number): Promise<void> {
         return group === String(pid) && !state?.startsWith('Z');
       });
     if (!live) return;
-    await delay(10);
+    await delay(10, undefined, { signal });
   }
 }
 
@@ -105,7 +114,12 @@ function undoGit(
   options: GitOptions & { maxBuffer?: number },
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    const { signal, undoTimeoutMs = 60_000, maxBuffer = 1024 * 1024 } = options;
+    const {
+      signal,
+      undoTimeoutMs = 60_000,
+      undoKillWaitMs = 5000,
+      maxBuffer = 16 * 1024 * 1024,
+    } = options;
     const command = `git ${args[0]}`;
     if (signal?.aborted) {
       reject(new GitFailure({ code: 'git', message: `${command} was aborted` }));
@@ -119,11 +133,32 @@ function undoGit(
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stopped: string | undefined;
+    let killDeadline: AbortSignal | undefined;
     let spawnError: Error | undefined;
+    const clean = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      killDeadline?.removeEventListener('abort', failGroup);
+    };
+    const failGroup = () => {
+      clean();
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.unref();
+      reject(
+        new GitFailure({
+          ...unsafeUndo,
+          message: `${unsafeUndo.message} A process of the revert did not exit.`,
+        }),
+      );
+    };
     const stop = (message: string) => {
       if (stopped) return;
       stopped = message;
       if (child.pid === undefined) return;
+      // Start the deadline before waiting for close. A stuck process can hold a pipe open.
+      killDeadline = AbortSignal.timeout(undoKillWaitMs);
+      killDeadline.addEventListener('abort', failGroup, { once: true });
       try {
         if (group) process.kill(-child.pid, 'SIGKILL');
         else child.kill('SIGKILL');
@@ -152,27 +187,32 @@ function undoGit(
       spawnError = error;
     });
     child.once('close', (exit) => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', abort);
+      if (killDeadline?.aborted) return;
       const groupClosed =
-        stopped && group && child.pid !== undefined
-          ? waitForKilledGroup(child.pid)
+        killDeadline && group && child.pid !== undefined
+          ? waitForKilledGroup(child.pid, killDeadline)
           : Promise.resolve();
-      groupClosed.then(() => {
-        if (exit === 0 && !stopped && !spawnError) {
-          resolve(stdout());
-          return;
-        }
-        const detail =
-          stopped ??
-          (stderr().trim() || stdout().trim() || spawnError?.message || `${command} failed`);
-        reject(
-          new GitFailure(
-            { code: 'git', message: detail.replace(/\s*\r?\n\s*/g, ' ') },
-            exit ?? undefined,
-          ),
-        );
-      }, reject);
+      groupClosed.then(
+        () => {
+          clean();
+          if (exit === 0 && !stopped && !spawnError) {
+            resolve(stdout());
+            return;
+          }
+          const detail =
+            stopped ??
+            (stderr().trim() || stdout().trim() || spawnError?.message || `${command} failed`);
+          reject(
+            new GitFailure(
+              { code: 'git', message: detail.replace(/\s*\r?\n\s*/g, ' ') },
+              exit ?? undefined,
+            ),
+          );
+        },
+        () => {
+          if (!killDeadline?.aborted) failGroup();
+        },
+      );
     });
   });
 }
