@@ -92,4 +92,15 @@ describe('the studio plugin (FND §8)', () => {
       }
     }
   });
+
+  test('keeps the unattended allowlist narrow', () => {
+    const readme = readFileSync(join(PLUGIN, 'README.md'), 'utf8');
+    const rules = [
+      ...(/--allowedTools([\s\S]*?)--max-turns/.exec(readme)?.[1] ?? '').matchAll(/"([^"]+)"/g),
+    ].map((m) => m[1]);
+    expect(rules).toContain('Bash(studio:*)');
+    for (const r of rules) expect(r, r).not.toMatch(/^Bash\((git|cp|mkdir|ls|cat|sh|bash)(:|\))/);
+    for (const r of rules.filter((x) => x?.startsWith('Bash(git ')))
+      expect(r, r).toMatch(/^Bash\(git (status|add design|commit|log):\*\)$/);
+  });
 });

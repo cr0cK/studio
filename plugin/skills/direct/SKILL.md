@@ -86,7 +86,7 @@ step 5.
    direction n in turn: tokens workers write it into `design/tokens/` (color pair, `type.json`,
    `radius.json`, `elevation.json` in parallel), then `studio render --all --out design/.render/direction-<n>` (the sample is the only
    filled page; it also writes that direction's contact sheet) and copy `design/tokens/` to
-   `design/.render/direction-<n>/tokens/`.
+   `design/.render/direction-<n>/tokens/` (Read each file, Write it there; no `cp`).
    Show the contact sheets and stop for the owner, who picks one; one `studio:tokens` worker per
    token item restores its file(s) from `design/.render/direction-<n>/tokens/`.
 3. **Kit** (`stage: kit`): from the brief, list the components each page will need (seed ones, or
