@@ -29,8 +29,9 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
 - It creates a session token, 32 random bytes in base64url, new at each run, and writes
   `design/.studio/session.json` (`{ port, token, pid }`, file mode 0600) only once the server
   listens.
-- `design/.gitignore` lists `/.studio/` and `/.render/`; `studio up` adds the missing lines
-  before it writes any file under them.
+- `--inbox` starts the art director in inbox mode (§4).
+- `design/.gitignore` lists `/.studio/`, `/.render/` and `/.export/`; `studio up` adds the missing
+  lines before it writes any file under them.
 - It prints the studio URL, `http://127.0.0.1:<port>/?t=<token>`; `--open` also opens it in the
   default browser.
 - It then starts the art director: Claude Code, interactive, in the same terminal, in the
@@ -148,7 +149,8 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   `abandoned`.
 - At `plan`, the server records the baseline, `HEAD`; FND §8 already ensures `design/` is clean.
   Every change under `design/` until the iteration ends belongs to it.
-- Before `ready`, the art director writes the iteration's decisions into `DESIGN.md`.
+- Before `ready`, the art director writes the iteration's decisions into `DESIGN.md`. At
+  `ready`, the server records the reviewed snapshot: a hash of every file under `design/`.
 - `ready` shows a `Before / After` switch on the canvas for each state it touched, and two
   actions: `Accept` (primary) and `Refuse`.
   - `Accept`: the server stages `design/` and commits it alone (`git commit -- design/`), with
@@ -158,7 +160,13 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
     --staged --worktree design/` and `git clean -fd design/`).
   - The decision names the iteration; a second decision, or one for another iteration, is
     ignored. The buttons are disabled while `accepting` or `refusing`.
-  - When git fails, the iteration goes back to `ready`, with the git error shown.
+  - Before acting, the server checks that the branch and `HEAD` are the baseline's and that
+    `design/` still matches the reviewed snapshot; otherwise it acts on nothing, and the page
+    says "design/ changed since review"; the art director gets it as an event and calls
+    `ready` again once its work is checked.
+  - When git fails on `Accept`, the iteration goes back to `ready`, with the git error shown.
+    When it fails on `Refuse`, the iteration stays `refusing` with the error and a `Retry`
+    action; each refusal step can run again safely.
   - The art director gets the result as an event.
 - `failed` shows the findings left and the art director's message, and the actions `Retry`,
   which sends the owner's comment as a new request on the same iteration, and `Abandon`, which
@@ -168,7 +176,8 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
 - One iteration runs at a time; queued annotations are released once it is `accepted`,
   `refused` or `abandoned`.
 - `design/.studio/iterations.jsonl` records each iteration: `{ id, request, annotations,
-  baseline, started, ready, outcome, ended, commit }`, `commit` when accepted. The time shown in
+  branch, baseline, started, ready, summary, snapshot, outcome, ended, commit }`, `commit` when
+  accepted. The time shown in
   `Activity` is `ready - started`.
 - Turning accepted decisions into new checks (the architecture's ratchet) is out of LIV.
 
@@ -194,7 +203,8 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   a temporary directory; the touched states are those whose dependencies changed between the
   two. A state that exists on one side only is labeled "Added" or "Removed"; a commit without
   a parent shows "No earlier version".
-- `Undo` is enabled only when no iteration runs and `design/` is clean. It asks for confirmation
+- `Undo` is enabled only on a commit that changes nothing outside `design/`, when no iteration
+  runs and the whole checkout is clean (`git status --porcelain` empty). It asks for confirmation
   in a dialog, then reverts the commit with a new commit (`git revert --no-edit`). On conflict,
   the server runs `git revert --abort`, checks that `HEAD`, the index and the working tree are as
   before, and the dialog lists the conflicting files.
@@ -217,12 +227,14 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   `design/.studio/events.jsonl`.
 - **Channel**: `studio mcp` declares itself a Claude Code channel and delivers each event as a
   channel notification whose content is the event's JSON.
-- **Readiness and fallback**: at its start the art director calls `hello()`. The server sends a
-  `ping` event through the channel, and `hello` returns once the art director calls `ack(id)`
-  for it, with `{ mode: "channel" }`, or after 10 s without, with `{ mode: "inbox" }`. In inbox
-  mode, and whenever Claude Code refuses the channel, the art director runs `studio inbox --wait
-  --after <last id>`, which prints the next event as one JSON line and exits, in a loop, until
-  the session ends.
+- **Readiness and fallback**: at its start the art director calls `hello()`, which returns at
+  once with the mode, `channel` by default, `inbox` when `studio up --inbox` was given. In
+  channel mode the server then sends a `ping` event, which the art director answers with
+  `ack(id)` in its next turn; without that answer within 15 s, the page shows a banner "The art
+  director does not receive events: restart with studio up --inbox", and the server stays
+  usable. In inbox mode the art director's first prompt says so, and it runs `studio inbox
+  --wait --after <last id>`, which prints the next event as one JSON line and exits, in a loop,
+  until the session ends.
 - **Tools**, for the art director, and for workers where noted:
 
 | Tool | Does |
@@ -269,10 +281,10 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
 
 ### LIV-P1: Server, safety and the bridge
 
-- **Prototype, first**: a minimal MCP server declared as a channel sends one event to an
-  interactive Claude Code session, which answers through an `ack` tool. Pass when the round trip
-  works three times in a row in under 5 s each. On failure, the art director uses the inbox mode
-  only, and the PR says so; the readiness handshake stays.
+- **Prototype, first**: a minimal MCP server declared as a channel; an interactive Claude Code
+  session calls `hello`, ends its turn, receives the `ping` event and answers with `ack`. Pass when
+  this works three times in a row, each `ack` within 5 s. On failure, `inbox` becomes the default
+  mode (and `--channel` opts in), and the PR says so.
 - **Scope**: §1, §2, §3.1 with `Chat` only, §3.4 without the scope chooser on pins nor
   checkpoints, §3.8, §4 with `hello`, `ack`, `reply` and `ask`, `studio mcp`, `studio inbox`,
   §7's `.gitignore` line.
@@ -291,7 +303,7 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
 - **Scope**: §3.2.
 - **Acceptance**: browser tests with `playwright-cli` screenshots in the PR: each tab, each size
   class, `All` and an extra viewport, both themes, a kit sheet with and without `examples`, an
-  entity; a link in the drawing selects its state; with focus in the frame, `A` still works; a
+  entity; a link in the drawing selects its state; a
   test that writes a file and sees the canvas change within 1 s, scroll kept, and the same for an
   atomic save (write then rename) and a delete; a schema error keeps the last drawing under its
   banner, and with no drawing yet shows the banner alone; the empty model.
@@ -302,21 +314,24 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
 
 - **Scope**: §3.3 (pins move to their iteration's record; `History` displays them in LIV-P4),
   the scope chooser and checkpoints of §3.4, §3.5, §3.6, the rest of the §4 tools, §7.
-- **Acceptance**: an annotation's payload asserted field by field, on two rows drawn from the
+- **Acceptance**: with focus in the frame, `A` turns annotation mode on; an annotation's payload
+  asserted field by field, on two rows drawn from the
   same entity view (distinct `record`); an orphaned pin; a queued annotation; pins after a
   restart; an IA and a direction checkpoint answered; an iteration driven by a stub agent through
   `plan`, `activity`, `ready`, then `Accept` commits only `design/` with a file staged outside it
   left staged, and `Refuse` restores the baseline with new, changed and deleted files; a double
   `Accept`; a git failure back to `ready`; `failed` then `Retry` and `Abandon`;
-  `iterations.jsonl` written; a finding at width 599 with the `long` set opens its diagnostic
-  drawing; an outdated finding list.
+  `Accept` refused after a file changed since `ready`; a `Refuse` whose clean step fails, then
+  `Retry`; `iterations.jsonl` written; a finding of the quick check at 1280 opens its diagnostic
+  drawing, and so does an injected finding at 599 with the `long` set; an outdated finding list.
 
 ### LIV-P4: History, and the measured loop
 
 - **Scope**: §3.7; a measured run on herdr's model.
 - **Acceptance**: before/after of a commit that changes only a token (states of several pages
   shown) and of one that deletes a state ("Removed"); an `Undo`; a conflicting `Undo` that leaves
-  `HEAD`, index and working tree unchanged; `Undo` disabled during an iteration. Then the measured
+  `HEAD`, index and working tree unchanged; `Undo` disabled during an iteration, with an
+  unrelated staged change, and on a commit that touches a file outside `design/`. Then the measured
   loop: in a disposable checkout of herdr's model at the commit FND-P6's report names, 10 requests,
   each an annotation on a node, written in the PR before the run from the visual critic's
   findings on that model's contact sheet (completed from FND-P6's listed deviations when the
