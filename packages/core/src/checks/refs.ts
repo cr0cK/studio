@@ -1,8 +1,8 @@
-import { type Finding, escapePointer, finding, pointerOf } from '../finding.js';
-import { FILES, type Model, type PageEntry, overlayRoots, colorRoles } from '../model.js';
+import { parseBinding } from '../compose.js';
+import { escapePointer, type Finding, finding, pointerOf } from '../finding.js';
+import { colorRoles, FILES, type Model, overlayRoots, type PageEntry } from '../model.js';
 import { SIZE_CLASSES } from '../schema/common.js';
 import { listRoots, nodeFindings } from './nodes.js';
-import { parseBinding } from '../compose.js';
 
 /** The names of the pattern files of a model. */
 export function patternNames(model: Model): string[] {
@@ -20,13 +20,18 @@ export function headerRefs(model: Model): Finding[] {
   const roles = new Set(colorRoles(model));
   const entities = model.entities ?? {};
   for (const [name, entity] of Object.entries(entities)) {
-    if (!icons.has(entity.icon)) ref(FILES.entities, pointerOf([name, 'icon']), `icon ${entity.icon} does not exist`);
+    if (!icons.has(entity.icon))
+      ref(FILES.entities, pointerOf([name, 'icon']), `icon ${entity.icon} does not exist`);
     if (roles.size > 0 && !roles.has(entity.hue)) {
       ref(FILES.entities, pointerOf([name, 'hue']), `${entity.hue} is not a color role`);
     }
     for (const [field, def] of Object.entries(entity.fields)) {
       if (def.ref && !(def.ref in entities)) {
-        ref(FILES.entities, pointerOf([name, 'fields', field, 'ref']), `entity ${def.ref} does not exist`);
+        ref(
+          FILES.entities,
+          pointerOf([name, 'fields', field, 'ref']),
+          `entity ${def.ref} does not exist`,
+        );
       }
     }
     for (const view of ['ref', 'row', 'card', 'header'] as const) {
@@ -53,11 +58,13 @@ export function headerRefs(model: Model): Finding[] {
       }
     }
     page.intent?.patterns.forEach((p, i) => {
-      if (!patterns.has(p.pattern)) ref(file, `/intent/patterns/${i}/pattern`, `pattern ${p.pattern} does not exist`);
+      if (!patterns.has(p.pattern))
+        ref(file, `/intent/patterns/${i}/pattern`, `pattern ${p.pattern} does not exist`);
     });
   }
   model.layout?.navigation.forEach((item, i) => {
-    if (!icons.has(item.icon)) ref(FILES.layout, `/navigation/${i}/icon`, `icon ${item.icon} does not exist`);
+    if (!icons.has(item.icon))
+      ref(FILES.layout, `/navigation/${i}/icon`, `icon ${item.icon} does not exist`);
   });
   return out;
 }
@@ -67,12 +74,27 @@ export function systemRefs(model: Model): Finding[] {
   const out: Finding[] = [];
   const ref = (file: string, pointer: string, message: string) =>
     out.push(finding('unknown-ref', file, message, { pointer }));
-  const components = new Set([...Object.keys(model.kit), 'Stack', 'Inline', 'Grid', 'Section', 'Text', 'Icon', 'Entity', 'Collection']);
+  const components = new Set([
+    ...Object.keys(model.kit),
+    'Stack',
+    'Inline',
+    'Grid',
+    'Section',
+    'Text',
+    'Icon',
+    'Entity',
+    'Collection',
+  ]);
   const paths = new Set(model.tokenEntries.map((t) => t.path));
   for (const [, { file, kit }] of Object.entries(model.kit)) {
     for (const [slot, def] of Object.entries(kit.slots)) {
       def.accepts.forEach((a, i) => {
-        if (!components.has(a)) ref(file, `/slots/${escapePointer(slot)}/accepts/${i}`, `${a} is neither a primitive nor a kit component`);
+        if (!components.has(a))
+          ref(
+            file,
+            `/slots/${escapePointer(slot)}/accepts/${i}`,
+            `${a} is neither a primitive nor a kit component`,
+          );
       });
     }
     kit.tokens.forEach((t, i) => {
@@ -81,9 +103,15 @@ export function systemRefs(model: Model): Finding[] {
     for (const cls of SIZE_CLASSES) {
       const a = kit.adapt[cls];
       if (!a) continue;
-      if (a.as && !(a.as in model.kit)) ref(file, `/adapt/${cls}/as`, `component ${a.as} does not exist`);
+      if (a.as && !(a.as in model.kit))
+        ref(file, `/adapt/${cls}/as`, `component ${a.as} does not exist`);
       for (const [axis, value] of Object.entries(a.variant ?? {})) {
-        if (!kit.variants[axis]?.includes(value)) ref(file, `/adapt/${cls}/variant/${axis}`, `${axis} "${value}" is not a variant of ${kit.name}`);
+        if (!kit.variants[axis]?.includes(value))
+          ref(
+            file,
+            `/adapt/${cls}/variant/${axis}`,
+            `${axis} "${value}" is not a variant of ${kit.name}`,
+          );
       }
       if (a.overflow && !(a.overflow.slot in kit.slots)) {
         ref(file, `/adapt/${cls}/overflow/slot`, `${kit.name} has no slot "${a.overflow.slot}"`);
@@ -92,11 +120,15 @@ export function systemRefs(model: Model): Finding[] {
   }
   const layerNames = new Set(model.layers?.layers.map((l) => l.name));
   model.layers?.layers.forEach((layer, i) => {
-    if (layer.elevation !== null && !(paths.has(layer.elevation) && layer.elevation.startsWith('elevation.'))) {
+    if (
+      layer.elevation !== null &&
+      !(paths.has(layer.elevation) && layer.elevation.startsWith('elevation.'))
+    ) {
       ref(FILES.layers, `/layers/${i}/elevation`, `${layer.elevation} is not an elevation token`);
     }
     layer.over.forEach((o, j) => {
-      if (!layerNames.has(o)) ref(FILES.layers, `/layers/${i}/over/${j}`, `layer ${o} does not exist`);
+      if (!layerNames.has(o))
+        ref(FILES.layers, `/layers/${i}/over/${j}`, `layer ${o} does not exist`);
     });
   });
   for (const [, { file, kit }] of Object.entries(model.kit)) {
@@ -114,11 +146,24 @@ export function layoutRefs(model: Model): Finding[] {
   if (!layout) return out;
   layout.navigation.forEach((item, i) => {
     if (!model.states.has(item.to)) {
-      out.push(finding('unknown-ref', FILES.layout, `to names the state ${item.to}, which does not exist`, { pointer: `/navigation/${i}/to` }));
+      out.push(
+        finding(
+          'unknown-ref',
+          FILES.layout,
+          `to names the state ${item.to}, which does not exist`,
+          { pointer: `/navigation/${i}/to` },
+        ),
+      );
     }
   });
   for (const [zone, nodes] of Object.entries(layout.zones)) {
-    out.push(...nodeFindings(model, listRoots(nodes, `/zones/${escapePointer(zone)}`), { file: FILES.layout, layout: true, targets: true }));
+    out.push(
+      ...nodeFindings(model, listRoots(nodes, `/zones/${escapePointer(zone)}`), {
+        file: FILES.layout,
+        layout: true,
+        targets: true,
+      }),
+    );
   }
   return out;
 }
@@ -128,27 +173,38 @@ export function pageDeepFindings(model: Model, entry: PageEntry): Finding[] {
   const out: Finding[] = [];
   const { file, page } = entry;
   const at = { page: page.id };
-  const ref = (pointer: string, message: string) => out.push(finding('unknown-ref', file, message, { pointer, ...at }));
-  const schema = (pointer: string, message: string) => out.push(finding('schema', file, message, { pointer, ...at }));
+  const ref = (pointer: string, message: string) =>
+    out.push(finding('unknown-ref', file, message, { pointer, ...at }));
+  const schema = (pointer: string, message: string) =>
+    out.push(finding('schema', file, message, { pointer, ...at }));
   const archetype = model.archetypes[page.archetype]?.archetype;
   if (archetype) {
     for (const slot of Object.keys(page.tree)) {
-      if (!(slot in archetype.slots)) ref(`/tree/${escapePointer(slot)}`, `archetype ${page.archetype} has no slot "${slot}"`);
+      if (!(slot in archetype.slots))
+        ref(`/tree/${escapePointer(slot)}`, `archetype ${page.archetype} has no slot "${slot}"`);
     }
     for (const [slot, def] of Object.entries(archetype.slots)) {
       const n = page.tree[slot]?.length ?? 0;
-      if (def.required && n === 0) schema('/tree', `slot "${slot}" of ${page.archetype} is required`);
-      if (!def.many && n > 1) schema(`/tree/${escapePointer(slot)}`, `slot "${slot}" holds one node`);
+      if (def.required && n === 0)
+        schema('/tree', `slot "${slot}" of ${page.archetype} is required`);
+      if (!def.many && n > 1)
+        schema(`/tree/${escapePointer(slot)}`, `slot "${slot}" holds one node`);
     }
   }
   const scope = { file, page, targets: true };
   for (const [slot, nodes] of Object.entries(page.tree)) {
-    out.push(...nodeFindings(model, listRoots(nodes, `/tree/${escapePointer(slot)}`), scope).map((f) => ({ ...f, ...at })));
+    out.push(
+      ...nodeFindings(model, listRoots(nodes, `/tree/${escapePointer(slot)}`), scope).map((f) => ({
+        ...f,
+        ...at,
+      })),
+    );
   }
   page.states.forEach((state, i) => {
     const base = `/states/${i}`;
     for (const binding of Object.keys(page.data)) {
-      if (!(binding in state.data)) schema(`${base}/data`, `state ${state.id} does not map the binding "${binding}"`);
+      if (!(binding in state.data))
+        schema(`${base}/data`, `state ${state.id} does not map the binding "${binding}"`);
     }
     for (const [binding, value] of Object.entries(state.data)) {
       const def = page.data[binding];
@@ -160,14 +216,19 @@ export function pageDeepFindings(model: Model, entry: PageEntry): Finding[] {
       const sets = model.data[def.entity]?.sets;
       if (parsed?.kind === 'set' && sets) {
         const records = sets[parsed.set];
-        if (!records) ref(`${base}/data/${binding}`, `${def.entity} has no fixture set "${parsed.set}"`);
+        if (!records)
+          ref(`${base}/data/${binding}`, `${def.entity} has no fixture set "${parsed.set}"`);
         else if (parsed.id !== undefined && !records.some((r) => r.id === parsed.id)) {
-          ref(`${base}/data/${binding}`, `${def.entity} set "${parsed.set}" has no record "${parsed.id}"`);
+          ref(
+            `${base}/data/${binding}`,
+            `${def.entity} set "${parsed.set}" has no record "${parsed.id}"`,
+          );
         }
       }
     }
     state.viewports?.forEach((v, j) => {
-      if (model.studio && !(v in model.studio.viewports)) ref(`${base}/viewports/${j}`, `viewport ${v} is not in studio.json`);
+      if (model.studio && !(v in model.studio.viewports))
+        ref(`${base}/viewports/${j}`, `viewport ${v} is not in studio.json`);
     });
     const roots = overlayRoots(page, i);
     out.push(...nodeFindings(model, roots, scope).map((f) => ({ ...f, ...at, state: state.id })));

@@ -1,38 +1,38 @@
 import type { z } from 'zod';
-import { type Finding, escapePointer, finding, pointerOf } from './finding.js';
+import { escapePointer, type Finding, finding, pointerOf } from './finding.js';
 import { parseJson } from './json.js';
 import { SIZE_CLASSES, VIEW_NAMES } from './schema/common.js';
 import {
   type Archetype,
+  archetypeSchema,
   type DataFile,
+  dataSchema,
   type Entities,
+  entitiesSchema,
   type IconsIndex,
+  iconsIndexSchema,
   type Kit,
+  kitSchema,
   type Layers,
   type Layout,
-  type Page,
-  type Studio,
-  archetypeSchema,
-  dataSchema,
-  entitiesSchema,
-  iconsIndexSchema,
-  kitSchema,
   layersSchema,
   layoutSchema,
+  type Page,
   pageSchema,
+  type Studio,
   studioSchema,
 } from './schema/files.js';
 import type { Node } from './schema/node.js';
 import {
+  dimensionPx,
   type Flattened,
+  flattenTokenFile,
+  resolveTokens,
   TOKEN_DIR,
   TOKEN_FILES,
   type TokenEntry,
   type TokenFileName,
   type TokenSet,
-  dimensionPx,
-  flattenTokenFile,
-  resolveTokens,
   toRgba,
 } from './tokens.js';
 import { schemaFindings } from './zod-findings.js';
@@ -144,7 +144,12 @@ export function loadModel(files: Record<string, string>): LoadResult {
     fail('studio', FILES.studio);
   } else {
     const v = studioJson.value;
-    if (typeof v === 'object' && v !== null && 'model' in v && (v as { model: unknown }).model !== 1) {
+    if (
+      typeof v === 'object' &&
+      v !== null &&
+      'model' in v &&
+      (v as { model: unknown }).model !== 1
+    ) {
       const found = JSON.stringify((v as { model: unknown }).model);
       return {
         model,
@@ -231,35 +236,44 @@ export function loadModel(files: Record<string, string>): LoadResult {
   if (entities) model.entities = entities;
 
   for (const file of paths) {
-    let m: RegExpExecArray | null;
-    if ((m = /^design\/data\/([^/]+)\.json$/.exec(file))) {
-      const entity = m[1] as string;
+    const dataM = /^design\/data\/([^/]+)\.json$/.exec(file);
+    const kitM = /^design\/kit\/([^/]+)\.json$/.exec(file);
+    const archetypeM = /^design\/archetypes\/([^/]+)\.json$/.exec(file);
+    const pageM = /^design\/pages\/([^/]+)\/([^/]+)\.json$/.exec(file);
+    const iconM = /^design\/icons\/([^/]+)\.svg$/.exec(file);
+    if (dataM) {
+      const entity = dataM[1] as string;
       const sets = read('data', file, dataSchema);
       if (sets) model.data[entity] = { file, sets };
-    } else if ((m = /^design\/kit\/([^/]+)\.json$/.exec(file))) {
-      const name = m[1] as string;
+    } else if (kitM) {
+      const name = kitM[1] as string;
       const kit = read('kit', file, kitSchema);
       if (kit) {
         if (kit.name !== name) {
           findings.push(
-            finding('schema', file, `name must be "${name}", the file's name`, { pointer: '/name' }),
+            finding('schema', file, `name must be "${name}", the file's name`, {
+              pointer: '/name',
+            }),
           );
           fail('kit', file);
         } else model.kit[name] = { file, kit };
       }
-    } else if ((m = /^design\/archetypes\/([^/]+)\.json$/.exec(file))) {
-      const name = m[1] as string;
+    } else if (archetypeM) {
+      const name = archetypeM[1] as string;
       const archetype = read('archetypes', file, archetypeSchema);
       if (archetype) {
         if (archetype.name !== name) {
           findings.push(
-            finding('schema', file, `name must be "${name}", the file's name`, { pointer: '/name' }),
+            finding('schema', file, `name must be "${name}", the file's name`, {
+              pointer: '/name',
+            }),
           );
           fail('archetypes', file);
         } else model.archetypes[name] = { file, archetype };
       }
-    } else if ((m = /^design\/pages\/([^/]+)\/([^/]+)\.json$/.exec(file))) {
-      const [, feature, id] = m as unknown as [string, string, string];
+    } else if (pageM) {
+      const feature = pageM[1] as string;
+      const id = pageM[2] as string;
       const page = read('pages', file, pageSchema);
       if (page) {
         if (page.id !== id) {
@@ -273,8 +287,8 @@ export function loadModel(files: Record<string, string>): LoadResult {
         findings.push(finding('schema', file, 'a feature folder is kebab-case', { pointer: '' }));
         fail('pages', file);
       }
-    } else if ((m = /^design\/icons\/([^/]+)\.svg$/.exec(file))) {
-      model.iconFiles.push(m[1] as string);
+    } else if (iconM) {
+      model.iconFiles.push(iconM[1] as string);
     }
   }
   const layers = read('layers', FILES.layers, layersSchema, true);
@@ -291,7 +305,11 @@ export function loadModel(files: Record<string, string>): LoadResult {
 // ---- model-wide schema rules ------------------------------------------------------------------
 
 /** Walks a node and its descendants with their JSON Pointers. */
-export function walkNode(node: Node, pointer: string, visit: (node: Node, pointer: string) => void): void {
+export function walkNode(
+  node: Node,
+  pointer: string,
+  visit: (node: Node, pointer: string) => void,
+): void {
   visit(node, pointer);
   for (const [slot, list] of Object.entries(node.slots ?? {})) {
     walkNodes(list, `${pointer}/slots/${escapePointer(slot)}`, visit);
@@ -304,7 +322,7 @@ export function walkNodes(
   base: string,
   visit: (node: Node, pointer: string) => void,
 ): void {
-  nodes.forEach((node, i) => walkNode(node, `${base}/${i}`, visit));
+  for (const [i, node] of nodes.entries()) walkNode(node, `${base}/${i}`, visit);
 }
 
 /** The root nodes of a state's overlay, with their pointers. */
@@ -338,7 +356,11 @@ function modelSchemaFindings(model: Model): Finding[] {
       const known = model.states.get(state.id);
       const pointer = `/states/${index}/id`;
       if (known) {
-        err(entry.file, pointer, `state id ${state.id} is also used in ${known.file}${known.pointer}`);
+        err(
+          entry.file,
+          pointer,
+          `state id ${state.id} is also used in ${known.file}${known.pointer}`,
+        );
       } else {
         model.states.set(state.id, { page: entry.id, file: entry.file, pointer, index });
       }
@@ -348,7 +370,8 @@ function modelSchemaFindings(model: Model): Finding[] {
     walkPage(entry.page, (node, pointer) => {
       if (node.id === undefined) return;
       const first = seen.get(node.id);
-      if (first !== undefined) err(entry.file, `${pointer}/id`, `node id "${node.id}" is also used at ${first}`);
+      if (first !== undefined)
+        err(entry.file, `${pointer}/id`, `node id "${node.id}" is also used at ${first}`);
       else seen.set(node.id, pointer);
     });
   }
@@ -358,7 +381,11 @@ function modelSchemaFindings(model: Model): Finding[] {
     for (const [name, entity] of Object.entries(model.entities)) {
       for (const view of VIEW_NAMES) {
         if (entity.views[view].length === 0) {
-          err(FILES.entities, pointerOf([name, 'views', view]), `entity view "${view}" is required from stage kit`);
+          err(
+            FILES.entities,
+            pointerOf([name, 'views', view]),
+            `entity view "${view}" is required from stage kit`,
+          );
         }
       }
     }
@@ -427,7 +454,8 @@ function tokenSchemaFindings(model: Model): Finding[] {
     }
     const background = tokens[theme].get('color.background');
     const rgba = background && toRgba(background.value);
-    if (rgba && rgba.a !== 1) err(file, `${background.entry.pointer}/$value/alpha`, '"background" is opaque');
+    if (rgba && rgba.a !== 1)
+      err(file, `${background.entry.pointer}/$value/alpha`, '"background" is opaque');
   }
 
   // Size classes: the three bounds of §1 and nothing else.
@@ -449,9 +477,13 @@ function tokenSchemaFindings(model: Model): Finding[] {
   }
 
   // Radius and elevation: free scales of at most 6 steps.
-  for (const [name, root] of [['radius.json', 'radius'], ['elevation.json', 'elevation']] as const) {
+  for (const [name, root] of [
+    ['radius.json', 'radius'],
+    ['elevation.json', 'elevation'],
+  ] as const) {
     const list = inFile(tokens.light, name);
-    if (list.length > 6) err(`${TOKEN_DIR}${name}`, `/${root}`, `${root} has at most 6 steps, found ${list.length}`);
+    if (list.length > 6)
+      err(`${TOKEN_DIR}${name}`, `/${root}`, `${root} has at most 6 steps, found ${list.length}`);
   }
 
   // Size: the groups of §2.3.

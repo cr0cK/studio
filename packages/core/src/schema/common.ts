@@ -20,7 +20,15 @@ export const PRIMITIVES = [
   'Collection',
 ] as const;
 
-export const TYPE_ROLES = ['display', 'title', 'heading', 'body', 'label', 'caption', 'code'] as const;
+export const TYPE_ROLES = [
+  'display',
+  'title',
+  'heading',
+  'body',
+  'label',
+  'caption',
+  'code',
+] as const;
 
 export const VIEW_NAMES = ['ref', 'row', 'card', 'header'] as const;
 
@@ -37,7 +45,9 @@ export const RE = {
 
 export const pascalName = z.string().regex(RE.pascal, 'must be PascalCase');
 export const kebabName = z.string().regex(RE.kebab, 'must be kebab-case');
-export const tokenPathName = z.string().regex(RE.tokenPath, 'must be a dot-separated lowercase token path');
+export const tokenPathName = z
+  .string()
+  .regex(RE.tokenPath, 'must be a dot-separated lowercase token path');
 export const stateIdName = z.string().regex(RE.stateId, 'must be uppercase with dashes');
 export const identName = z.string().regex(RE.ident, 'must be a camelCase identifier');
 

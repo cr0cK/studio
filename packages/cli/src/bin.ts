@@ -1,4 +1,8 @@
 #!/usr/bin/env node
-import { HELP } from './index.js';
+import { main } from './index.js';
 
-process.stdout.write(HELP);
+process.exitCode = main(process.argv.slice(2), {
+  cwd: process.cwd(),
+  stdout: (text) => void process.stdout.write(text),
+  stderr: (text) => void process.stderr.write(text),
+});

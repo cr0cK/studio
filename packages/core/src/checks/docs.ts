@@ -1,6 +1,6 @@
 import { type Finding, finding } from '../finding.js';
 import type { Model } from '../model.js';
-import { RE, pascalName, provenanceSchema } from '../schema/common.js';
+import { pascalName, provenanceSchema, RE } from '../schema/common.js';
 
 // ---- design-md (FND §2.2) -----------------------------------------------------------------------
 
@@ -49,11 +49,10 @@ function trailing(rule: string): { rule: string; replaces?: number; badTag?: str
 
 export function designMdFindings(file: string, text: string): Finding[] {
   const out: Finding[] = [];
-  const err = (line: number, message: string) => out.push(finding('design-md', file, message, { line }));
+  const err = (line: number, message: string) =>
+    out.push(finding('design-md', file, message, { line }));
   const lines = text.split('\n');
-  const headings = lines
-    .map((l, i) => ({ l, line: i + 1 }))
-    .filter(({ l }) => l.startsWith('## '));
+  const headings = lines.map((l, i) => ({ l, line: i + 1 })).filter(({ l }) => l.startsWith('## '));
   const intent = headings.find((h) => h.l.trim() === '## Intent');
   const decisions = headings.find((h) => h.l.trim() === '## Decisions');
   if (!intent) err(1, 'section "## Intent" is missing');
@@ -77,7 +76,11 @@ export function designMdFindings(file: string, text: string): Finding[] {
     }
     const n = Number(m[1]);
     if (STRUCK.test(raw) && !BULLET.test(raw)) struck.add(n);
-    if (n !== expected) err(line, `decisions are numbered from 1 and never renumbered: expected D${expected}, found D${n}`);
+    if (n !== expected)
+      err(
+        line,
+        `decisions are numbered from 1 and never renumbered: expected D${expected}, found D${n}`,
+      );
     expected = n + 1;
     if (!validDate(m[2] as string)) err(line, `${m[2]} is not a date`);
     const t = trailing(m[4] as string);
@@ -117,7 +120,12 @@ export const PATTERN_FAMILIES = [
 function scalar(v: string): unknown {
   const t = v.trim();
   if (t.startsWith('[') && t.endsWith(']')) {
-    return t.slice(1, -1).split(',').map((s) => s.trim()).filter(Boolean).map(unquote);
+    return t
+      .slice(1, -1)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map(unquote);
   }
   if (t.startsWith('{') && t.endsWith('}')) {
     const obj: Record<string, unknown> = {};
@@ -155,22 +163,33 @@ export function parseFrontMatter(
   if (end < 0) return { error: 'the front matter is not closed (---)' };
   const data: Record<string, unknown> = {};
   let key: string | undefined;
+  let sub: string | undefined;
   for (const raw of lines.slice(1, end)) {
     if (raw.trim() === '') continue;
     const top = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(raw);
     if (top && !/^\s/.test(raw)) {
       key = top[1] as string;
+      sub = undefined;
       data[key] = (top[2] as string) === '' ? undefined : scalar(top[2] as string);
       continue;
     }
     const nested = /^\s+(?:- (.+)|([A-Za-z][\w-]*):\s*(.*))$/.exec(raw);
-    if (!nested || key === undefined) return { error: `cannot read front matter line "${raw.trim()}"` };
+    if (!nested || key === undefined)
+      return { error: `cannot read front matter line "${raw.trim()}"` };
     if (nested[1] !== undefined) {
-      const list = Array.isArray(data[key]) ? (data[key] as unknown[]) : [];
-      list.push(unquote(nested[1].trim()));
-      data[key] = list;
+      const item = unquote(nested[1].trim());
+      const holder = sub !== undefined ? (data[key] as Record<string, unknown>) : data;
+      const name = sub ?? key;
+      const list = Array.isArray(holder[name]) ? (holder[name] as unknown[]) : [];
+      list.push(item);
+      holder[name] = list;
     } else {
-      const map = (typeof data[key] === 'object' && data[key] !== null ? data[key] : {}) as Record<string, unknown>;
+      const map = (typeof data[key] === 'object' && data[key] !== null ? data[key] : {}) as Record<
+        string,
+        unknown
+      >;
+      sub = undefined;
+      if ((nested[3] as string) === '') sub = nested[2] as string;
       map[nested[2] as string] = scalar(nested[3] as string);
       data[key] = map;
     }
@@ -180,7 +199,8 @@ export function parseFrontMatter(
 
 export function patternFindings(model: Model, file: string, text: string): Finding[] {
   const out: Finding[] = [];
-  const err = (line: number, message: string) => out.push(finding('pattern', file, message, { line }));
+  const err = (line: number, message: string) =>
+    out.push(finding('pattern', file, message, { line }));
   const name = /([^/]+)\.md$/.exec(file)?.[1] ?? '';
   if (!RE.kebab.test(name)) err(1, 'a pattern is named in kebab-case');
   const fm = parseFrontMatter(text);
@@ -203,7 +223,10 @@ export function patternFindings(model: Model, file: string, text: string): Findi
       err(2, `component ${component} is not in the kit`);
     }
   }
-  const body = text.split('\n').map((l, i) => ({ l, line: i + 1 })).filter(({ line }) => line >= fm.bodyLine);
+  const body = text
+    .split('\n')
+    .map((l, i) => ({ l, line: i + 1 }))
+    .filter(({ line }) => line >= fm.bodyLine);
   if (family) {
     const hasTable = body.some(
       ({ l }, i) => /^\s*\|.*\|\s*$/.test(l) && /^\s*\|[\s:|-]+\|\s*$/.test(body[i + 1]?.l ?? ''),
@@ -212,7 +235,9 @@ export function patternFindings(model: Model, file: string, text: string): Findi
     return out;
   }
   const present = new Set(
-    body.map(({ l }) => /^#{1,6}\s+(.+?)\s*$/.exec(l)?.[1]).filter((h): h is string => h !== undefined),
+    body
+      .map(({ l }) => /^#{1,6}\s+(.+?)\s*$/.exec(l)?.[1])
+      .filter((h): h is string => h !== undefined),
   );
   for (const heading of PATTERN_HEADINGS) {
     if (!present.has(heading)) err(fm.bodyLine, `heading "${heading}" is missing`);

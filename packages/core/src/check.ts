@@ -1,21 +1,21 @@
 import { designMdFindings, patternFindings } from './checks/docs.js';
 import { fixtureFindings } from './checks/fixtures.js';
 import { iconAssets } from './checks/icons.js';
+import { cssFindings, tsxFindings } from './checks/kit-source.js';
 import { composedFindings, entityText, sampleFindings, statesRequired } from './checks/pages.js';
 import { headerRefs, layoutRefs, pageDeepFindings, systemRefs } from './checks/refs.js';
-import { cssFindings, tsxFindings } from './checks/kit-source.js';
 import { fontAssets, spaceGrid, tokenContrast, typeRoles } from './checks/tokens.js';
-import { type Finding, dedupeFindings, finding } from './finding.js';
-import type { Stage } from './schema/files.js';
+import { dedupeFindings, type Finding, finding } from './finding.js';
 import {
   type Fatal,
   FILES,
   type Group,
+  loadModel,
   type Model,
   type PageEntry,
-  loadModel,
   stageAtLeast,
 } from './model.js';
+import type { Stage } from './schema/files.js';
 
 export interface CheckOptions {
   /** Only these pages (and the shared files). */
@@ -73,7 +73,18 @@ export function checkModel(files: Record<string, string>, options: CheckOptions 
   };
 
   // Every check that needs the pages and what they read.
-  const PAGE_NEEDS: Group[] = ['studio', 'entities', 'data', 'kit', 'archetypes', 'layers', 'layout', 'tokens', 'icons', 'pages'];
+  const PAGE_NEEDS: Group[] = [
+    'studio',
+    'entities',
+    'data',
+    'kit',
+    'archetypes',
+    'layers',
+    'layout',
+    'tokens',
+    'icons',
+    'pages',
+  ];
 
   // design-md and patterns.
   const designMd = files[FILES.designMd];
@@ -81,7 +92,8 @@ export function checkModel(files: Record<string, string>, options: CheckOptions 
     out.push(finding('design-md', FILES.designMd, 'design/DESIGN.md is missing', { line: 1 }));
   } else out.push(...designMdFindings(FILES.designMd, designMd));
   for (const file of Object.keys(files).sort()) {
-    if (/^design\/patterns\/[^/]+\.md$/.test(file)) out.push(...patternFindings(model, file, files[file] as string));
+    if (/^design\/patterns\/[^/]+\.md$/.test(file))
+      out.push(...patternFindings(model, file, files[file] as string));
   }
 
   run(['fixture'], ['entities', 'data'], () => fixtureFindings(model));
@@ -94,7 +106,9 @@ export function checkModel(files: Record<string, string>, options: CheckOptions 
   run(['asset'], ['icons'], () => iconAssets(model));
 
   // References between pages, entities and navigation hold at every stage.
-  run(['unknown-ref'], ['entities', 'archetypes', 'icons', 'tokens', 'layout'], () => headerRefs(model));
+  run(['unknown-ref'], ['entities', 'archetypes', 'icons', 'tokens', 'layout'], () =>
+    headerRefs(model),
+  );
 
   const pages = selectPages(model, stage, options.pages);
 
@@ -112,7 +126,9 @@ export function checkModel(files: Record<string, string>, options: CheckOptions 
     }
     run(KIT_TSX_IDS, [], () => tsx.flatMap((f) => tsxFindings(model, f, files[f] as string)));
     run(KIT_CSS_IDS, ['kit', 'tokens'], () =>
-      css.flatMap((f) => cssFindings(model, f, files[f] as string, /\/([A-Z][A-Za-z0-9]*)\.css$/.exec(f)?.[1])),
+      css.flatMap((f) =>
+        cssFindings(model, f, files[f] as string, /\/([A-Z][A-Za-z0-9]*)\.css$/.exec(f)?.[1]),
+      ),
     );
     run(['status-cue'], ['kit'], () => statusCue(model));
     run(['schema'], ['kit'], () => kitImplementations(model, tsx, css));
@@ -128,14 +144,20 @@ export function checkModel(files: Record<string, string>, options: CheckOptions 
     if (model.failed.pages.length > 0 && !options.pages) {
       for (const id of ['states-required', 'entity-text']) {
         out.push({
-          ...finding(id, model.failed.pages[0] as string, `skipped: ${model.failed.pages.join(', ')} failed its schema`),
+          ...finding(
+            id,
+            model.failed.pages[0] as string,
+            `skipped: ${model.failed.pages.join(', ')} failed its schema`,
+          ),
           severity: 'warning',
         });
       }
     }
     for (const entry of pages) {
       run(['unknown-ref'], PAGE_NEEDS, () => pageDeepFindings(model, entry));
-      run(['states-required'], ['entities'], () => (stageAtLeast(stage, 'direction') ? statesRequired(entry) : []));
+      run(['states-required'], ['entities'], () =>
+        stageAtLeast(stage, 'direction') ? statesRequired(entry) : [],
+      );
       run(['entity-text'], ['entities', 'data'], () => entityText(model, entry));
       run(TREE_IDS, PAGE_NEEDS, () => composedFindings(model, entry));
     }
@@ -156,7 +178,8 @@ export function checkModel(files: Record<string, string>, options: CheckOptions 
 function selectPages(model: Model, stage: Stage, only?: string[]): PageEntry[] {
   let pages: PageEntry[] = [];
   if (stage === 'pages') pages = model.pages;
-  else if (stageAtLeast(stage, 'direction')) pages = model.pages.filter((p) => p.page.sample === true);
+  else if (stageAtLeast(stage, 'direction'))
+    pages = model.pages.filter((p) => p.page.sample === true);
   return only ? pages.filter((p) => only.includes(p.id)) : pages;
 }
 
@@ -169,11 +192,19 @@ function statusCue(model: Model): Finding[] {
     const entry = model.kit[name];
     if (!entry) continue;
     const { props } = entry.kit;
-    if (!props.label || props.label.type !== 'string' || !props.label.required) {
-      out.push(finding('status-cue', entry.file, `${name} has a required string prop "label"`, { pointer: props.label ? '/props/label' : '/props' }));
+    if (props.label?.type !== 'string' || !props.label.required) {
+      out.push(
+        finding('status-cue', entry.file, `${name} has a required string prop "label"`, {
+          pointer: props.label ? '/props/label' : '/props',
+        }),
+      );
     }
-    if (!props.icon || props.icon.type !== 'icon' || !props.icon.required) {
-      out.push(finding('status-cue', entry.file, `${name} has a required icon prop "icon"`, { pointer: props.icon ? '/props/icon' : '/props' }));
+    if (props.icon?.type !== 'icon' || !props.icon.required) {
+      out.push(
+        finding('status-cue', entry.file, `${name} has a required icon prop "icon"`, {
+          pointer: props.icon ? '/props/icon' : '/props',
+        }),
+      );
     }
   }
   return out;
@@ -185,13 +216,15 @@ function kitImplementations(model: Model, tsx: string[], css: string[]): Finding
   for (const [name, { file }] of Object.entries(model.kit)) {
     for (const ext of ['tsx', 'css']) {
       if (!(`design/kit/web/${name}.${ext}` in model.files)) {
-        out.push(finding('schema', file, `design/kit/web/${name}.${ext} is missing`, { pointer: '' }));
+        out.push(
+          finding('schema', file, `design/kit/web/${name}.${ext} is missing`, { pointer: '' }),
+        );
       }
     }
   }
   for (const file of [...tsx, ...css]) {
     const m = /^design\/kit\/web\/([A-Z][A-Za-z0-9]*)\.(tsx|css)$/.exec(file);
-    if (m && !(m[1] as string in model.kit)) {
+    if (m && !((m[1] as string) in model.kit)) {
       out.push(finding('unknown-ref', file, `${m[1]} has no contract in design/kit/`, { line: 1 }));
     }
   }

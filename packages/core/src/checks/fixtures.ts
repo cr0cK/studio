@@ -20,7 +20,9 @@ function typeProblem(field: Field, value: unknown): string | undefined {
     case 'boolean':
       return typeof value === 'boolean' ? undefined : 'expected a boolean';
     case 'date':
-      return typeof value === 'string' && validDate(value) ? undefined : 'expected a date YYYY-MM-DD';
+      return typeof value === 'string' && validDate(value)
+        ? undefined
+        : 'expected a date YYYY-MM-DD';
     case 'enum':
       return typeof value === 'string' && field.values?.includes(value)
         ? undefined
@@ -54,10 +56,13 @@ export function fixtureFindings(model: Model): Finding[] {
     for (const [setName, records] of Object.entries(sets)) {
       const seen = new Map<string, Set<string>>();
       records.forEach((record, i) => {
-        const at = (key?: string) => pointerOf(key === undefined ? [setName, i] : [setName, i, key]);
+        const at = (key?: string) =>
+          pointerOf(key === undefined ? [setName, i] : [setName, i, key]);
         for (const key of Object.keys(record)) {
           if (!(key in entity.fields)) {
-            out.push(finding('fixture', file, `"${key}" is not a field of ${name}`, { pointer: at(key) }));
+            out.push(
+              finding('fixture', file, `"${key}" is not a field of ${name}`, { pointer: at(key) }),
+            );
           }
         }
         for (const [key, field] of Object.entries(entity.fields)) {
@@ -77,7 +82,11 @@ export function fixtureFindings(model: Model): Finding[] {
             const set = seen.get(key) ?? new Set<string>();
             seen.set(key, set);
             if (set.has(String(value))) {
-              out.push(finding('fixture', file, `field "${key}" is unique: ${String(value)} repeats`, { pointer: at(key) }));
+              out.push(
+                finding('fixture', file, `field "${key}" is unique: ${String(value)} repeats`, {
+                  pointer: at(key),
+                }),
+              );
             }
             set.add(String(value));
           }
@@ -88,9 +97,14 @@ export function fixtureFindings(model: Model): Finding[] {
             const ids = target.sets[targetSet]?.map((r) => r.id) ?? [];
             if (!ids.includes(value)) {
               out.push(
-                finding('fixture', file, `"${key}" names no ${field.ref} of the ${targetSet} set: ${String(value)}`, {
-                  pointer: at(key),
-                }),
+                finding(
+                  'fixture',
+                  file,
+                  `"${key}" names no ${field.ref} of the ${targetSet} set: ${String(value)}`,
+                  {
+                    pointer: at(key),
+                  },
+                ),
               );
             }
           }

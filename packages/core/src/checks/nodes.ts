@@ -1,8 +1,8 @@
 import { type Finding, finding } from '../finding.js';
 import { type Model, walkNode } from '../model.js';
-import { PRIMITIVES, TYPE_ROLES, VIEW_NAMES } from '../schema/common.js';
+import { TYPE_ROLES, VIEW_NAMES } from '../schema/common.js';
 import type { Entity, Page } from '../schema/files.js';
-import { type Node, isAction } from '../schema/node.js';
+import { isAction, type Node } from '../schema/node.js';
 
 /** Where a node tree is read: a page, the layout, or one entity's views. */
 export interface NodeScope {
@@ -77,7 +77,11 @@ export function nodeFindings(
             ref(`${at}/${key}`, `${key} names the state ${target}, which does not exist`);
           }
         }
-      } else if (typeof value === 'object' && scope.entity && !(value.bind in scope.entity.entity.fields)) {
+      } else if (
+        typeof value === 'object' &&
+        scope.entity &&
+        !(value.bind in scope.entity.entity.fields)
+      ) {
         ref(`${at}/bind`, `${value.bind} is not a field of ${scope.entity.name}`);
       }
     }
@@ -99,24 +103,29 @@ export function nodeFindings(
       }
     }
     for (const name of spec.required) {
-      if (node.props?.[name] === undefined) schema(`${pointer}/props`, `${node.type} needs "${name}"`);
+      if (node.props?.[name] === undefined)
+        schema(`${pointer}/props`, `${node.type} needs "${name}"`);
     }
     const at = (name: string) => `${pointer}/props/${name}`;
     const gap = strProp(node, 'gap');
-    if (gap !== undefined && !pathPrefixed('space.', gap)) ref(at('gap'), `${gap} is not a space token`);
+    if (gap !== undefined && !pathPrefixed('space.', gap))
+      ref(at('gap'), `${gap} is not a space token`);
     const column = strProp(node, 'minColumn');
     if (column !== undefined && !pathPrefixed('size.column.', column)) {
       ref(at('minColumn'), `${column} is not a size.column token`);
     }
     const align = strProp(node, 'align');
-    if (align !== undefined && !ALIGN.includes(align)) schema(at('align'), `align is one of ${ALIGN.join(', ')}`);
-    if (node.props?.wrap !== undefined && typeof node.props.wrap !== 'boolean') schema(at('wrap'), 'wrap is a boolean');
+    if (align !== undefined && !ALIGN.includes(align))
+      schema(at('align'), `align is one of ${ALIGN.join(', ')}`);
+    if (node.props?.wrap !== undefined && typeof node.props.wrap !== 'boolean')
+      schema(at('wrap'), 'wrap is a boolean');
     const role = strProp(node, 'role');
     if (role !== undefined && !(TYPE_ROLES as readonly string[]).includes(role)) {
       ref(at('role'), `${role} is not a type role`);
     }
     const icon = strProp(node, 'name');
-    if (node.type === 'Icon' && icon !== undefined && !icons.has(icon)) ref(at('name'), `icon ${icon} does not exist`);
+    if (node.type === 'Icon' && icon !== undefined && !icons.has(icon))
+      ref(at('name'), `icon ${icon} does not exist`);
     for (const key of ['view', 'openView']) {
       const v = strProp(node, key);
       if (v !== undefined && !(VIEW_NAMES as readonly string[]).includes(v)) {
@@ -124,7 +133,8 @@ export function nodeFindings(
       }
     }
     const layout = strProp(node, 'layout');
-    if (layout !== undefined && !['stack', 'grid'].includes(layout)) schema(at('layout'), 'layout is stack or grid');
+    if (layout !== undefined && !['stack', 'grid'].includes(layout))
+      schema(at('layout'), 'layout is stack or grid');
     if (node.type === 'Entity' || node.type === 'Collection') {
       if (scope.entity) {
         schema(pointer, 'an entity view draws fields, not Entity or Collection');
@@ -135,9 +145,11 @@ export function nodeFindings(
       if (bind !== undefined && !def) ref(at('bind'), `${bind} is not a binding of the page`);
       if (def) {
         const want = node.type === 'Entity' ? 'one' : 'many';
-        if (def.cardinality !== want) schema(at('bind'), `${node.type} binds a ${want} binding; ${bind} is ${def.cardinality}`);
+        if (def.cardinality !== want)
+          schema(at('bind'), `${node.type} binds a ${want} binding; ${bind} is ${def.cardinality}`);
         const groupBy = strProp(node, 'groupBy');
-        const field = groupBy === undefined ? undefined : model.entities?.[def.entity]?.fields[groupBy];
+        const field =
+          groupBy === undefined ? undefined : model.entities?.[def.entity]?.fields[groupBy];
         if (groupBy !== undefined && !(field?.key && field.ref)) {
           ref(at('groupBy'), `${groupBy} is not a key field with a ref of ${def.entity}`);
         }
@@ -145,12 +157,17 @@ export function nodeFindings(
     }
   };
 
-  const component = (node: Node, pointer: string, contract: NonNullable<Model['kit'][string]>['kit']) => {
+  const component = (
+    node: Node,
+    pointer: string,
+    contract: NonNullable<Model['kit'][string]>['kit'],
+  ) => {
     if (node.children) schema(`${pointer}/children`, `${node.type} takes slots, not children`);
     for (const [axis, value] of Object.entries(node.variant ?? {})) {
       const values = contract.variants[axis];
       if (!values) ref(`${pointer}/variant/${axis}`, `${node.type} has no variant axis "${axis}"`);
-      else if (!values.includes(value)) ref(`${pointer}/variant/${axis}`, `${node.type} has no ${axis} "${value}"`);
+      else if (!values.includes(value))
+        ref(`${pointer}/variant/${axis}`, `${node.type} has no ${axis} "${value}"`);
     }
     if (node.state !== undefined && !contract.states.includes(node.state)) {
       ref(`${pointer}/state`, `${node.type} has no state "${node.state}"`);
@@ -165,7 +182,8 @@ export function nodeFindings(
       if (typeof value === 'object' && !isAction(value)) continue; // a view binding
       const t = def.type;
       if (Array.isArray(t)) {
-        if (typeof value !== 'string' || !t.includes(value)) schema(at, `${name} is one of ${t.join(', ')}`);
+        if (typeof value !== 'string' || !t.includes(value))
+          schema(at, `${name} is one of ${t.join(', ')}`);
       } else if (t === 'action') {
         if (!isAction(value)) schema(at, `${name} is an action`);
       } else if (t === 'icon') {
@@ -174,20 +192,27 @@ export function nodeFindings(
       } else if (typeof value !== t) schema(at, `${name} is a ${t}`);
     }
     for (const [name, def] of Object.entries(contract.props)) {
-      if (def.required && node.props?.[name] === undefined) schema(`${pointer}/props`, `${node.type} needs "${name}"`);
+      if (def.required && node.props?.[name] === undefined)
+        schema(`${pointer}/props`, `${node.type} needs "${name}"`);
     }
     for (const [slot, def] of Object.entries(contract.slots)) {
       const list = node.slots?.[slot] ?? [];
-      if (def.required && list.length === 0) schema(`${pointer}/slots`, `${node.type} needs its "${slot}" slot`);
-      if (!def.many && list.length > 1) schema(`${pointer}/slots/${slot}`, `slot "${slot}" holds one node`);
+      if (def.required && list.length === 0)
+        schema(`${pointer}/slots`, `${node.type} needs its "${slot}" slot`);
+      if (!def.many && list.length > 1)
+        schema(`${pointer}/slots/${slot}`, `slot "${slot}" holds one node`);
       list.forEach((child, i) => {
         if (!def.accepts.includes(child.type)) {
-          schema(`${pointer}/slots/${slot}/${i}`, `slot "${slot}" of ${node.type} does not accept ${child.type}`);
+          schema(
+            `${pointer}/slots/${slot}/${i}`,
+            `slot "${slot}" of ${node.type} does not accept ${child.type}`,
+          );
         }
       });
     }
     for (const slot of Object.keys(node.slots ?? {})) {
-      if (!(slot in contract.slots)) ref(`${pointer}/slots/${slot}`, `${node.type} has no slot "${slot}"`);
+      if (!(slot in contract.slots))
+        ref(`${pointer}/slots/${slot}`, `${node.type} has no slot "${slot}"`);
     }
   };
 

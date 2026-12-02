@@ -1,6 +1,4 @@
-export type JsonParse =
-  | { ok: true; value: unknown }
-  | { ok: false; line: number; message: string };
+export type JsonParse = { ok: true; value: unknown } | { ok: false; line: number; message: string };
 
 /**
  * Parses JSON and, when it is malformed, says on which line. The line comes from an own strict
@@ -23,9 +21,9 @@ function scan(text: string): { line: number; message: string } | undefined {
     for (let k = 0; k < pos && k < text.length; k++) if (text[k] === '\n') line++;
     return line;
   };
-  const fail = (message: string, pos = i) => {
+  function fail(message: string, pos = i): never {
     throw Object.assign(new Error(message), { line: lineAt(pos) });
-  };
+  }
   const ws = () => {
     while (i < text.length && ' \t\r\n'.includes(text[i] as string)) i++;
   };
@@ -50,7 +48,7 @@ function scan(text: string): { line: number; message: string } | undefined {
   const value = (): void => {
     ws();
     const c = text[i];
-    if (c === undefined) return fail('Unexpected end of JSON input');
+    if (c === undefined) fail('Unexpected end of JSON input');
     if (c === '{') {
       i++;
       ws();
@@ -99,12 +97,16 @@ function scan(text: string): { line: number; message: string } | undefined {
         fail("Expected ',' or ']' after the array element");
       }
     }
-    if (c === '"') return str();
-    if (c === 't') return literal('true');
-    if (c === 'f') return literal('false');
-    if (c === 'n') return literal('null');
+    if (c === '"') {
+      str();
+      return;
+    }
+    if (c === 't' || c === 'f' || c === 'n') {
+      literal(c === 't' ? 'true' : c === 'f' ? 'false' : 'null');
+      return;
+    }
     const m = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?/.exec(text.slice(i));
-    if (!m) return fail(`Unexpected token ${c}`);
+    if (!m) fail(`Unexpected token ${c}`);
     i += m[0].length;
   };
   try {

@@ -2,7 +2,7 @@ import { type CNode, composeState, walkComposed } from '../compose.js';
 import { type Finding, finding } from '../finding.js';
 import { FILES, type Model, type PageEntry, walkPage } from '../model.js';
 import { SIZE_CLASSES, type SizeClass } from '../schema/common.js';
-import { type Node, isAction } from '../schema/node.js';
+import { isAction, type Node } from '../schema/node.js';
 
 /** `states-required` (FND §2.7). */
 export function statesRequired(entry: PageEntry): Finding[] {
@@ -10,7 +10,8 @@ export function statesRequired(entry: PageEntry): Finding[] {
   const { page, file } = entry;
   for (const [binding, def] of Object.entries(page.data)) {
     if (def.local) continue;
-    const wanted = def.cardinality === 'many' ? ['empty', 'loading', 'error'] : ['loading', 'error'];
+    const wanted =
+      def.cardinality === 'many' ? ['empty', 'loading', 'error'] : ['loading', 'error'];
     for (const value of wanted) {
       if (!page.states.some((s) => s.data[binding] === value)) {
         out.push(
@@ -66,10 +67,15 @@ export function entityText(model: Model, entry: PageEntry): Finding[] {
     const from = values.get(text.trim());
     if (from) {
       out.push(
-        finding('entity-text', file, `Text holds "${text}", a value of ${from}: draw it through a view`, {
-          pointer: `${pointer}/props/text`,
-          page: page.id,
-        }),
+        finding(
+          'entity-text',
+          file,
+          `Text holds "${text}", a value of ${from}: draw it through a view`,
+          {
+            pointer: `${pointer}/props/text`,
+            page: page.id,
+          },
+        ),
       );
     }
   });
@@ -106,17 +112,28 @@ function variantValues(model: Model, node: CNode): string[] {
   return [...values];
 }
 
-function stateFindings(model: Model, entry: PageEntry | undefined, stateIndex: number, cls: SizeClass): Located[] {
+function stateFindings(
+  model: Model,
+  entry: PageEntry | undefined,
+  stateIndex: number,
+  cls: SizeClass,
+): Located[] {
   const out: Located[] = [];
   const composed = composeState(model, entry, stateIndex, cls);
   const page = entry?.page;
   const state = page?.states[stateIndex];
-  const where = (n: CNode) => ({ pointer: n.origin.pointer, ...(page ? { page: page.id } : {}), ...(state ? { state: state.id } : {}) });
+  const where = (n: CNode) => ({
+    pointer: n.origin.pointer,
+    ...(page ? { page: page.id } : {}),
+    ...(state ? { state: state.id } : {}),
+  });
   const add = (check: string, n: CNode, message: string) =>
     out.push({ ...finding(check, n.origin.file, message, where(n)), sizeClass: cls });
-  const isPrimary = (n: CNode) => n.sourceType === 'Button' && variantValues(model, n).includes('primary');
+  const isPrimary = (n: CNode) =>
+    n.sourceType === 'Button' && variantValues(model, n).includes('primary');
   const inputs = new Set(['TextField', 'Switch']);
-  for (const [name, { kit }] of Object.entries(model.kit)) if ('value' in kit.props) inputs.add(name);
+  for (const [name, { kit }] of Object.entries(model.kit))
+    if ('value' in kit.props) inputs.add(name);
 
   const layers = model.layers?.layers ?? [];
   const layerOver = (name: string) => layers.find((l) => l.name === name)?.over ?? [];
@@ -125,7 +142,12 @@ function stateFindings(model: Model, entry: PageEntry | undefined, stateIndex: n
   const countPrimary = (roots: CNode[], label: string) => {
     const found: CNode[] = [];
     walkComposed(roots, (n) => void (isPrimary(n) && found.push(n)));
-    if (found.length > 1) add('primary-action', found[1] as CNode, `${found.length} primary buttons ${label}: one at most`);
+    if (found.length > 1)
+      add(
+        'primary-action',
+        found[1] as CNode,
+        `${found.length} primary buttons ${label}: one at most`,
+      );
     return found.length;
   };
   const baseCount = countPrimary(composed.base, 'on the base layer');
@@ -135,11 +157,16 @@ function stateFindings(model: Model, entry: PageEntry | undefined, stateIndex: n
     const loading = Object.values(state.data).some((v) => v === 'loading' || v === 'error');
     if (archetype?.rules.primaryAction === 'one' && !loading && baseCount === 0) {
       out.push({
-        ...finding('primary-action', entry.file, `${entry.page.archetype} needs a primary button, state ${state.id} has none`, {
-          pointer: `/states/${stateIndex}`,
-          page: entry.page.id,
-          state: state.id,
-        }),
+        ...finding(
+          'primary-action',
+          entry.file,
+          `${entry.page.archetype} needs a primary button, state ${state.id} has none`,
+          {
+            pointer: `/states/${stateIndex}`,
+            page: entry.page.id,
+            state: state.id,
+          },
+        ),
         sizeClass: cls,
       });
     }
@@ -153,7 +180,8 @@ function stateFindings(model: Model, entry: PageEntry | undefined, stateIndex: n
       add('schema', o.root, `overlay ${o.root.sourceType} has no layer`);
       continue;
     }
-    if (seenLayers.has(o.layer)) add('overlay-single', o.root, `a second overlay on the ${o.layer} layer`);
+    if (seenLayers.has(o.layer))
+      add('overlay-single', o.root, `a second overlay on the ${o.layer} layer`);
     else if (!layerOver(o.layer).includes(previous)) {
       add('overlay-single', o.root, `a ${o.layer} overlay may not open over ${previous}`);
     }
@@ -169,12 +197,18 @@ function stateFindings(model: Model, entry: PageEntry | undefined, stateIndex: n
     if (o.layer === 'modal' || o.layer === 'drawer') {
       const dismissible = contract?.dismissible !== false;
       if (dismissible && dismissals.length !== 1) {
-        add('overlay-dismiss', o.root, `a dismissible ${o.layer} holds exactly one dismiss action, found ${dismissals.length}`);
+        add(
+          'overlay-dismiss',
+          o.root,
+          `a dismissible ${o.layer} holds exactly one dismiss action, found ${dismissals.length}`,
+        );
       }
-      if (!dismissible && dismissals.length > 0) add('overlay-dismiss', o.root, `a non-dismissible ${o.layer} holds no dismiss action`);
+      if (!dismissible && dismissals.length > 0)
+        add('overlay-dismiss', o.root, `a non-dismissible ${o.layer} holds no dismiss action`);
     }
     for (const n of all.filter(isPrimary)) {
-      if (allActions(n).some((a) => a.kind === 'dismiss')) add('overlay-dismiss', n, 'the primary action of an overlay is not a dismiss');
+      if (allActions(n).some((a) => a.kind === 'dismiss'))
+        add('overlay-dismiss', n, 'the primary action of an overlay is not a dismiss');
     }
   }
 
@@ -197,12 +231,21 @@ function stateFindings(model: Model, entry: PageEntry | undefined, stateIndex: n
       if (a.kind !== 'destructive') continue;
       if ([...ancestors, n].some((x) => x.sourceType === 'Dialog')) continue;
       if (a.confirm === undefined) {
-        add('destructive-confirmed', n, 'a destructive action outside a Dialog has a confirm state');
+        add(
+          'destructive-confirmed',
+          n,
+          'a destructive action outside a Dialog has a confirm state',
+        );
         continue;
       }
       if (!model.states.has(a.confirm)) continue;
       const ok = overlayOf(a.confirm).some((o) => o.type === 'Dialog' && hasDestructive(o));
-      if (!ok) add('destructive-confirmed', n, `confirm ${a.confirm} does not open a Dialog with a destructive action`);
+      if (!ok)
+        add(
+          'destructive-confirmed',
+          n,
+          `confirm ${a.confirm} does not open a Dialog with a destructive action`,
+        );
     }
   });
 

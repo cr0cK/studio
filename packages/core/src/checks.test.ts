@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { type Finding, checkModel, findingSchema } from './index.js';
-import { type Json, editJson, editText, errors, notesModel, run } from './test-support.js';
+import { checkModel, type Finding, findingSchema } from './index.js';
+import { editJson, editText, errors, type Json, notesModel, run } from './test-support.js';
 
 const base = notesModel();
 const P = 'design/pages/notes/notes-list.json';
@@ -30,7 +30,9 @@ const lineOf = (text: string, needle: string) =>
   text.split('\n').findIndex((l) => l.includes(needle)) + 1;
 
 const setColor = (json: Json, role: string, hex: string, alpha?: number) => {
-  const c = [1, 3, 5].map((i) => Number((Number.parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(4)));
+  const c = [1, 3, 5].map((i) =>
+    Number((Number.parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(4)),
+  );
   json.color[role].$value = { colorSpace: 'srgb', components: c, ...(alpha ? { alpha } : {}), hex };
 };
 
@@ -40,7 +42,9 @@ test('the demo model checks clean, with no warning', () => {
 
 describe('schema', () => {
   test('malformed JSON gives its line', () => {
-    const files = editText(base, 'design/entities.json', (t) => t.replace('"icon": "folder",', '"icon": ,'));
+    const files = editText(base, 'design/entities.json', (t) =>
+      t.replace('"icon": "folder",', '"icon": ,'),
+    );
     const found = only(files, 'schema');
     const line = lineOf(files['design/entities.json'] as string, '"icon": ,');
     expect(at(found, 'design/entities.json', { line }).pointer).toBeUndefined();
@@ -66,7 +70,9 @@ describe('schema', () => {
     const files = editJson(base, 'design/tokens/type.json', (j) => {
       j.type.body.$value.fontWeight = '{type.weight.nope}';
     });
-    at(only(files, 'schema'), 'design/tokens/type.json', { pointer: '/type/body/$value/fontWeight' });
+    at(only(files, 'schema'), 'design/tokens/type.json', {
+      pointer: '/type/body/$value/fontWeight',
+    });
   });
 
   test('an alias cycle and an alias to another type', () => {
@@ -126,7 +132,9 @@ describe('schema', () => {
     const files = editJson(base, 'design/tokens/color.dark.json', (j) => {
       delete j.color['on-surface-muted'];
     });
-    at(only(files, 'schema'), 'design/tokens/color.light.json', { pointer: '/color/on-surface-muted' });
+    at(only(files, 'schema'), 'design/tokens/color.light.json', {
+      pointer: '/color/on-surface-muted',
+    });
   });
 
   test('a required file is missing', () => {
@@ -189,7 +197,12 @@ describe('fixture', () => {
       j.typical[3].extra = 'x';
     });
     const found = only(bad, 'fixture');
-    for (const pointer of ['/typical/1/updated', '/typical/2/id', '/typical/0/folderId', '/typical/3/extra']) {
+    for (const pointer of [
+      '/typical/1/updated',
+      '/typical/2/id',
+      '/typical/0/folderId',
+      '/typical/3/extra',
+    ]) {
       at(found, 'design/data/note.json', { pointer });
     }
   });
@@ -242,9 +255,18 @@ describe('pattern', () => {
     expect(found[0]?.message).toContain('Accessibility');
   });
   test('a missing provenance, an unknown component, a family without its table', () => {
-    only(editText(base, file, (t) => t.replace('provenance:\n  source: seed\n', '')), 'pattern');
-    only(editText(base, file, (t) => t.replace('component: Button', 'component: Nope')), 'pattern');
-    only(editText(base, 'design/patterns/overlays.md', (t) => t.replace(/\|.*\n/g, '')), 'pattern');
+    only(
+      editText(base, file, (t) => t.replace('provenance:\n  source: seed\n', '')),
+      'pattern',
+    );
+    only(
+      editText(base, file, (t) => t.replace('component: Button', 'component: Nope')),
+      'pattern',
+    );
+    only(
+      editText(base, 'design/patterns/overlays.md', (t) => t.replace(/\|.*\n/g, '')),
+      'pattern',
+    );
   });
 });
 
@@ -265,7 +287,9 @@ describe('asset', () => {
     at(only(gone, 'asset'), 'design/icons/index.json', { pointer: '/add' });
     const unlisted = { ...base, 'design/icons/extra.svg': '<svg viewBox="0 0 24 24"/>' };
     at(only(unlisted, 'asset'), 'design/icons/extra.svg', { line: 1 });
-    const wrong = editText(base, 'design/icons/add.svg', (t) => t.replace('0 0 24 24', '0 0 16 16'));
+    const wrong = editText(base, 'design/icons/add.svg', (t) =>
+      t.replace('0 0 24 24', '0 0 16 16'),
+    );
     only(wrong, 'asset');
   });
 });
@@ -337,7 +361,9 @@ describe('kit source checks', () => {
     }
   });
   test('kit-import: react and a sibling file are allowed', () => {
-    const files = editText(base, tsx, (t) => withLine(t, "import { fieldLabel } from './field-label';"));
+    const files = editText(base, tsx, (t) =>
+      withLine(t, "import { fieldLabel } from './field-label';"),
+    );
     expect(run(files)).toEqual([]);
   });
   test('kit-suspense: Suspense, lazy, use(', () => {
@@ -351,7 +377,9 @@ describe('kit source checks', () => {
     }
   });
   test('kit-inline-style: a JSX style attribute, with its line', () => {
-    const files = editText(base, tsx, (t) => t.replace('<button type="button"', '<button style={{ margin: 0 }} type="button"'));
+    const files = editText(base, tsx, (t) =>
+      t.replace('<button type="button"', '<button style={{ margin: 0 }} type="button"'),
+    );
     at(only(files, 'kit-inline-style'), tsx, { line: lineOf(files[tsx] as string, 'style=') });
   });
   test('kit-literal: colors, lengths, durations, z-index, fallbacks, media, motion', () => {
@@ -371,17 +399,30 @@ describe('kit source checks', () => {
       expect(found.some((f) => f.file === css && f.line !== undefined)).toBe(true);
       expect(found.some((f) => f.message.includes(needle.split(':')[0] as string))).toBe(true);
     }
-    const media = editText(base, css, (t) => `${t}\n@media (min-width: 600px) {\n  .button { gap: var(--space-8); }\n}\n`);
+    const media = editText(
+      base,
+      css,
+      (t) => `${t}\n@media (min-width: 600px) {\n  .button { gap: var(--space-8); }\n}\n`,
+    );
     at(only(media, 'kit-literal'), css, { line: lineOf(media[css] as string, '@media') });
   });
   test('kit-literal: allowed values pass', () => {
-    const files = editText(base, css, (t) => `${t}\n.button { flex: 1; width: 100%; margin: 0; line-height: 1.5; width: calc(var(--space-8) * 2); content: "x"; display: none; border-style: solid; }\n`);
+    const files = editText(
+      base,
+      css,
+      (t) =>
+        `${t}\n.button { flex: 1; width: 100%; margin: 0; line-height: 1.5; width: calc(var(--space-8) * 2); content: "x"; display: none; border-style: solid; }\n`,
+    );
     expect(run(files)).toEqual([]);
   });
   test('kit-position: absolute outside a contract with a layer', () => {
     const files = editText(base, css, (t) => `${t}\n.button { position: fixed; }\n`);
     at(only(files, 'kit-position'), css, { line: lineOf(files[css] as string, 'position') });
-    const sticky = editText(base, 'design/kit/web/Dialog.css', (t) => `${t}\n.dialog { position: relative; }\n`);
+    const sticky = editText(
+      base,
+      'design/kit/web/Dialog.css',
+      (t) => `${t}\n.dialog { position: relative; }\n`,
+    );
     expect(run(sticky)).toEqual([]);
   });
   test('kit-tokens: used but unlisted, listed but unused, naming no token', () => {
@@ -392,7 +433,9 @@ describe('kit source checks', () => {
     const unused = editJson(base, 'design/kit/Button.json', (j) => {
       j.tokens.push('space.4');
     });
-    at(only(unused, 'kit-tokens'), 'design/kit/Button.json', { pointer: `/tokens/${(JSON.parse(unused['design/kit/Button.json'] as string).tokens.length) - 1}` });
+    at(only(unused, 'kit-tokens'), 'design/kit/Button.json', {
+      pointer: `/tokens/${JSON.parse(unused['design/kit/Button.json'] as string).tokens.length - 1}`,
+    });
     const nameless = editText(base, css, (t) => `${t}\n.button { gap: var(--space-9); }\n`);
     only(nameless, 'kit-tokens');
   });
@@ -408,7 +451,9 @@ describe('kit source checks', () => {
       'design/kit/web/ListItem.css',
       (t) => `${t}\n.list-item--selected { color: var(--color-danger); }\n`,
     );
-    at(only(files, 'status-role-scope'), 'design/kit/web/ListItem.css', { line: lineOf(files['design/kit/web/ListItem.css'] as string, '--color-danger') });
+    at(only(files, 'status-role-scope'), 'design/kit/web/ListItem.css', {
+      line: lineOf(files['design/kit/web/ListItem.css'] as string, '--color-danger'),
+    });
     const destructive = editText(
       editJson(base, 'design/kit/ListItem.json', (j) => {
         j.tokens.push('color.danger');
@@ -444,34 +489,196 @@ describe('page checks', () => {
 
   test('unknown-ref: a node, an icon, an action target, a binding, a viewport, a groupBy, a hue', () => {
     const cases: [string, Record<string, string>, string, string][] = [
-      ['archetype', editJson(base, P, (j) => { j.archetype = 'nope'; }), P, '/archetype'],
-      ['node type', editJson(base, P, (j) => { j.tree.list.push({ type: 'Nope' }); }), P, '/tree/list/4/type'],
-      ['icon prop', editJson(base, 'design/entities.json', (j) => { j.note.views.row[0].props.icon = 'nope'; }), 'design/entities.json', '/note/views/row/0/props/icon'],
-      ['icon primitive', editJson(base, P, (j) => { j.tree.list.push({ type: 'Icon', props: { name: 'nope' } }); }), P, '/tree/list/4/props/name'],
-      ['nav target', editJson(base, 'design/layout/app.json', (j) => { j.navigation[0].to = 'NOWHERE'; }), 'design/layout/app.json', '/navigation/0/to'],
-      ['action to', editJson(base, E, (j) => { j.tree.actions[1].props.onPress.to = 'NOWHERE'; }), E, '/tree/actions/1/props/onPress/to'],
-      ['confirm', editJson(base, P, (j) => { j.tree.detail[1].props.onPress.confirm = 'NOWHERE'; }), P, '/tree/detail/1/props/onPress/confirm'],
-      ['when binding', editJson(base, P, (j) => { j.tree.list[1].when = { '@nope': 'empty' }; }), P, '/tree/list/1/when/@nope'],
-      ['viewport', editJson(base, P, (j) => { j.states[0].viewports = ['tablet']; }), P, '/states/0/viewports/0'],
-      ['groupBy', editJson(base, P, (j) => { j.tree.list[0].props.groupBy = 'title'; }), P, '/tree/list/0/props/groupBy'],
-      ['hue', editJson(base, 'design/entities.json', (j) => { j.note.hue = 'nope'; }), 'design/entities.json', '/note/hue'],
-      ['field ref', editJson(base, 'design/entities.json', (j) => { j.note.fields.folderId.ref = 'nope'; }), 'design/entities.json', '/note/fields/folderId/ref'],
-      ['accepts', editJson(base, 'design/kit/Menu.json', (j) => { j.slots.items.accepts.push('Nope'); }), 'design/kit/Menu.json', '/slots/items/accepts/3'],
-      ['layer over', editJson(base, 'design/layers.json', (j) => { j.layers[2].over.push('nope'); }), 'design/layers.json', '/layers/2/over/2'],
-      ['elevation', editJson(base, 'design/layers.json', (j) => { j.layers[1].elevation = 'elevation.nope'; }), 'design/layers.json', '/layers/1/elevation'],
-      ['variant value', editJson(base, P, (j) => { j.tree.actions[0].variant.kind = 'nope'; }), P, '/tree/actions/0/variant/kind'],
-      ['state set', editJson(base, P, (j) => { j.states[0].data.notes = 'nope'; }), P, '/states/0/data/notes'],
-      ['slot of archetype', editJson(base, P, (j) => { j.tree.nope = []; }), P, '/tree/nope'],
-      ['data entity', editJson(base, P, (j) => { j.data.notes.entity = 'nope'; }), P, '/data/notes/entity'],
-      ['type role', editJson(base, P, (j) => { j.tree.list[2].props.role = 'nope'; }), P, '/tree/list/2/props/role'],
-      ['space token', editJson(base, 'design/entities.json', (j) => { j.note.views.card[0].props.gap = 'space.7'; }), 'design/entities.json', '/note/views/card/0/props/gap'],
-      ['pattern', editJson(base, P, (j) => { j.intent.patterns[0].pattern = 'nope'; }), P, '/intent/patterns/0/pattern'],
-      ['data file', { ...base, 'design/data/ghost.json': '{"typical": []}' }, 'design/data/ghost.json', ''],
+      [
+        'archetype',
+        editJson(base, P, (j) => {
+          j.archetype = 'nope';
+        }),
+        P,
+        '/archetype',
+      ],
+      [
+        'node type',
+        editJson(base, P, (j) => {
+          j.tree.list.push({ type: 'Nope' });
+        }),
+        P,
+        '/tree/list/4/type',
+      ],
+      [
+        'icon prop',
+        editJson(base, 'design/entities.json', (j) => {
+          j.note.views.row[0].props.icon = 'nope';
+        }),
+        'design/entities.json',
+        '/note/views/row/0/props/icon',
+      ],
+      [
+        'icon primitive',
+        editJson(base, P, (j) => {
+          j.tree.list.push({ type: 'Icon', props: { name: 'nope' } });
+        }),
+        P,
+        '/tree/list/4/props/name',
+      ],
+      [
+        'nav target',
+        editJson(base, 'design/layout/app.json', (j) => {
+          j.navigation[0].to = 'NOWHERE';
+        }),
+        'design/layout/app.json',
+        '/navigation/0/to',
+      ],
+      [
+        'action to',
+        editJson(base, E, (j) => {
+          j.tree.actions[1].props.onPress.to = 'NOWHERE';
+        }),
+        E,
+        '/tree/actions/1/props/onPress/to',
+      ],
+      [
+        'confirm',
+        editJson(base, P, (j) => {
+          j.tree.detail[1].props.onPress.confirm = 'NOWHERE';
+        }),
+        P,
+        '/tree/detail/1/props/onPress/confirm',
+      ],
+      [
+        'when binding',
+        editJson(base, P, (j) => {
+          j.tree.list[1].when = { '@nope': 'empty' };
+        }),
+        P,
+        '/tree/list/1/when/@nope',
+      ],
+      [
+        'viewport',
+        editJson(base, P, (j) => {
+          j.states[0].viewports = ['tablet'];
+        }),
+        P,
+        '/states/0/viewports/0',
+      ],
+      [
+        'groupBy',
+        editJson(base, P, (j) => {
+          j.tree.list[0].props.groupBy = 'title';
+        }),
+        P,
+        '/tree/list/0/props/groupBy',
+      ],
+      [
+        'hue',
+        editJson(base, 'design/entities.json', (j) => {
+          j.note.hue = 'nope';
+        }),
+        'design/entities.json',
+        '/note/hue',
+      ],
+      [
+        'field ref',
+        editJson(base, 'design/entities.json', (j) => {
+          j.note.fields.folderId.ref = 'nope';
+        }),
+        'design/entities.json',
+        '/note/fields/folderId/ref',
+      ],
+      [
+        'accepts',
+        editJson(base, 'design/kit/Menu.json', (j) => {
+          j.slots.items.accepts.push('Nope');
+        }),
+        'design/kit/Menu.json',
+        '/slots/items/accepts/3',
+      ],
+      [
+        'layer over',
+        editJson(base, 'design/layers.json', (j) => {
+          j.layers[2].over.push('nope');
+        }),
+        'design/layers.json',
+        '/layers/2/over/2',
+      ],
+      [
+        'elevation',
+        editJson(base, 'design/layers.json', (j) => {
+          j.layers[1].elevation = 'elevation.nope';
+        }),
+        'design/layers.json',
+        '/layers/1/elevation',
+      ],
+      [
+        'variant value',
+        editJson(base, P, (j) => {
+          j.tree.actions[0].variant.kind = 'nope';
+        }),
+        P,
+        '/tree/actions/0/variant/kind',
+      ],
+      [
+        'state set',
+        editJson(base, P, (j) => {
+          j.states[0].data.notes = 'nope';
+        }),
+        P,
+        '/states/0/data/notes',
+      ],
+      [
+        'slot of archetype',
+        editJson(base, P, (j) => {
+          j.tree.nope = [];
+        }),
+        P,
+        '/tree/nope',
+      ],
+      [
+        'data entity',
+        editJson(base, P, (j) => {
+          j.data.notes.entity = 'nope';
+        }),
+        P,
+        '/data/notes/entity',
+      ],
+      [
+        'type role',
+        editJson(base, P, (j) => {
+          j.tree.list[2].props.role = 'nope';
+        }),
+        P,
+        '/tree/list/2/props/role',
+      ],
+      [
+        'space token',
+        editJson(base, 'design/entities.json', (j) => {
+          j.note.views.card[0].props.gap = 'space.7';
+        }),
+        'design/entities.json',
+        '/note/views/card/0/props/gap',
+      ],
+      [
+        'pattern',
+        editJson(base, P, (j) => {
+          j.intent.patterns[0].pattern = 'nope';
+        }),
+        P,
+        '/intent/patterns/0/pattern',
+      ],
+      [
+        'data file',
+        { ...base, 'design/data/ghost.json': '{"typical": []}' },
+        'design/data/ghost.json',
+        '',
+      ],
     ];
     for (const [name, files, file, pointer] of cases) {
       const found = errors(checkModel(files).findings);
       expect([name, [...new Set(found.map((f) => f.check))]]).toEqual([name, ['unknown-ref']]);
-      expect([name, found.some((f) => f.file === file && f.pointer === pointer)]).toEqual([name, true]);
+      expect([name, found.some((f) => f.file === file && f.pointer === pointer)]).toEqual([
+        name,
+        true,
+      ]);
     }
   });
 
@@ -505,7 +712,11 @@ describe('page checks', () => {
 
   test('primary-action: two primary buttons, none where the archetype wants one, two in an overlay', () => {
     const two = editJson(base, E, (j) => {
-      j.tree.actions.push({ type: 'Button', variant: { kind: 'primary' }, props: { label: 'Also' } });
+      j.tree.actions.push({
+        type: 'Button',
+        variant: { kind: 'primary' },
+        props: { label: 'Also' },
+      });
     });
     at(only(two, 'primary-action'), E, { pointer: '/tree/actions/2' });
     const none = editJson(base, E, (j) => {
@@ -515,7 +726,11 @@ describe('page checks', () => {
     at(found, E, { pointer: '/states/0' });
     expect(found.some((f) => f.pointer === '/states/2')).toBe(false); // loading: no primary needed
     const layout = editJson(base, 'design/layout/app.json', (j) => {
-      j.zones.main.push({ type: 'Button', variant: { kind: 'primary' }, props: { label: 'Layout' } });
+      j.zones.main.push({
+        type: 'Button',
+        variant: { kind: 'primary' },
+        props: { label: 'Layout' },
+      });
     });
     only(layout, 'primary-action');
     const overlay = editJson(base, P, (j) => {
@@ -554,7 +769,11 @@ describe('page checks', () => {
     });
     at(only(none, 'overlay-dismiss'), P, { pointer: '/states/5/overlay' });
     const two = editJson(base, P, (j) => {
-      j.states[5].overlay.slots.actions.push({ type: 'Button', variant: { kind: 'secondary' }, props: { label: 'Close', onPress: { kind: 'dismiss' } } });
+      j.states[5].overlay.slots.actions.push({
+        type: 'Button',
+        variant: { kind: 'secondary' },
+        props: { label: 'Close', onPress: { kind: 'dismiss' } },
+      });
     });
     only(two, 'overlay-dismiss');
     const locked = editJson(base, 'design/kit/Dialog.json', (j) => {
@@ -585,12 +804,16 @@ describe('page checks', () => {
 
   test('long-form-in-modal: a Dialog with more than 3 inputs', () => {
     const files = editJson(base, P, (j) => {
-      j.states[5].overlay.slots.body.push(...[1, 2, 3, 4].map((n) => ({ type: 'TextField', props: { label: `F${n}` } })));
+      j.states[5].overlay.slots.body.push(
+        ...[1, 2, 3, 4].map((n) => ({ type: 'TextField', props: { label: `F${n}` } })),
+      );
     });
     const found = only(files, 'long-form-in-modal');
     at(found, P, { pointer: '/states/5/overlay' });
     const three = editJson(base, P, (j) => {
-      j.states[5].overlay.slots.body.push(...[1, 2, 3].map((n) => ({ type: 'TextField', props: { label: `F${n}` } })));
+      j.states[5].overlay.slots.body.push(
+        ...[1, 2, 3].map((n) => ({ type: 'TextField', props: { label: `F${n}` } })),
+      );
     });
     expect(run(three)).toEqual([]);
   });
@@ -606,7 +829,11 @@ describe('stages (FND §4.4)', () => {
     editJson(files, 'design/studio.json', (j) => {
       j.stage = s;
     });
-  const badKit = editText(base, 'design/kit/web/Button.css', (t) => `${t}\n.button { color: #fff; }\n`);
+  const badKit = editText(
+    base,
+    'design/kit/web/Button.css',
+    (t) => `${t}\n.button { color: #fff; }\n`,
+  );
   const badPage = editJson(base, E, (j) => {
     j.tree.actions.push({ type: 'Button', variant: { kind: 'primary' }, props: { label: 'Also' } });
   });
@@ -618,12 +845,21 @@ describe('stages (FND §4.4)', () => {
   });
 
   test('page checks read the sample page from the stage direction, every page at pages', () => {
-    for (const s of ['ia', 'direction', 'kit', 'layout']) expect(run(stage(badPage, s))).toEqual([]);
-    expect(new Set(run(stage(badPage, 'pages')).map((f) => f.check))).toEqual(new Set(['primary-action']));
+    for (const s of ['ia', 'direction', 'kit', 'layout'])
+      expect(run(stage(badPage, s))).toEqual([]);
+    expect(new Set(run(stage(badPage, 'pages')).map((f) => f.check))).toEqual(
+      new Set(['primary-action']),
+    );
     const badSample = editJson(base, P, (j) => {
-      j.tree.actions.push({ type: 'Button', variant: { kind: 'primary' }, props: { label: 'Also' } });
+      j.tree.actions.push({
+        type: 'Button',
+        variant: { kind: 'primary' },
+        props: { label: 'Also' },
+      });
     });
-    expect(new Set(run(stage(badSample, 'direction')).map((f) => f.check))).toEqual(new Set(['primary-action']));
+    expect(new Set(run(stage(badSample, 'direction')).map((f) => f.check))).toEqual(
+      new Set(['primary-action']),
+    );
     expect(run(stage(badSample, 'ia'))).toEqual([]);
   });
 
@@ -641,7 +877,9 @@ describe('stages (FND §4.4)', () => {
     const found = run(stage(layout, 'layout'));
     expect([...new Set(found.map((f) => f.check))]).toEqual(['primary-action']);
     // Once on the layout alone, once around each state of the sample page.
-    expect(found.some((f) => f.file === 'design/layout/app.json' && f.page === undefined)).toBe(true);
+    expect(found.some((f) => f.file === 'design/layout/app.json' && f.page === undefined)).toBe(
+      true,
+    );
   });
 
   test('at ia, references hold between pages, entities and navigation only', () => {
@@ -663,7 +901,12 @@ describe('skipped checks, run options, fatal', () => {
     const result = checkModel(files);
     const warnings = result.findings.filter((f) => f.severity === 'warning');
     expect(warnings.map((w) => w.check)).toEqual(
-      expect.arrayContaining(['primary-action', 'overlay-single', 'overlay-dismiss', 'unknown-ref']),
+      expect.arrayContaining([
+        'primary-action',
+        'overlay-single',
+        'overlay-dismiss',
+        'unknown-ref',
+      ]),
     );
     expect(new Set(warnings.map((w) => `${w.check}`)).size).toBe(warnings.length);
     expect(warnings.every((w) => w.file === 'design/layers.json')).toBe(true);
@@ -673,7 +916,9 @@ describe('skipped checks, run options, fatal', () => {
   test('a page that failed its schema is skipped by the checks that read it', () => {
     const files = editText(base, E, () => '[');
     const result = checkModel(files);
-    expect(result.findings.some((f) => f.severity === 'warning' && f.check === 'states-required')).toBe(true);
+    expect(
+      result.findings.some((f) => f.severity === 'warning' && f.check === 'states-required'),
+    ).toBe(true);
   });
 
   test('an unsupported model is fatal and names the version it needs', () => {
@@ -692,14 +937,28 @@ describe('skipped checks, run options, fatal', () => {
   });
 
   test('pages narrow the page checks and the findings; an unknown page is fatal', () => {
-    const broken = editJson(editJson(base, E, (j) => {
-      j.tree.actions.push({ type: 'Button', variant: { kind: 'primary' }, props: { label: 'Also' } });
-    }), P, (j) => {
-      j.tree.list.push({ type: 'Text', props: { role: 'body', text: 'Groceries' } });
-    });
-    expect(new Set(run(broken).map((f) => f.check))).toEqual(new Set(['primary-action', 'entity-text']));
-    expect(new Set(errors(checkModel(broken, { pages: ['note-edit'] }).findings).map((f) => f.check))).toEqual(new Set(['primary-action']));
-    expect(new Set(errors(checkModel(broken, { pages: ['notes-list'] }).findings).map((f) => f.check))).toEqual(new Set(['entity-text']));
+    const broken = editJson(
+      editJson(base, E, (j) => {
+        j.tree.actions.push({
+          type: 'Button',
+          variant: { kind: 'primary' },
+          props: { label: 'Also' },
+        });
+      }),
+      P,
+      (j) => {
+        j.tree.list.push({ type: 'Text', props: { role: 'body', text: 'Groceries' } });
+      },
+    );
+    expect(new Set(run(broken).map((f) => f.check))).toEqual(
+      new Set(['primary-action', 'entity-text']),
+    );
+    expect(
+      new Set(errors(checkModel(broken, { pages: ['note-edit'] }).findings).map((f) => f.check)),
+    ).toEqual(new Set(['primary-action']));
+    expect(
+      new Set(errors(checkModel(broken, { pages: ['notes-list'] }).findings).map((f) => f.check)),
+    ).toEqual(new Set(['entity-text']));
     expect(checkModel(broken, { pages: ['nope'] }).fatal?.code).toBe('unknown-page');
   });
 
@@ -707,6 +966,7 @@ describe('skipped checks, run options, fatal', () => {
     const files = editJson(base, E, (j) => {
       j.tree.actions[0].variant.kind = 'secondary';
     });
-    for (const f of checkModel(files).findings) expect(findingSchema.safeParse(f).success).toBe(true);
+    for (const f of checkModel(files).findings)
+      expect(findingSchema.safeParse(f).success).toBe(true);
   });
 });

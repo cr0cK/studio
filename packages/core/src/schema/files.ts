@@ -1,13 +1,12 @@
 import { z } from 'zod';
 import {
-  LAYERS,
-  OVERLAY_LAYERS,
-
-  SIZE_CLASSES,
   identName,
   kebabName,
+  LAYERS,
+  OVERLAY_LAYERS,
   pascalName,
   provenanceSchema,
+  SIZE_CLASSES,
   stateIdName,
   tokenPathName,
 } from './common.js';
@@ -71,10 +70,18 @@ const entitySchema = z
     for (const [name, field] of Object.entries(entity.fields)) {
       const at = ['fields', name];
       if (field.type === 'enum' && !field.values) {
-        ctx.addIssue({ code: 'custom', path: [...at, 'values'], message: 'an enum lists its values' });
+        ctx.addIssue({
+          code: 'custom',
+          path: [...at, 'values'],
+          message: 'an enum lists its values',
+        });
       }
       if (field.type !== 'enum' && field.values) {
-        ctx.addIssue({ code: 'custom', path: [...at, 'values'], message: '`values` is for enum fields' });
+        ctx.addIssue({
+          code: 'custom',
+          path: [...at, 'values'],
+          message: '`values` is for enum fields',
+        });
       }
       if (field.unique && !['string', 'number', 'date'].includes(field.type)) {
         ctx.addIssue({
@@ -84,7 +91,11 @@ const entitySchema = z
         });
       }
       if (field.unique && field.key) {
-        ctx.addIssue({ code: 'custom', path: [...at, 'unique'], message: '`unique` excludes `key`' });
+        ctx.addIssue({
+          code: 'custom',
+          path: [...at, 'unique'],
+          message: '`unique` excludes `key`',
+        });
       }
       if (field.ref && !field.key) {
         ctx.addIssue({ code: 'custom', path: [...at, 'ref'], message: '`ref` needs `key: true`' });
@@ -167,7 +178,10 @@ export const archetypeSchema = z.strictObject({
   name: kebabName,
   slots: z.record(z.string(), z.strictObject({ required: z.boolean(), many: z.boolean() })),
   rules: z.strictObject({ primaryAction: z.enum(['one', 'at-most-one']) }),
-  adapt: z.partialRecord(sizeClass, z.strictObject({ panes: z.union([z.literal(1), z.literal(2)]) })),
+  adapt: z.partialRecord(
+    sizeClass,
+    z.strictObject({ panes: z.union([z.literal(1), z.literal(2)]) }),
+  ),
   provenance: provenanceSchema,
 });
 export type Archetype = z.infer<typeof archetypeSchema>;
@@ -217,7 +231,13 @@ export const layoutSchema = z
   })
   .superRefine((file, ctx) => {
     let slots = 0;
-    const count = (nodes: { type: string; slots?: Record<string, unknown[]> | undefined; children?: unknown[] | undefined }[]) => {
+    const count = (
+      nodes: {
+        type: string;
+        slots?: Record<string, unknown[]> | undefined;
+        children?: unknown[] | undefined;
+      }[],
+    ) => {
       for (const n of nodes) {
         if (n.type === 'Slot') slots++;
         for (const list of Object.values(n.slots ?? {})) count(list as typeof nodes);
@@ -250,9 +270,7 @@ export const pageSchema = z.strictObject({
   id: kebabName,
   archetype: kebabName,
   title: z.string(),
-  route: z
-    .string()
-    .regex(/^\/[^?#\s]*$/, 'a route is a path: no query, no fragment'),
+  route: z.string().regex(/^\/[^?#\s]*$/, 'a route is a path: no query, no fragment'),
   data: z.record(
     identName,
     z.strictObject({
@@ -277,4 +295,3 @@ export type Page = z.infer<typeof pageSchema>;
 /** `design/icons/index.json`: each icon to its provenance. */
 export const iconsIndexSchema = z.record(kebabName, provenanceSchema);
 export type IconsIndex = z.infer<typeof iconsIndexSchema>;
-

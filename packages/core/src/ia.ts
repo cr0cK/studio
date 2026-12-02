@@ -13,7 +13,12 @@ export function renderIA(model: Model): string {
   const entities = Object.entries(model.entities ?? {});
   if (entities.length === 0) out.push('None yet.', '');
   for (const [name, entity] of entities) {
-    out.push(`### ${name}`, '', `${entity.label}; icon \`${entity.icon}\`, hue \`${entity.hue}\`.`, '');
+    out.push(
+      `### ${name}`,
+      '',
+      `${entity.label}; icon \`${entity.icon}\`, hue \`${entity.hue}\`.`,
+      '',
+    );
     out.push('| Field | Type | Notes |', '| --- | --- | --- |');
     for (const [field, def] of Object.entries(entity.fields)) {
       const type = def.type === 'enum' ? `enum (${(def.values ?? []).join(', ')})` : def.type;
@@ -34,9 +39,12 @@ export function renderIA(model: Model): string {
     out.push('| Page | Route | Archetype | Bindings |', '| --- | --- | --- | --- |');
     for (const { feature, id, page } of pages) {
       const bindings = Object.entries(page.data).map(
-        ([b, d]) => `${b}: ${d.cardinality === 'many' ? `${d.entity}[]` : d.entity}${d.local ? ' (local)' : ''}`,
+        ([b, d]) =>
+          `${b}: ${d.cardinality === 'many' ? `${d.entity}[]` : d.entity}${d.local ? ' (local)' : ''}`,
       );
-      out.push(`| ${feature}/${id} | \`${page.route}\` | ${page.archetype} | ${bindings.join(', ')} |`);
+      out.push(
+        `| ${feature}/${id} | \`${page.route}\` | ${page.archetype} | ${bindings.join(', ')} |`,
+      );
     }
     out.push('');
   }

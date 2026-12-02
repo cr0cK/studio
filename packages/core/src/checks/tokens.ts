@@ -1,8 +1,8 @@
 import { type Finding, finding, pointerOf } from '../finding.js';
-import { TOKEN_DIR, composite, contrastRatio, dimensionPx, toRgba } from '../tokens.js';
-import type { Rgba, TokenEntry, TokenMap } from '../tokens.js';
-import { TYPE_ROLES } from '../schema/common.js';
 import type { Model } from '../model.js';
+import { TYPE_ROLES } from '../schema/common.js';
+import type { Rgba, TokenEntry, TokenMap } from '../tokens.js';
+import { composite, contrastRatio, dimensionPx, TOKEN_DIR, toRgba } from '../tokens.js';
 
 const inFile = (map: TokenMap, name: string) =>
   [...map.values()].filter((t) => t.entry.file === TOKEN_DIR + name);
@@ -17,7 +17,8 @@ export function tokenContrast(model: Model): Finding[] {
     const colors = new Map<string, { rgba: Rgba; entry: TokenEntry }>();
     for (const t of inFile(tokens[theme], `color.${theme}.json`)) {
       const rgba = toRgba(t.value);
-      if (rgba && t.entry.segments.length === 2) colors.set(t.entry.segments[1] as string, { rgba, entry: t.entry });
+      if (rgba && t.entry.segments.length === 2)
+        colors.set(t.entry.segments[1] as string, { rgba, entry: t.entry });
     }
     const background = colors.get('background');
     if (!background) continue;
@@ -71,13 +72,18 @@ export function spaceGrid(model: Model): Finding[] {
       out.push(finding('space-grid', file, 'a space token is space.<n>, a dimension', at));
       continue;
     }
-    if (px !== 0 && px % 4 !== 0) out.push(finding('space-grid', file, `${px}px is off the 4px grid`, at));
+    if (px !== 0 && px % 4 !== 0)
+      out.push(finding('space-grid', file, `${px}px is off the 4px grid`, at));
     else if (name !== String(px)) {
       out.push(finding('space-grid', file, `space.${name} is ${px}px: the name is the value`, at));
     }
   }
   if (list.length > 10) {
-    out.push(finding('space-grid', file, `space has at most 10 steps, found ${list.length}`, { pointer: '/space' }));
+    out.push(
+      finding('space-grid', file, `space has at most 10 steps, found ${list.length}`, {
+        pointer: '/space',
+      }),
+    );
   }
   return out;
 }
@@ -94,12 +100,20 @@ export function typeRoles(model: Model): Finding[] {
     if (t.entry.segments.length === 2 && role && (TYPE_ROLES as readonly string[]).includes(role)) {
       present.add(role);
     } else {
-      out.push(finding('type-roles', file, `"${t.entry.path}" is not one of the type roles`, { pointer: t.entry.pointer }));
+      out.push(
+        finding('type-roles', file, `"${t.entry.path}" is not one of the type roles`, {
+          pointer: t.entry.pointer,
+        }),
+      );
     }
   }
   for (const role of TYPE_ROLES) {
     if (!present.has(role)) {
-      out.push(finding('type-roles', file, `type role "${role}" is missing`, { pointer: pointerOf(['type']) }));
+      out.push(
+        finding('type-roles', file, `type role "${role}" is missing`, {
+          pointer: pointerOf(['type']),
+        }),
+      );
     }
   }
   return out;
@@ -115,7 +129,9 @@ export function fontAssets(model: Model): Finding[] {
     if (files === undefined) continue;
     const base = `${entry.pointer}/$extensions/studio/fontFiles`;
     if (typeof files !== 'object' || files === null || Array.isArray(files)) {
-      out.push(finding('asset', entry.file, 'fontFiles maps a weight to a file', { pointer: base }));
+      out.push(
+        finding('asset', entry.file, 'fontFiles maps a weight to a file', { pointer: base }),
+      );
       continue;
     }
     for (const [weight, path] of Object.entries(files)) {
@@ -129,4 +145,3 @@ export function fontAssets(model: Model): Finding[] {
   }
   return out;
 }
-

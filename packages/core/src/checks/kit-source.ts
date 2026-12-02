@@ -20,11 +20,20 @@ function normalize(path: string): string {
 /** Why an import is not allowed (FND §2.5), or undefined. */
 function importProblem(model: Model, from: string, spec: string): string | undefined {
   if (spec === 'react') return undefined;
-  if (!spec.startsWith('.')) return `imports "${spec}"; kit code imports react and design/kit/web/ only`;
+  if (!spec.startsWith('.'))
+    return `imports "${spec}"; kit code imports react and design/kit/web/ only`;
   const target = normalize(`${from.slice(0, from.lastIndexOf('/'))}/${spec}`);
   if (!target.startsWith(KIT_WEB)) return `imports "${spec}", outside design/kit/web/`;
   const stem = target.replace(/\.(js|jsx)$/, '');
-  const candidates = [target, `${stem}.tsx`, `${stem}.ts`, `${target}.tsx`, `${target}.ts`, `${target}.css`, `${target}/index.tsx`];
+  const candidates = [
+    target,
+    `${stem}.tsx`,
+    `${stem}.ts`,
+    `${target}.tsx`,
+    `${target}.ts`,
+    `${target}.css`,
+    `${target}/index.tsx`,
+  ];
   if (!candidates.some((c) => c in model.files)) return `imports "${spec}", which does not exist`;
   return undefined;
 }
@@ -32,8 +41,11 @@ function importProblem(model: Model, from: string, spec: string): string | undef
 export function tsxFindings(model: Model, file: string, text: string): Finding[] {
   const out: Finding[] = [];
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const at = (node: ts.Node) => ({ line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1 });
-  const add = (check: string, node: ts.Node, message: string) => out.push(finding(check, file, message, at(node)));
+  const at = (node: ts.Node) => ({
+    line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1,
+  });
+  const add = (check: string, node: ts.Node, message: string) =>
+    out.push(finding(check, file, message, at(node)));
   const checkImport = (node: ts.Node, spec: string) => {
     const problem = importProblem(model, file, spec);
     if (problem) add('kit-import', node, problem);
@@ -41,7 +53,11 @@ export function tsxFindings(model: Model, file: string, text: string): Finding[]
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       checkImport(node, node.moduleSpecifier.text);
-    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+    } else if (
+      ts.isExportDeclaration(node) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
       checkImport(node, node.moduleSpecifier.text);
     } else if (
       ts.isImportEqualsDeclaration(node) &&
@@ -52,17 +68,32 @@ export function tsxFindings(model: Model, file: string, text: string): Finding[]
     } else if (ts.isCallExpression(node)) {
       const callee = node.expression;
       const arg = node.arguments[0];
-      if (callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === 'require')) {
+      if (
+        callee.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(callee) && callee.text === 'require')
+      ) {
         if (arg && ts.isStringLiteralLike(arg)) checkImport(node, arg.text);
         else add('kit-import', node, 'a dynamic import names a literal path');
       }
-      const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : '';
+      const name = ts.isIdentifier(callee)
+        ? callee.text
+        : ts.isPropertyAccessExpression(callee)
+          ? callee.name.text
+          : '';
       if (name === 'lazy') add('kit-suspense', node, 'lazy: a kit component renders synchronously');
       if (name === 'use') add('kit-suspense', node, 'use(): a kit component renders synchronously');
     } else if (ts.isIdentifier(node) && node.text === 'Suspense') {
       add('kit-suspense', node, 'Suspense: a kit component renders synchronously');
-    } else if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && node.name.text === 'style') {
-      add('kit-inline-style', node, 'a JSX style attribute: kit code styles through its stylesheet');
+    } else if (
+      ts.isJsxAttribute(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === 'style'
+    ) {
+      add(
+        'kit-inline-style',
+        node,
+        'a JSX style attribute: kit code styles through its stylesheet',
+      );
     }
     ts.forEachChild(node, visit);
   };
@@ -101,7 +132,10 @@ export function parseCss(text: string): { decls: CssDecl[]; atRules: CssAtRule[]
     if (i <= 0) return;
     decls.push({
       prop: t.slice(0, i).trim().toLowerCase(),
-      value: t.slice(i + 1).replace(/!important\s*$/i, '').trim(),
+      value: t
+        .slice(i + 1)
+        .replace(/!important\s*$/i, '')
+        .trim(),
       line: bufLine,
       selector: stack.join(' '),
     });
@@ -131,14 +165,16 @@ export function parseCss(text: string): { decls: CssDecl[]; atRules: CssAtRule[]
     if (c === ')') paren = Math.max(0, paren - 1);
     if (paren === 0 && c === '{') {
       const prelude = buf.trim();
-      if (prelude.startsWith('@')) atRules.push({ name: /^@[\w-]+/.exec(prelude)?.[0] ?? prelude, line: bufLine });
+      if (prelude.startsWith('@'))
+        atRules.push({ name: /^@[\w-]+/.exec(prelude)?.[0] ?? prelude, line: bufLine });
       stack.push(prelude);
       buf = '';
     } else if (paren === 0 && c === '}') {
       flush();
       stack.pop();
     } else if (paren === 0 && c === ';') {
-      if (buf.trim().startsWith('@')) atRules.push({ name: /^@[\w-]+/.exec(buf.trim())?.[0] ?? '', line: bufLine });
+      if (buf.trim().startsWith('@'))
+        atRules.push({ name: /^@[\w-]+/.exec(buf.trim())?.[0] ?? '', line: bufLine });
       flush();
     } else {
       if (buf.trim() === '' && !/\s/.test(c)) bufLine = line;
@@ -167,13 +203,26 @@ const NAMED_COLORS = new Set(
     'teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen'
   ).split(' '),
 );
-const COLOR_FUNCTIONS = new Set(['rgb', 'rgba', 'hsl', 'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch', 'color', 'color-mix']);
+const COLOR_FUNCTIONS = new Set([
+  'rgb',
+  'rgba',
+  'hsl',
+  'hsla',
+  'hwb',
+  'lab',
+  'lch',
+  'oklab',
+  'oklch',
+  'color',
+  'color-mix',
+]);
 
 /** What in a CSS value is not allowed in kit code (FND §2.5), as messages. */
 export function literalProblems(prop: string, value: string): string[] {
   const problems: string[] = [];
   const walk = (s: string) => {
-    const re = /\s+|"[^"]*"|'[^']*'|#[0-9a-fA-F]+|[-+]?(?:\d*\.\d+|\d+)(?:[a-zA-Z]+|%)?|[a-zA-Z_-][\w-]*\(|[a-zA-Z_][\w-]*|--[\w-]+|[(),/*+-]/y;
+    const re =
+      /\s+|"[^"]*"|'[^']*'|#[0-9a-fA-F]+|[-+]?(?:\d*\.\d+|\d+)(?:[a-zA-Z]+|%)?|[a-zA-Z_-][\w-]*\(|[a-zA-Z_][\w-]*|--[\w-]+|[(),/*+-]/y;
     let pos = 0;
     while (pos < s.length) {
       re.lastIndex = pos;
@@ -224,13 +273,22 @@ export function literalProblems(prop: string, value: string): string[] {
 
 const STATUS_VAR = /^--color-(?:on-)?(?:danger|warning|success|info)(?:-[a-z0-9-]+)?$/;
 
-export function cssFindings(model: Model, file: string, text: string, component: string | undefined): Finding[] {
+export function cssFindings(
+  model: Model,
+  file: string,
+  text: string,
+  component: string | undefined,
+): Finding[] {
   const out: Finding[] = [];
   const { decls, atRules } = parseCss(text);
   const contract = component ? model.kit[component]?.kit : undefined;
   for (const a of atRules) {
     if (['@media', '@container', '@keyframes'].includes(a.name.toLowerCase())) {
-      out.push(finding('kit-literal', file, `${a.name}: adaptation lives in adapt, and v1 has no motion`, { line: a.line }));
+      out.push(
+        finding('kit-literal', file, `${a.name}: adaptation lives in adapt, and v1 has no motion`, {
+          line: a.line,
+        }),
+      );
     }
   }
   const defined = new Set(decls.filter((d) => d.prop.startsWith('--')).map((d) => d.prop));
@@ -243,8 +301,17 @@ export function cssFindings(model: Model, file: string, text: string, component:
     for (const problem of literalProblems(d.prop, d.value)) {
       out.push(finding('kit-literal', file, `${d.prop}: ${problem}`, { line: d.line }));
     }
-    if (d.prop === 'position' && /^(absolute|fixed)$/i.test(d.value) && contract && !contract.layer) {
-      out.push(finding('kit-position', file, `position: ${d.value} needs a contract with a layer`, { line: d.line }));
+    if (
+      d.prop === 'position' &&
+      /^(absolute|fixed)$/i.test(d.value) &&
+      contract &&
+      !contract.layer
+    ) {
+      out.push(
+        finding('kit-position', file, `position: ${d.value} needs a contract with a layer`, {
+          line: d.line,
+        }),
+      );
     }
     for (const m of d.value.matchAll(/var\(\s*(--[\w-]+)/g)) {
       const name = m[1] as string;
@@ -256,9 +323,14 @@ export function cssFindings(model: Model, file: string, text: string, component:
         !/destructive/i.test(d.selector)
       ) {
         out.push(
-          finding('status-role-scope', file, `${name} is a status role: Status, Banner, Toast and destructive variants only`, {
-            line: d.line,
-          }),
+          finding(
+            'status-role-scope',
+            file,
+            `${name} is a status role: Status, Banner, Toast and destructive variants only`,
+            {
+              line: d.line,
+            },
+          ),
         );
       }
     }
@@ -274,16 +346,25 @@ export function cssFindings(model: Model, file: string, text: string, component:
       } else {
         paths.add(path);
         if (!contract.tokens.includes(path)) {
-          out.push(finding('kit-tokens', file, `${path} is used but not listed in the contract's tokens`, { line: u.line }));
+          out.push(
+            finding('kit-tokens', file, `${path} is used but not listed in the contract's tokens`, {
+              line: u.line,
+            }),
+          );
         }
       }
     }
     contract.tokens.forEach((path, i) => {
       if (!paths.has(path)) {
         out.push(
-          finding('kit-tokens', model.kit[component]?.file ?? file, `${path} is listed but its stylesheet does not use it`, {
-            pointer: pointerOf(['tokens', i]),
-          }),
+          finding(
+            'kit-tokens',
+            model.kit[component]?.file ?? file,
+            `${path} is listed but its stylesheet does not use it`,
+            {
+              pointer: pointerOf(['tokens', i]),
+            },
+          ),
         );
       }
     });

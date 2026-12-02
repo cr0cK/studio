@@ -1,4 +1,4 @@
-import { type Finding, checkModel } from './index.js';
+import { checkModel, type Finding } from './index.js';
 
 const raw = import.meta.glob('../fixtures/notes/**/*.{json,md,tsx,css,svg}', {
   query: '?raw',
@@ -26,7 +26,11 @@ export function editJson(files: Record<string, string>, path: string, edit: (jso
 }
 
 /** A copy of a model with one text file changed. */
-export function editText(files: Record<string, string>, path: string, edit: (text: string) => string) {
+export function editText(
+  files: Record<string, string>,
+  path: string,
+  edit: (text: string) => string,
+) {
   return { ...files, [path]: edit(files[path] as string) };
 }
 

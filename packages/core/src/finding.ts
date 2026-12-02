@@ -44,7 +44,16 @@ export function finding(
 
 /** A stable key for deduplication. */
 export function findingKey(f: Finding): string {
-  return JSON.stringify([f.check, f.severity, f.file, f.pointer, f.line, f.page, f.state, f.message]);
+  return JSON.stringify([
+    f.check,
+    f.severity,
+    f.file,
+    f.pointer,
+    f.line,
+    f.page,
+    f.state,
+    f.message,
+  ]);
 }
 
 export function dedupeFindings(findings: readonly Finding[]): Finding[] {

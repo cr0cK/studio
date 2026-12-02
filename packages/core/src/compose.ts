@@ -1,5 +1,5 @@
 import { escapePointer } from './finding.js';
-import { FILES, type Model, type PageEntry, overlayRoots } from './model.js';
+import { FILES, type Model, overlayRoots, type PageEntry } from './model.js';
 import type { SizeClass } from './schema/common.js';
 import type { DataRecord, Kit, Page, State } from './schema/files.js';
 import type { Node, PropValue } from './schema/node.js';
@@ -64,7 +64,8 @@ function isVisible(when: Node['when'], env: Env): boolean {
     let actual: string | boolean | undefined;
     if (key.startsWith('@')) {
       const binding = parseBinding(env.state?.data[key.slice(1)]);
-      actual = binding === undefined ? undefined : binding.kind === 'set' ? binding.set : binding.kind;
+      actual =
+        binding === undefined ? undefined : binding.kind === 'set' ? binding.set : binding.kind;
     } else actual = env.state?.flags?.[key];
     if (actual === undefined) return false;
     const list = Array.isArray(expected) ? expected : [expected];
@@ -113,7 +114,7 @@ function expandData(node: Node, c: CNode, env: Env): void {
   const entity = def && model.entities?.[def.entity];
   if (!def || !entity) return;
   const records = recordsOf(model, page, state, bindName);
-  const viewOf = (name: unknown) => (name as keyof typeof entity.views | undefined);
+  const viewOf = (name: unknown) => name as keyof typeof entity.views | undefined;
   const draw = (viewName: unknown) => {
     const view = viewOf(viewName);
     const nodes = view && entity.views[view];
@@ -130,7 +131,8 @@ function expandData(node: Node, c: CNode, env: Env): void {
     if (records.length > 0) draw(node.props?.view);
     return;
   }
-  const openFlag = typeof node.props?.open === 'string' ? state.flags?.[node.props.open] : undefined;
+  const openFlag =
+    typeof node.props?.open === 'string' ? state.flags?.[node.props.open] : undefined;
   const open = typeof openFlag === 'string' ? records.find((r) => r.id === openFlag) : undefined;
   if (records.some((r) => r !== open)) draw(node.props?.view);
   if (open) draw(node.props?.openView);
@@ -164,7 +166,9 @@ function adapt(c: CNode, contract: Kit, sizeClass: SizeClass): void {
 function gatherSecondary(c: CNode, node: Node, env: Env): void {
   const written = node.children ?? [];
   const secondary = c.children.filter((child) => {
-    const source = written.find((w) => w.id !== undefined && w.id === child.id) ?? written[c.children.indexOf(child)];
+    const source =
+      written.find((w) => w.id !== undefined && w.id === child.id) ??
+      written[c.children.indexOf(child)];
     return source?.priority === 'secondary';
   });
   if (secondary.length === 0) return;
@@ -208,7 +212,11 @@ export function composeState(
   if (page && entry) {
     const archetype = model.archetypes[page.archetype]?.archetype;
     let dropped: string | undefined;
-    if (archetype?.adapt[sizeClass]?.panes === 1 && 'list' in archetype.slots && 'detail' in archetype.slots) {
+    if (
+      archetype?.adapt[sizeClass]?.panes === 1 &&
+      'list' in archetype.slots &&
+      'detail' in archetype.slots
+    ) {
       const selected = state && recordsOf(model, page, state, 'selected').length > 0;
       dropped = selected ? 'list' : 'detail';
     }
@@ -223,11 +231,14 @@ export function composeState(
   }
   const base: CNode[] = [];
   const place = (nodes: readonly Node[], zone: string) => {
-    nodes.forEach((n, i) => {
-      if (n.type === 'Slot') return void base.push(pageRoot);
+    for (const [i, n] of nodes.entries()) {
+      if (n.type === 'Slot') {
+        base.push(pageRoot);
+        continue;
+      }
       const e = expand(n, FILES.layout, `/zones/${escapePointer(zone)}/${i}`, env);
       if (e) base.push(e);
-    });
+    }
   };
   if (layout) for (const [zone, nodes] of Object.entries(layout.zones)) place(nodes, zone);
   else base.push(pageRoot);

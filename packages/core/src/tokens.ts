@@ -79,7 +79,11 @@ const colorValue = z
     c.components.forEach((v, i) => {
       const byte = Number.parseInt(c.hex.slice(1 + 2 * i, 3 + 2 * i), 16);
       if (Math.abs(v * 255 - byte) > 1) {
-        ctx.addIssue({ code: 'custom', path: ['components', i], message: 'components do not match hex' });
+        ctx.addIssue({
+          code: 'custom',
+          path: ['components', i],
+          message: 'components do not match hex',
+        });
       }
     });
   });
@@ -100,7 +104,10 @@ const leafSchemas: Record<string, z.ZodType> = {
   color: colorValue,
   dimension: dimensionValue,
   fontFamily: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
-  fontWeight: z.union([z.number().min(1).max(1000), z.enum(WEIGHT_KEYWORDS as [string, ...string[]])]),
+  fontWeight: z.union([
+    z.number().min(1).max(1000),
+    z.enum(WEIGHT_KEYWORDS as [string, ...string[]]),
+  ]),
   number: z.number(),
 };
 const TYPOGRAPHY_FIELDS: Record<string, string> = {
@@ -173,8 +180,9 @@ function validateValue(
         issues.push({ path: [...at, 'inset'], message: 'inset is a boolean' });
       }
     };
-    if (type === 'shadow' && Array.isArray(raw)) raw.forEach((s, i) => one(s, [...path, i]));
-    else one(raw, path);
+    if (type === 'shadow' && Array.isArray(raw)) {
+      for (const [i, s] of raw.entries()) one(s, [...path, i]);
+    } else one(raw, path);
     return;
   }
   leaf(type, raw, path);
@@ -235,7 +243,7 @@ export function flattenTokenFile(
           err([...path, key], `Unrecognized key: "${key}"`);
         }
       }
-      if (type === undefined) return err(path, 'a token has a $type, its own or its group\'s');
+      if (type === undefined) return err(path, "a token has a $type, its own or its group's");
       const t = type as TokenType;
       const allowed = ALLOWED_TYPES[name];
       if (!allowed.includes(t)) {
@@ -364,9 +372,11 @@ export function resolveTokens(flattened: Record<string, Flattened>): TokenSet {
     for (const path of raw.keys()) resolve(path);
     return done;
   };
-  const light = flattened['color.light.json'] ? resolveTheme('color.light.json') : new Map();
-  const dark = flattened['color.dark.json'] ? resolveTheme('color.dark.json') : new Map();
-  return { light, dark, findings };
+  return {
+    light: resolveTheme('color.light.json'),
+    dark: resolveTheme('color.dark.json'),
+    findings,
+  };
 }
 
 function setAt(root: unknown, path: (string | number)[], value: unknown): unknown {
@@ -429,7 +439,13 @@ export function cssVarPaths(tokens: Iterable<TokenEntry>): Map<string, string> {
   for (const e of tokens) {
     const dashed = e.path.replaceAll('.', '-');
     if (e.type === 'typography') {
-      for (const p of ['font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing']) {
+      for (const p of [
+        'font-family',
+        'font-size',
+        'font-weight',
+        'line-height',
+        'letter-spacing',
+      ]) {
         vars.set(`--${dashed}-${p}`, e.path);
       }
     } else vars.set(`--${dashed}`, e.path);

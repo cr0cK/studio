@@ -23,7 +23,8 @@ export function flattenIssues(
       const branches = issue.errors as Issue[][];
       // The branch that got furthest says the most about what is wrong.
       const best = [...branches].sort(
-        (a, b) => Math.max(0, ...b.map((i) => i.path.length)) - Math.max(0, ...a.map((i) => i.path.length)),
+        (a, b) =>
+          Math.max(0, ...b.map((i) => i.path.length)) - Math.max(0, ...a.map((i) => i.path.length)),
       )[0];
       if (best && best.length > 0 && best.some((i) => i.path.length > 0)) {
         out.push(...flattenIssues(best, path));
