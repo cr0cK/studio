@@ -80,8 +80,8 @@ async function describe(root: string) {
   const head = (await git(root, ['symbolic-ref', '--short', '-q', 'HEAD']))?.trim();
   const branch = head === undefined || head === '' ? null : head;
   const warnings: string[] = [];
-  if (branch === null) warnings.push('HEAD is detached: an iteration needs a branch.');
-  const dirty = await git(root, ['status', '--porcelain', '--', 'design']);
+  if (branch === null) warnings.push('HEAD is detached.');
+  const dirty = await git(root, ['status', '--porcelain', '--untracked-files=all', '--', 'design']);
   if (dirty !== undefined && dirty.trim() !== '') {
     warnings.push(
       'design/ has uncommitted changes: an iteration cannot start until they are committed or discarded.',

@@ -31,8 +31,10 @@ function readLines<T>(file: string): T[] {
   let text: string;
   try {
     text = readFileSync(file, 'utf8');
-  } catch {
-    return [];
+  } catch (error) {
+    // A log that exists and cannot be read must not restart the ids at 1.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
   }
   // A record cut short by a crash is ended, so the next one starts on its own line.
   if (text !== '' && !text.endsWith('\n')) appendFileSync(file, '\n');

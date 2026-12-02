@@ -56,7 +56,7 @@ export function Chat({ items, disabled }: { items: ChatItem[]; disabled: boolean
     if (message === '' || sending) return;
     setSending(true);
     // The draft stays when the studio refuses the message.
-    void post('/api/chat', { text: message }).then((ok) => {
+    void post('/api/chat', { text }).then((ok) => {
       setSending(false);
       if (ok) setText((now) => (now === text ? '' : now));
     });
