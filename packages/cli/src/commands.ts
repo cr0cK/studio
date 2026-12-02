@@ -4,22 +4,36 @@ import {
   checkModel,
   type Finding,
   hasErrors,
+  impactOf,
+  impactOfFiles,
   initFiles,
   loadModel,
+  type Model,
+  type PageEntry,
   renderFixtureFile,
   renderIA,
+  stageAtLeast,
   withoutDerivedSets,
 } from '@studio/core';
+import * as realCritic from '@studio/critic';
 import {
+  changedFiles,
   findDesignRoot,
   inGitRepository,
   readDesignFiles,
+  readFonts,
+  readHeadFiles,
   readSeedFiles,
   writeFileReplacing,
 } from './design-dir.js';
 
+/** The critic's entry points, injectable so a test need not start Chromium. */
+export type Critic = Pick<typeof realCritic, 'runRenderChecks' | 'renderPictures'>;
+
 export interface Io {
   cwd: string;
+  /** Renders and render checks; the real critic by default. */
+  critic?: Critic;
   /** Where the seed catalog is read from; the one of `packages/core/seed/` by default. */
   seedDir?: string;
   stdout: (text: string) => void;
@@ -61,27 +75,201 @@ function summary(findings: readonly Finding[]): string {
   return `${errors} error${errors === 1 ? '' : 's'}, ${warnings} warning${warnings === 1 ? '' : 's'}\n`;
 }
 
-/** `studio check [<page>...] [--json]`: the model checks, without rendering. */
-export function runCheck(args: string[], io: Io): number {
+const RENDER_SKIPPED = realCritic.RENDER_CHECK_IDS;
+
+/** The pages the render checks draw at a stage (FND §4.4), and whether the layout's page is drawn. */
+function renderTargets(model: Model, only?: string[]): { pages: PageEntry[]; layout: boolean } {
+  const stage = model.studio?.stage ?? 'pages';
+  let pages: PageEntry[] = [];
+  if (stage === 'pages') pages = model.pages;
+  else if (stageAtLeast(stage, 'direction')) pages = model.pages.filter((p) => p.page.sample === true);
+  if (only) pages = pages.filter((p) => only.includes(p.id));
+  return { pages, layout: stage === 'layout' };
+}
+
+/** The pages `--changed` checks: those the changed files reach, read on the right model. */
+function changedPages(root: string, model: Model): string[] | undefined {
+  const changes = changedFiles(root);
+  if (!changes) return undefined; // no HEAD: every file counts as changed
+  const ids = new Set(impactOfFiles(model, changes.present));
+  if (changes.removed.length > 0) {
+    const head = loadModel(readHeadFiles(root)).model;
+    for (const id of impactOfFiles(head, changes.removed)) ids.add(id);
+  }
+  const existing = new Set(model.pages.map((p) => p.id));
+  return [...ids].filter((id) => existing.has(id)).sort();
+}
+
+/** `studio check [<page>...] [--changed] [--quick] [--json]` (FND §4). */
+export async function runCheck(args: string[], io: Io): Promise<number> {
   const pages: string[] = [];
   let json = false;
+  let changed = false;
+  let quick = false;
   for (const arg of args) {
     if (arg === '--json') json = true;
+    else if (arg === '--changed') changed = true;
+    else if (arg === '--quick') quick = true;
     else if (arg.startsWith('-')) return cannotRun(io, `unknown option ${arg}`);
     else pages.push(arg);
   }
   const where = locate(io);
   if ('error' in where) return cannotRun(io, where.error);
-  const result = checkModel(readDesignFiles(where.root), {
-    pages: pages.length > 0 ? pages : undefined,
-  });
-  if (result.fatal) return cannotRun(io, result.fatal.message);
-  if (json) io.stdout(`${JSON.stringify(result.findings, null, 2)}\n`);
-  else {
-    for (const f of result.findings) io.stdout(`${formatFinding(f)}\n`);
-    io.stdout(summary(result.findings));
+  const files = readDesignFiles(where.root);
+  let selected: string[] | undefined = pages.length > 0 ? pages : undefined;
+  if (changed) {
+    const loaded = loadModel(files);
+    if (loaded.fatal) return cannotRun(io, loaded.fatal.message);
+    const impacted = changedPages(where.root, loaded.model);
+    if (impacted) selected = selected ? impacted.filter((id) => selected?.includes(id)) : impacted;
   }
-  return hasErrors(result.findings) ? EXIT.errors : EXIT.ok;
+  const result = checkModel(files, { pages: selected });
+  if (result.fatal) return cannotRun(io, result.fatal.message);
+  const findings = [...result.findings];
+  const model = result.model as Model;
+  const targets = renderTargets(model, selected);
+  if (targets.pages.length > 0 || targets.layout) {
+    const failed = Object.values(model.failed).flat();
+    if (failed.length > 0) {
+      // A file that failed its schema cannot be drawn: say which checks that skips.
+      for (const id of RENDER_SKIPPED) {
+        findings.push({
+          check: id,
+          severity: 'warning',
+          file: failed[0] as string,
+          message: `skipped: ${failed.join(', ')} failed its schema`,
+        });
+      }
+    } else {
+      try {
+        findings.push(
+          ...(await (io.critic ?? realCritic).runRenderChecks({
+            model,
+            files,
+            fonts: readFonts(where.root),
+            pages: targets.pages,
+            layout: targets.layout,
+            withLayout: stageAtLeast(model.studio?.stage ?? 'pages', 'layout'),
+            quick,
+          })),
+        );
+      } catch (error) {
+        if (error instanceof realCritic.BrowserUnavailable) return cannotRun(io, error.message);
+        throw error;
+      }
+    }
+  }
+  if (json) io.stdout(`${JSON.stringify(findings, null, 2)}\n`);
+  else {
+    for (const f of findings) io.stdout(`${formatFinding(f)}\n`);
+    io.stdout(summary(findings));
+  }
+  return hasErrors(findings) ? EXIT.errors : EXIT.ok;
+}
+
+/** `studio render <page>[#<STATE>] [--viewport <id>] [--theme light|dark] [--out <dir>]`, or `--all`. */
+export async function runRender(args: string[], io: Io): Promise<number> {
+  let target: string | undefined;
+  let all = false;
+  let viewport: string | undefined;
+  let theme: 'light' | 'dark' | undefined;
+  let out: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    const value = () => args[++i];
+    if (arg === '--all') all = true;
+    else if (arg === '--viewport') viewport = value();
+    else if (arg === '--theme') {
+      const t = value();
+      if (t !== 'light' && t !== 'dark') return cannotRun(io, '--theme is light or dark');
+      theme = t;
+    } else if (arg === '--out') out = value();
+    else if (arg.startsWith('-')) return cannotRun(io, `unknown option ${arg}`);
+    else if (target === undefined) target = arg;
+    else return cannotRun(io, `unexpected argument ${arg}`);
+  }
+  if (all === (target !== undefined)) {
+    return cannotRun(io, 'render takes a page (<page>[#<STATE>]) or --all');
+  }
+  if (all && (viewport !== undefined || theme !== undefined)) {
+    return cannotRun(io, '--all draws every viewport and theme');
+  }
+  if ((args.includes('--viewport') && viewport === undefined) || (args.includes('--out') && out === undefined)) {
+    return cannotRun(io, 'an option is missing its value');
+  }
+  const where = locate(io);
+  if ('error' in where) return cannotRun(io, where.error);
+  const files = readDesignFiles(where.root);
+  const { model, findings, fatal } = loadModel(files);
+  if (fatal) return cannotRun(io, fatal.message);
+  if (hasErrors(findings)) {
+    for (const f of findings) io.stdout(`${formatFinding(f)}\n`);
+    io.stderr('studio: the model does not load; fix it before rendering\n');
+    return EXIT.errors;
+  }
+  let targets: { page: PageEntry; stateIndex?: number }[];
+  if (all) targets = model.pages.map((page) => ({ page }));
+  else {
+    const [pageId, stateId] = (target as string).split('#') as [string, string | undefined];
+    const page = model.pages.find((p) => p.id === pageId);
+    if (!page) return cannotRun(io, `no such page: ${pageId}`);
+    if (stateId === undefined) targets = [{ page }];
+    else {
+      const stateIndex = page.page.states.findIndex((s) => s.id === stateId);
+      if (stateIndex < 0) return cannotRun(io, `no state ${stateId} in page ${pageId}`);
+      targets = [{ page, stateIndex }];
+    }
+  }
+  if (viewport !== undefined && !['375', '768', '1280', ...Object.keys(model.studio?.viewports ?? {})].includes(viewport)) {
+    return cannotRun(io, `no such viewport: ${viewport}`);
+  }
+  const outDir = resolve(io.cwd, out ?? join(where.root, 'design', '.render'));
+  try {
+    const result = await (io.critic ?? realCritic).renderPictures({
+      model,
+      files,
+      fonts: readFonts(where.root),
+      targets,
+      viewport,
+      theme,
+      outDir,
+      withLayout: stageAtLeast(model.studio?.stage ?? 'pages', 'layout'),
+      contactSheet: all,
+    });
+    for (const f of result.findings) io.stdout(`${formatFinding(f)}\n`);
+    io.stdout(`wrote ${result.written.length} files to ${relative(io.cwd, outDir) || '.'}\n`);
+    return hasErrors(result.findings) ? EXIT.errors : EXIT.ok;
+  } catch (error) {
+    if (error instanceof realCritic.BrowserUnavailable) return cannotRun(io, error.message);
+    throw error;
+  }
+}
+
+/** `studio impact <target> [--json]`: the pages that use a target (FND §5). */
+export function runImpact(args: string[], io: Io): number {
+  let json = false;
+  const targets: string[] = [];
+  for (const arg of args) {
+    if (arg === '--json') json = true;
+    else if (arg.startsWith('-')) return cannotRun(io, `unknown option ${arg}`);
+    else targets.push(arg);
+  }
+  if (targets.length !== 1) return cannotRun(io, 'impact takes one target');
+  const where = locate(io);
+  if ('error' in where) return cannotRun(io, where.error);
+  const { model, fatal } = loadModel(readDesignFiles(where.root));
+  if (fatal) return cannotRun(io, fatal.message);
+  const result = impactOf(model, targets[0] as string);
+  if (result.kinds.length === 0) {
+    return cannotRun(io, `unknown target ${targets[0]}: not a component, token, entity, archetype, pattern, layout or file of design/`);
+  }
+  io.stdout(json ? `${JSON.stringify(result.pages)}\n` : result.pages.map((p) => `${p}\n`).join(''));
+  return EXIT.ok;
+}
+
+/** `studio up` arrives with LIV (FND §5). */
+export function runUp(io: Io): number {
+  return cannotRun(io, 'studio up arrives with LIV');
 }
 
 /** `studio ia`: rewrites `design/IA.md` from the model. */

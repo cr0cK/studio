@@ -1,1 +1,10 @@
-export { Preview } from './Preview';
+export { renderDocument, sizeClassOf } from './document.js';
+export { nodeName } from './names.js';
+export type {
+  KitImpl,
+  KitMap,
+  KitProps,
+  RenderFailure,
+  RenderInput,
+  RenderOutput,
+} from './types.js';

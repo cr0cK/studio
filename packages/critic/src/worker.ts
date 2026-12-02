@@ -1,0 +1,71 @@
+import { type Model, type PageEntry, layoutPage, loadModel, withStressSet } from '@studio/core';
+import { renderDocument, type KitMap } from '@studio/renderer-web';
+import { loadKit } from './bundle.js';
+import type { WorkerRequest, WorkerResponse } from './protocol.js';
+
+/**
+ * The render worker (FND §3): a Node child process that bundles the kit's code, runs it, and draws
+ * the pages. It speaks to its parent over IPC and exits when the channel closes.
+ */
+let model: Model | undefined;
+let kit: KitMap = {};
+let fonts: Record<string, string> = {};
+const stress = new Map<string, Model>();
+
+const send = (message: WorkerResponse) => process.send?.(message);
+
+async function handle(message: WorkerRequest): Promise<void> {
+  if (message.type === 'init') {
+    const loaded = loadModel(message.files);
+    model = loaded.model;
+    fonts = message.fonts;
+    stress.clear();
+    kit = await loadKit(message.files, Object.keys(loaded.model.kit));
+    send({
+      type: 'ready',
+      buildErrors: Object.fromEntries(
+        Object.entries(kit).flatMap(([n, k]) => ('error' in k ? [[n, k.error]] : [])),
+      ),
+    });
+    return;
+  }
+  if (!model) throw new Error('the worker is not initialised');
+  let view = model;
+  if (message.fixture) {
+    let stressed = stress.get(message.fixture);
+    if (!stressed) {
+      stressed = withStressSet(model, message.fixture);
+      stress.set(message.fixture, stressed);
+    }
+    view = stressed;
+  }
+  let entry: PageEntry | undefined =
+    message.pageId === '@layout' ? layoutPage(view) : view.pages.find((p) => p.id === message.pageId);
+  if (!entry) throw new Error(`no such page: ${message.pageId}`);
+  const hrefs = message.hrefs;
+  const out = renderDocument({
+    model: view,
+    page: entry,
+    stateIndex: message.stateIndex,
+    viewport: message.viewport,
+    theme: message.theme,
+    kit,
+    fonts,
+    withLayout: message.withLayout,
+    ...(message.frame ? { frame: true } : {}),
+    href: (stateId) => hrefs[stateId],
+  });
+  send({ type: 'rendered', id: message.id, ...out });
+}
+
+process.on('message', (message: WorkerRequest) => {
+  handle(message).catch((error: unknown) =>
+    send({
+      type: 'error',
+      id: 'id' in message ? message.id : 0,
+      message: (error as Error).message ?? String(error),
+    }),
+  );
+});
+// The parent going away ends the worker.
+process.on('disconnect', () => process.exit(0));

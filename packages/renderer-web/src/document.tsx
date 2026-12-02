@@ -1,0 +1,212 @@
+import {
+  type CNode,
+  type ComposedState,
+  composeState,
+  type PageEntry,
+  type SizeClass,
+  walkComposed,
+} from '@studio/core';
+import { createElement, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { fontFaceCss, shellCss, tokenCss } from './css.js';
+import { aloneProps, type Ctx, drawNode, KitNodeForCheck } from './draw.js';
+import { nodeName } from './names.js';
+import type { RenderFailure, RenderInput, RenderOutput } from './types.js';
+
+export function sizeClassOf(width: number): SizeClass {
+  return width < 600 ? 'compact' : width < 840 ? 'medium' : 'expanded';
+}
+
+const escapeHtml = (s: string) =>
+  s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+
+const ZONE_TAG: Record<string, string> = { header: 'header', footer: 'footer', aside: 'aside' };
+
+/** Replaces each empty `data-icon` span with the SVG of `design/icons/<name>.svg` (FND-P2-O1). */
+function fillIcons(html: string, files: Record<string, string>): string {
+  return html.replace(
+    /<span\b([^>]*?\bdata-icon="([^"]*)"[^>]*)><\/span>/g,
+    (whole, attrs: string, name: string) => {
+      const svg = files[`design/icons/${name}.svg`];
+      if (!svg) return whole;
+      const inner = svg
+        .replace(/<\?xml[^>]*\?>/g, '')
+        .trim()
+        .replace(/^<svg\b/, '<svg aria-hidden="true" focusable="false"');
+      return `<span ${attrs.trim()}>${inner}</span>`;
+    },
+  );
+}
+
+/** Every kit node of a composed state, once per instance. */
+function kitNodes(model: RenderInput['model'], composed: ComposedState): CNode[] {
+  const out: CNode[] = [];
+  const visit = (c: CNode) => {
+    if (model.kit[c.type]) out.push(c);
+  };
+  walkComposed(composed.base, visit);
+  for (const o of composed.overlays) walkComposed([o.root], visit);
+  return out;
+}
+
+/** Draws one state of a page at a viewport and theme as a static HTML document (FND §3). */
+export function renderDocument(input: RenderInput): RenderOutput {
+  const { model, page: entry, viewport, theme } = input;
+  const sizeClass = sizeClassOf(viewport.width);
+  const composed = composeState(model, entry, input.stateIndex, sizeClass, input.withLayout, {
+    perRecord: true,
+  });
+  const state = entry.page.states[input.stateIndex];
+  const stateId = state?.id ?? '';
+  const failures: RenderFailure[] = [];
+  const origins = new Map<string, { file: string; pointer: string }>();
+  const ctx: Ctx = {
+    model,
+    page: entry,
+    stateId,
+    sizeClass,
+    kit: input.kit,
+    broken: new Map(),
+    origins,
+    href: input.href ?? (() => undefined),
+    depth: 2,
+  };
+
+  // Each kit component used by the state is rendered alone first.
+  const nodes = kitNodes(model, composed);
+  const checked = new Set<string>();
+  for (const c of nodes) {
+    const impl = input.kit[c.type];
+    if (ctx.broken.has(c.type)) continue;
+    let message: string | undefined;
+    if (!impl) message = 'no implementation was built';
+    else if ('error' in impl) message = impl.error;
+    else {
+      const key = JSON.stringify([c.type, c.variant, c.state, c.props]);
+      if (checked.has(key)) continue;
+      checked.add(key);
+      try {
+        renderToStaticMarkup(
+          createElement(KitNodeForCheck, { impl, props: aloneProps(c, ctx), attrs: {}, action: undefined }),
+        );
+      } catch (error) {
+        message = `threw while rendering: ${(error as Error).message}`;
+      }
+    }
+    if (message !== undefined) {
+      ctx.broken.set(c.type, message);
+      failures.push({ component: c.type, message });
+    }
+  }
+
+  const layers = composed.overlays.map((overlay, i) => {
+    const layer = overlay.layer ?? 'modal';
+    const def = model.layers?.layers.find((l) => l.name === layer);
+    const content = drawNode(overlay.root, { ...ctx, depth: 3 });
+    const attrs: Record<string, string> = {};
+    if (layer === 'modal' && !/role="dialog"/.test(renderToStaticMarkup(createElement('div', null, content)))) {
+      attrs.role = 'dialog';
+      attrs['aria-modal'] = 'true';
+      attrs['aria-label'] = state?.label ?? stateId;
+    }
+    return createElement(
+      'div',
+      { key: i, className: 'studio-layer', 'data-studio-layer': layer },
+      def?.scrim ? createElement('div', { className: 'studio-scrim studio-layer__scrim', 'aria-hidden': 'true' }) : null,
+      createElement('div', { className: 'studio-layer__body', ...attrs }, content),
+    );
+  });
+
+  const body = (): ReactNode => {
+    const zones = composed.zones;
+    const shell: ReactNode =
+      zones.length > 0
+        ? createElement(
+            'div',
+            { className: 'studio-shell', 'data-studio-nav': model.layout?.adapt[sizeClass] },
+            zones.map((zone) =>
+              createElement(
+                zone.hasSlot ? 'main' : (ZONE_TAG[zone.name] ?? 'div'),
+                {
+                  key: zone.name,
+                  className: `studio-zone${zone.hasSlot ? ' studio-zone--main' : ''}`,
+                  'data-studio-zone': zone.name,
+                },
+                zone.nodes.map((n, i) => createElement('div', { key: i, style: { display: 'contents' } }, drawNode(n, ctx))),
+              ),
+            ),
+          )
+        : createElement(
+            'main',
+            { className: 'studio-zone studio-zone--main' },
+            composed.base.map((n, i) => createElement('div', { key: i, style: { display: 'contents' } }, drawNode(n, ctx))),
+          );
+    return createElement(
+      'div',
+      {
+        className: 'studio-screen',
+        'data-studio-page': entry.id,
+        'data-studio-state': stateId,
+        style: { minHeight: `${viewport.height}px` },
+      },
+      shell,
+      layers,
+    );
+  };
+
+  let markup: string;
+  try {
+    markup = renderToStaticMarkup(body() as never);
+  } catch (error) {
+    // The page cannot be drawn whole: draw each instance alone, and say why.
+    failures.push({ message: `the page failed to render: ${(error as Error).message}` });
+    const pieces = nodes.map((c, i) => {
+      const alone = new Map(ctx.broken);
+      try {
+        const impl = input.kit[c.type];
+        if (!impl || 'error' in impl) throw new Error('not built');
+        return createElement(
+          'div',
+          { key: i },
+          createElement(KitNodeForCheck, {
+            impl,
+            props: aloneProps(c, { ...ctx, broken: alone }),
+            attrs: { 'data-studio-node': nodeName(c.origin, c.id), 'data-studio-component': c.type },
+            action: undefined,
+          }),
+        );
+      } catch {
+        return createElement('div', { key: i, className: 'studio-error-box' }, `${c.type}: failed`);
+      }
+    });
+    markup = renderToStaticMarkup(
+      createElement('div', { className: 'studio-screen', style: { minHeight: `${viewport.height}px` } }, createElement('main', null, pieces)),
+    );
+  }
+
+  const used = new Set<string>();
+  for (const c of nodes) used.add(c.type);
+  const kitCss = [...used]
+    .sort()
+    .map((name) => input.model.files[`design/kit/web/${name}.css`] ?? '')
+    .join('\n');
+  const css = [
+    tokenCss(model, theme),
+    `:root { --studio-min-target-px: ${model.studio?.minTarget ?? 44}px; }`,
+    fontFaceCss(model, input.fonts ?? {}),
+    shellCss(model, sizeClass),
+    kitCss,
+  ]
+    .join('\n')
+    .replaceAll('</style', '<\\/style');
+
+  let screen = fillIcons(markup, model.files);
+  const framed = input.frame === true && sizeClass === 'compact';
+  if (framed) {
+    screen = `<div class="studio-device-page"><div class="studio-device" style="width:${viewport.width}px">${screen}</div></div>`;
+  }
+  const html = `<!doctype html>\n<html lang="${escapeHtml(model.studio?.locale ?? 'en')}" data-studio-theme="${theme}">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${escapeHtml(stateId)}</title>\n<style>\n${css}\n</style>\n</head>\n<body>\n${screen}\n</body>\n</html>\n`;
+  return { html, failures, origins: Object.fromEntries(origins) };
+}
+
+export type { PageEntry };

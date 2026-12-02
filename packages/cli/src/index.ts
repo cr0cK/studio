@@ -1,6 +1,15 @@
-import { type Io, runCheck, runFixtures, runIa, runInit } from './commands.js';
+import {
+  type Io,
+  runCheck,
+  runFixtures,
+  runIa,
+  runImpact,
+  runInit,
+  runRender,
+  runUp,
+} from './commands.js';
 
-export type { Io } from './commands.js';
+export type { Critic, Io } from './commands.js';
 export { EXIT, formatFinding } from './commands.js';
 
 export const HELP = `studio <command>
@@ -8,12 +17,17 @@ export const HELP = `studio <command>
 Commands:
   init                         Write design/ from the seed catalog, at stage ia
   fixtures                     Rewrite the derived fixture sets of every entity
-  check [<page>...] [--json]   Run the model checks of design/ (no rendering yet)
+  check [<page>...] [--changed] [--quick] [--json]
+                               Run the model checks and the render checks of design/
+  render <page>[#<STATE>] [--viewport <id>] [--theme light|dark] [--out <dir>]
+  render --all [--out <dir>]   Write the pictures of the states (and a contact sheet)
+  impact <target> [--json]     The pages that use a component, token, entity, archetype,
+                               pattern, the layout, or a file of design/
   ia                           Rewrite design/IA.md from the model
 `;
 
 /** Runs a studio command and returns its exit code. */
-export function main(argv: string[], io: Io): number {
+export async function main(argv: string[], io: Io): Promise<number> {
   const [command, ...args] = argv;
   switch (command) {
     case 'init':
@@ -22,6 +36,12 @@ export function main(argv: string[], io: Io): number {
       return runFixtures(args, io);
     case 'check':
       return runCheck(args, io);
+    case 'render':
+      return runRender(args, io);
+    case 'impact':
+      return runImpact(args, io);
+    case 'up':
+      return runUp(io);
     case 'ia':
       return runIa(args, io);
     default:

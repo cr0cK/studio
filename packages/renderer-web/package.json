@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "React preview of the design model.",
+  "description": "The web renderer: draws a page state of the design model as static HTML.",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

@@ -139,3 +139,78 @@ export function readSeedFiles(dir: string = SEED_DIR): Record<string, string> {
   walk(dir);
   return files;
 }
+
+/** The font files of `design/fonts/` as base64, by path under it (the renderer inlines them). */
+export function readFonts(root: string): Record<string, string> {
+  const fonts: Record<string, string> = {};
+  const base = join(root, 'design', 'fonts');
+  const walk = (dir: string) => {
+    let entries: import('node:fs').Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) {
+        fonts[relative(base, full).split(sep).join('/')] = readFileSync(full).toString('base64');
+      }
+    }
+  };
+  walk(base);
+  return fonts;
+}
+
+export interface Changes {
+  /** Files that exist now and differ from `HEAD` (added, modified, renamed to, untracked). */
+  present: string[];
+  /** Files `HEAD` has and the work tree no longer does (deleted, renamed from). */
+  removed: string[];
+}
+
+const git = (cwd: string, args: string[]): string =>
+  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+
+/** The files under `design/` that differ from `HEAD`; undefined when there is no `HEAD`. */
+export function changedFiles(root: string): Changes | undefined {
+  try {
+    git(root, ['rev-parse', '--verify', '-q', 'HEAD^{commit}']);
+  } catch {
+    return undefined;
+  }
+  const prefix = git(root, ['rev-parse', '--show-prefix']).replace(/\n$/, '');
+  const out = git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', 'design']);
+  const records = out.split('\0');
+  const present: string[] = [];
+  const removed: string[] = [];
+  const local = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : path);
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i] as string;
+    if (record.length < 4) continue;
+    const status = record.slice(0, 2);
+    const path = local(record.slice(3));
+    if (/[RC]/.test(status)) {
+      present.push(path);
+      const old = records[++i];
+      if (old !== undefined && status.includes('R')) removed.push(local(old));
+    } else if (status.includes('D')) removed.push(path);
+    else present.push(path);
+  }
+  return { present, removed };
+}
+
+/** The files of `design/` as `HEAD` holds them, in the shape of `readDesignFiles`. */
+export function readHeadFiles(root: string): Record<string, string> {
+  const prefix = git(root, ['rev-parse', '--show-prefix']).replace(/\n$/, '');
+  const names = git(root, ['ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', 'design'])
+    .split('\0')
+    .filter(Boolean);
+  const files: Record<string, string> = {};
+  for (const name of names) {
+    const path = name.startsWith(prefix) ? name.slice(prefix.length) : name;
+    files[path] = TEXT.test(path) ? git(root, ['show', `HEAD:${prefix}${path}`]) : '';
+  }
+  return files;
+}
