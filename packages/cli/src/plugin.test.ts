@@ -101,6 +101,6 @@ describe('the studio plugin (FND §8)', () => {
     expect(rules).toContain('Bash(studio:*)');
     for (const r of rules) expect(r, r).not.toMatch(/^Bash\((git|cp|mkdir|ls|cat|sh|bash)(:|\))/);
     for (const r of rules.filter((x) => x?.startsWith('Bash(git ')))
-      expect(r, r).toMatch(/^Bash\(git (status|add design|commit|log):\*\)$/);
+      expect(r, r).toMatch(/^Bash\(git (add design|commit):\*\)$/);
   });
 });
