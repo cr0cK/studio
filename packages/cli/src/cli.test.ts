@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { findingSchema } from '@studio/core';
 import { afterEach, describe, expect, test } from 'vitest';
 import { readSeedFiles } from './design-dir.js';
-import { HELP, main } from './index.js';
+import { type Critic, HELP, main } from './index.js';
 
 const FIXTURE = fileURLToPath(new URL('../../core/fixtures/notes/design', import.meta.url));
 const made: string[] = [];
@@ -60,11 +60,18 @@ afterEach(() => {
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function run(cwd: string, ...argv: string[]) {
+/** A critic that draws nothing: the commands are tested here, Chromium in the critic's tests. */
+const NO_BROWSER: Critic = {
+  runRenderChecks: async () => [],
+  renderPictures: async () => ({ written: [], findings: [] }),
+};
+
+async function run(cwd: string, ...argv: string[]) {
   let out = '';
   let err = '';
-  const code = main(argv, {
+  const code = await main(argv, {
     cwd,
+    critic: NO_BROWSER,
     stdout: (t) => {
       out += t;
     },
@@ -86,37 +93,37 @@ const edit = (dir: string, path: string, fn: (json: Json) => void) => {
 };
 
 describe('studio check', () => {
-  test('exits 0 on a clean model', () => {
-    const { code, out } = run(project(), 'check');
+  test('exits 0 on a clean model', async () => {
+    const { code, out } = await run(project(), 'check');
     expect(code).toBe(0);
     expect(out).toBe('no findings\n');
   });
 
-  test('exits 1 on an error, and says where', () => {
+  test('exits 1 on an error, and says where', async () => {
     const dir = project();
     edit(dir, 'design/pages/notes/note-edit.json', (j) => {
       j.tree.actions[0].variant.kind = 'secondary';
     });
-    const { code, out } = run(dir, 'check');
+    const { code, out } = await run(dir, 'check');
     expect(code).toBe(1);
     expect(out).toContain('primary-action');
     expect(out).toContain('design/pages/notes/note-edit.json#/states/0');
     expect(out).toMatch(/1 error|\d+ errors/);
   });
 
-  test('a warning alone does not fail the run', () => {
+  test('a warning alone does not fail the run', async () => {
     const dir = project();
     writeFileSync(join(dir, 'design/layers.json'), '{ nope');
-    const { code } = run(dir, 'check');
+    const { code } = await run(dir, 'check');
     expect(code).toBe(1); // the malformed file itself is an error
     // A skipped check is a warning: it never raises the code by itself.
-    const warnings = run(dir, 'check', '--json').out;
+    const warnings = (await run(dir, 'check', '--json')).out;
     expect(JSON.parse(warnings).some((f: { severity: string }) => f.severity === 'warning')).toBe(
       true,
     );
   });
 
-  test('--json prints one array that parses against the finding schema', () => {
+  test('--json prints one array that parses against the finding schema', async () => {
     const dir = project();
     edit(dir, 'design/tokens/color.light.json', (j) => {
       j.color['on-primary'].$value = {
@@ -125,7 +132,7 @@ describe('studio check', () => {
         hex: '#3b82f6',
       };
     });
-    const { code, out } = run(dir, 'check', '--json');
+    const { code, out } = await run(dir, 'check', '--json');
     expect(code).toBe(1);
     const findings = JSON.parse(out) as unknown[];
     expect(Array.isArray(findings)).toBe(true);
@@ -140,13 +147,13 @@ describe('studio check', () => {
     );
   });
 
-  test('--json prints an empty array for a clean model', () => {
-    const { code, out } = run(project(), 'check', '--json');
+  test('--json prints an empty array for a clean model', async () => {
+    const { code, out } = await run(project(), 'check', '--json');
     expect(code).toBe(0);
     expect(JSON.parse(out)).toEqual([]);
   });
 
-  test('malformed JSON gives its line', () => {
+  test('malformed JSON gives its line', async () => {
     const dir = project();
     const file = join(dir, 'design/entities.json');
     writeFileSync(file, readFileSync(file, 'utf8').replace('"icon": "folder",', '"icon": ,'));
@@ -154,49 +161,49 @@ describe('studio check', () => {
       readFileSync(file, 'utf8')
         .split('\n')
         .findIndex((l) => l.includes('"icon": ,')) + 1;
-    const { code, out } = run(dir, 'check', '--json');
+    const { code, out } = await run(dir, 'check', '--json');
     expect(code).toBe(1);
     expect(JSON.parse(out)).toContainEqual(
       expect.objectContaining({ check: 'schema', file: 'design/entities.json', line }),
     );
   });
 
-  test('finds design/ in a parent directory', () => {
+  test('finds design/ in a parent directory', async () => {
     const dir = project();
     mkdirSync(join(dir, 'app/src'), { recursive: true });
-    expect(run(join(dir, 'app/src'), 'check').code).toBe(0);
+    expect((await run(join(dir, 'app/src'), 'check')).code).toBe(0);
   });
 
-  test('checks only the pages it is given', () => {
+  test('checks only the pages it is given', async () => {
     const dir = project();
     edit(dir, 'design/pages/notes/note-edit.json', (j) => {
       j.tree.actions[0].variant.kind = 'secondary';
     });
-    expect(run(dir, 'check', 'notes-list').code).toBe(0);
-    expect(run(dir, 'check', 'note-edit').code).toBe(1);
-    const unknown = run(dir, 'check', 'nope');
+    expect((await run(dir, 'check', 'notes-list')).code).toBe(0);
+    expect((await run(dir, 'check', 'note-edit')).code).toBe(1);
+    const unknown = await run(dir, 'check', 'nope');
     expect(unknown.code).toBe(2);
     expect(unknown.err).toContain('no such page: nope');
   });
 
-  test('exits 2 when it could not run', () => {
+  test('exits 2 when it could not run', async () => {
     const noDesign = mkdtempSync(join(tmpdir(), 'studio-cli-'));
     made.push(noDesign);
-    const a = run(noDesign, 'check');
+    const a = await run(noDesign, 'check');
     expect(a.code).toBe(2);
     expect(a.err).toContain('no design/ found; run studio init');
-    const b = run(project(false), 'check');
+    const b = await run(project(false), 'check');
     expect(b.code).toBe(2);
     expect(b.err).toContain('not a git repository');
-    expect(run(project(), 'check', '--changed').code).toBe(2);
+    expect((await run(project(), 'check', '--bogus')).code).toBe(2);
   });
 
-  test('exits 2 on an unsupported model, naming the version it needs', () => {
+  test('exits 2 on an unsupported model, naming the version it needs', async () => {
     const dir = project();
     edit(dir, 'design/studio.json', (j) => {
       j.model = 2;
     });
-    const { code, err, out } = run(dir, 'check', '--json');
+    const { code, err, out } = await run(dir, 'check', '--json');
     expect(code).toBe(2);
     expect(err).toContain('model 1');
     expect(out).toBe('');
@@ -204,9 +211,9 @@ describe('studio check', () => {
 });
 
 describe('studio ia', () => {
-  test('writes design/IA.md, the same twice', () => {
+  test('writes design/IA.md, the same twice', async () => {
     const dir = project();
-    const first = run(dir, 'ia');
+    const first = await run(dir, 'ia');
     expect(first.code).toBe(0);
     const ia = readFileSync(join(dir, 'design/IA.md'), 'utf8');
     expect(ia).toContain('### note');
@@ -215,78 +222,78 @@ describe('studio ia', () => {
       '| notes/notes-list | `/notes` | list-detail | notes: note[], selected: note (local) |',
     );
     expect(ia).toContain('| Notes | note | NOTES-LIST |');
-    expect(run(dir, 'ia').code).toBe(0);
+    expect((await run(dir, 'ia')).code).toBe(0);
     expect(readFileSync(join(dir, 'design/IA.md'), 'utf8')).toBe(ia);
-    expect(run(dir, 'check').code).toBe(0);
+    expect((await run(dir, 'check')).code).toBe(0);
   });
 
-  test('replaces a symbolic link at design/IA.md instead of following it', () => {
+  test('replaces a symbolic link at design/IA.md instead of following it', async () => {
     const dir = project();
     const outside = join(dir, 'outside.txt');
     writeFileSync(outside, 'keep');
     symlinkSync(outside, join(dir, 'design/IA.md'));
-    expect(run(dir, 'ia').code).toBe(0);
+    expect((await run(dir, 'ia')).code).toBe(0);
     expect(readFileSync(outside, 'utf8')).toBe('keep');
     expect(readFileSync(join(dir, 'design/IA.md'), 'utf8')).toContain('# Information architecture');
     expect(lstatSync(join(dir, 'design/IA.md')).isSymbolicLink()).toBe(false);
   });
 
-  test('keeps the mode of a regular IA.md despite the umask, gives a link the default', () => {
+  test('keeps the mode of a regular IA.md despite the umask, gives a link the default', async () => {
     const dir = project();
-    expect(run(dir, 'ia').code).toBe(0);
+    expect((await run(dir, 'ia')).code).toBe(0);
     chmodSync(join(dir, 'design/IA.md'), 0o664);
     const umask = process.umask(0o077);
     try {
-      expect(run(dir, 'ia').code).toBe(0);
+      expect((await run(dir, 'ia')).code).toBe(0);
     } finally {
       process.umask(umask);
     }
     expect(statSync(join(dir, 'design/IA.md')).mode & 0o777).toBe(0o664);
   });
 
-  test('a stale temp file of the same name is neither removed nor followed', () => {
+  test('a stale temp file of the same name is neither removed nor followed', async () => {
     const dir = project();
     const temp = join(dir, `design/IA.md.${process.pid}.tmp`);
     writeFileSync(temp, 'stale');
-    expect(() => run(dir, 'ia')).toThrow(/EEXIST/);
+    await expect(run(dir, 'ia')).rejects.toThrow(/EEXIST/);
     expect(readFileSync(temp, 'utf8')).toBe('stale');
   });
 
-  test('does not write when the model does not load, and exits 2 outside a model', () => {
+  test('does not write when the model does not load, and exits 2 outside a model', async () => {
     const dir = project();
     writeFileSync(join(dir, 'design/entities.json'), '{');
-    const bad = run(dir, 'ia');
+    const bad = await run(dir, 'ia');
     expect(bad.code).toBe(1);
     expect(() => readFileSync(join(dir, 'design/IA.md'))).toThrow();
     edit(project(), 'design/studio.json', () => {});
-    expect(run(project(false), 'ia').code).toBe(2);
+    expect((await run(project(false), 'ia')).code).toBe(2);
   });
 });
 
 describe('design/ discovery', () => {
-  test('stops at the root of the git work tree: an enclosing repository is never used', () => {
+  test('stops at the root of the git work tree: an enclosing repository is never used', async () => {
     const outer = project();
     const inner = join(outer, 'vendor');
     mkdirSync(inner);
     execFileSync('git', ['init', '-q'], { cwd: inner });
     for (const command of ['check', 'ia', 'fixtures']) {
-      expect([command, run(inner, command).code]).toEqual([command, 2]);
+      expect([command, (await run(inner, command)).code]).toEqual([command, 2]);
     }
     expect(existsSync(join(outer, 'design/IA.md'))).toBe(false);
     // From a subdirectory of the same work tree the model is still found.
     mkdirSync(join(outer, 'a/b'), { recursive: true });
-    expect(run(join(outer, 'a/b'), 'check').code).toBe(0);
+    expect((await run(join(outer, 'a/b'), 'check')).code).toBe(0);
   });
 });
 
 describe('inside the .git of a nested repository', () => {
-  test('no enclosing design/ is used', () => {
+  test('no enclosing design/ is used', async () => {
     const outer = project();
     const inner = join(outer, 'vendor');
     mkdirSync(inner);
     execFileSync('git', ['init', '-q'], { cwd: inner });
     for (const command of ['check', 'ia', 'fixtures']) {
-      const result = run(join(inner, '.git'), command);
+      const result = await run(join(inner, '.git'), command);
       expect([command, result.code, result.err]).toEqual([
         command,
         2,
@@ -298,13 +305,13 @@ describe('inside the .git of a nested repository', () => {
 });
 
 describe('a symbolic link named design', () => {
-  test('is not followed: no design/ is found, so nothing is written through it', () => {
+  test('is not followed: no design/ is found, so nothing is written through it', async () => {
     const dir = emptyRepo();
     const elsewhere = project();
     symlinkSync(join(elsewhere, 'design'), join(dir, 'design'));
     const before = tree(join(elsewhere, 'design'));
     for (const command of ['check', 'ia', 'fixtures']) {
-      const result = run(dir, command);
+      const result = await run(dir, command);
       expect([command, result.code, result.err]).toEqual([
         command,
         2,
@@ -316,9 +323,9 @@ describe('a symbolic link named design', () => {
 });
 
 describe('studio init', () => {
-  test('in an empty git repository writes a model that passes studio check at stage ia', () => {
+  test('in an empty git repository writes a model that passes studio check at stage ia', async () => {
     const dir = emptyRepo();
-    const result = run(dir, 'init');
+    const result = await run(dir, 'init');
     expect(result.code).toBe(0);
     expect(result.out).toMatch(/^wrote design\/ \(\d+ files, stage ia\)\n$/);
     const studio = JSON.parse(readFileSync(join(dir, 'design/studio.json'), 'utf8'));
@@ -336,15 +343,15 @@ describe('studio init', () => {
     expect(readFileSync(join(dir, 'design/DESIGN.md'), 'utf8')).toBe(
       '# acme design\n\n## Intent\n\n## Decisions\n',
     );
-    const check = run(dir, 'check');
+    const check = await run(dir, 'check');
     expect(check.out).toBe('no findings\n');
     expect(check.code).toBe(0);
-    expect(JSON.parse(run(dir, 'check', '--json').out)).toEqual([]);
+    expect(JSON.parse((await run(dir, 'check', '--json')).out)).toEqual([]);
   });
 
-  test('writes the seed catalog as it is, and nothing outside design/', () => {
+  test('writes the seed catalog as it is, and nothing outside design/', async () => {
     const dir = emptyRepo();
-    expect(run(dir, 'init').code).toBe(0);
+    expect((await run(dir, 'init')).code).toBe(0);
     expect(readdirSync(dir).sort()).toEqual(['.git', 'design']);
     const written = tree(join(dir, 'design'));
     const seed = readSeedFiles();
@@ -355,107 +362,107 @@ describe('studio init', () => {
     expect(kit).toHaveLength(16);
   });
 
-  test('a model at stage ia can move up to the kit stage with the seed kit clean', () => {
+  test('a model at stage ia can move up to the kit stage with the seed kit clean', async () => {
     const dir = emptyRepo();
-    expect(run(dir, 'init').code).toBe(0);
+    expect((await run(dir, 'init')).code).toBe(0);
     edit(dir, 'design/studio.json', (j) => {
       j.stage = 'kit';
     });
-    const found = JSON.parse(run(dir, 'check', '--json').out) as { check: string }[];
+    const found = JSON.parse((await run(dir, 'check', '--json')).out) as { check: string }[];
     // No page, so no sample page: the only finding of a seed model at that stage.
     expect(found.map((f) => f.check)).toEqual(['sample']);
   });
 
-  test('is the same bytes twice, and in two repositories of the same name', () => {
+  test('is the same bytes twice, and in two repositories of the same name', async () => {
     const a = emptyRepo();
     const b = emptyRepo();
-    expect(run(a, 'init').code).toBe(0);
-    expect(run(b, 'init').code).toBe(0);
+    expect((await run(a, 'init')).code).toBe(0);
+    expect((await run(b, 'init')).code).toBe(0);
     expect(tree(join(a, 'design'))).toEqual(tree(join(b, 'design')));
   });
 
-  test('refuses an existing design/ and leaves it as it is', () => {
+  test('refuses an existing design/ and leaves it as it is', async () => {
     const dir = project();
     const before = tree(join(dir, 'design'));
-    const result = run(dir, 'init');
+    const result = await run(dir, 'init');
     expect(result.code).toBe(2);
     expect(result.err).toContain('design/ already exists');
     expect(tree(join(dir, 'design'))).toEqual(before);
   });
 
-  test('refuses an empty design/, a file or a link named design, and never writes through a link', () => {
+  test('refuses an empty design/, a file or a link named design, and never writes through a link', async () => {
     const empty = emptyRepo();
     mkdirSync(join(empty, 'design'));
-    expect(run(empty, 'init').code).toBe(2);
+    expect((await run(empty, 'init')).code).toBe(2);
     expect(readdirSync(join(empty, 'design'))).toEqual([]);
 
     const file = emptyRepo();
     writeFileSync(join(file, 'design'), 'x');
-    expect(run(file, 'init').code).toBe(2);
+    expect((await run(file, 'init')).code).toBe(2);
     expect(readFileSync(join(file, 'design'), 'utf8')).toBe('x');
 
     const link = emptyRepo();
     const outside = join(link, 'outside');
     mkdirSync(outside);
     symlinkSync(outside, join(link, 'design'));
-    expect(run(link, 'init').code).toBe(2);
+    expect((await run(link, 'init')).code).toBe(2);
     expect(readdirSync(outside)).toEqual([]);
 
     const dangling = emptyRepo();
     symlinkSync(join(dangling, 'nowhere'), join(dangling, 'design'));
-    expect(run(dangling, 'init').code).toBe(2);
+    expect((await run(dangling, 'init')).code).toBe(2);
     expect(existsSync(join(dangling, 'nowhere'))).toBe(false);
   });
 
-  test('exits 2 outside a git repository, and writes nothing', () => {
+  test('exits 2 outside a git repository, and writes nothing', async () => {
     const dir = emptyRepo('acme', false);
-    const result = run(dir, 'init');
+    const result = await run(dir, 'init');
     expect(result.code).toBe(2);
     expect(result.err).toContain('not a git repository');
     expect(readdirSync(dir)).toEqual([]);
   });
 
-  test('exits 2 inside .git, which is not a work tree', () => {
+  test('exits 2 inside .git, which is not a work tree', async () => {
     const dir = emptyRepo();
-    const result = run(join(dir, '.git'), 'init');
+    const result = await run(join(dir, '.git'), 'init');
     expect(result.code).toBe(2);
     expect(result.err).toContain('not a git repository');
     expect(existsSync(join(dir, '.git/design'))).toBe(false);
   });
 
-  test('exits 2 on --extract, which arrives later, and on any other argument', () => {
+  test('exits 2 on --extract, which arrives later, and on any other argument', async () => {
     const dir = emptyRepo();
-    const extract = run(dir, 'init', '--extract', 'src');
+    const extract = await run(dir, 'init', '--extract', 'src');
     expect(extract.code).toBe(2);
     expect(extract.err).toContain('--extract');
-    expect(run(dir, 'init', '--nope').code).toBe(2);
-    expect(run(dir, 'init', 'extra').code).toBe(2);
+    expect((await run(dir, 'init', '--nope')).code).toBe(2);
+    expect((await run(dir, 'init', 'extra')).code).toBe(2);
     expect(readdirSync(dir)).toEqual(['.git']);
   });
 
-  test('refuses when a parent of the work tree already has a model, which it would shadow', () => {
+  test('refuses when a parent of the work tree already has a model, which it would shadow', async () => {
     const dir = project();
     const child = join(dir, 'app');
     mkdirSync(child);
-    const result = run(child, 'init');
+    const result = await run(child, 'init');
     expect(result.code).toBe(2);
     expect(result.err).toContain('../design/ already exists');
     expect(existsSync(join(child, 'design'))).toBe(false);
   });
 
-  test('puts design/ in a subdirectory when no model is above it', () => {
+  test('puts design/ in a subdirectory when no model is above it', async () => {
     const dir = emptyRepo();
     const child = join(dir, 'app');
     mkdirSync(child);
-    expect(run(child, 'init').code).toBe(0);
+    expect((await run(child, 'init')).code).toBe(0);
     expect(JSON.parse(readFileSync(join(child, 'design/studio.json'), 'utf8')).product).toBe('app');
     expect(existsSync(join(dir, 'design'))).toBe(false);
   });
 
-  test('an unreadable seed exits 2 and leaves no design/', () => {
+  test('an unreadable seed exits 2 and leaves no design/', async () => {
     const dir = emptyRepo();
     let err = '';
-    const code = main(['init'], {
+    const code = await main(['init'], {
       cwd: dir,
       seedDir: join(dir, 'no-such-seed'),
       stdout: () => {},
@@ -468,12 +475,12 @@ describe('studio init', () => {
     expect(readdirSync(dir)).toEqual(['.git']);
   });
 
-  test('a product name with a newline or a trailing space gives a model that checks clean', () => {
+  test('a product name with a newline or a trailing space gives a model that checks clean', async () => {
     for (const name of ['Acme\n## Extra', 'Product ']) {
       const dir = emptyRepo(name);
-      expect(run(dir, 'init').code).toBe(0);
+      expect((await run(dir, 'init')).code).toBe(0);
       expect(JSON.parse(readFileSync(join(dir, 'design/studio.json'), 'utf8')).product).toBe(name);
-      expect(run(dir, 'check').out).toBe('no findings\n');
+      expect((await run(dir, 'check')).out).toBe('no findings\n');
     }
   });
 });
@@ -481,43 +488,43 @@ describe('studio init', () => {
 describe('studio fixtures', () => {
   const notes = (dir: string) => join(dir, 'design/data/note.json');
 
-  test('rewrites the derived sets byte for byte the same, twice, and touches no other file', () => {
+  test('rewrites the derived sets byte for byte the same, twice, and touches no other file', async () => {
     const dir = project();
     const before = tree(join(dir, 'design'));
-    const first = run(dir, 'fixtures');
+    const first = await run(dir, 'fixtures');
     expect(first.code).toBe(0);
     expect(first.out).toBe('rewrote 2 fixture files\n');
     const afterOnce = tree(join(dir, 'design'));
-    expect(run(dir, 'fixtures').code).toBe(0);
+    expect((await run(dir, 'fixtures')).code).toBe(0);
     expect(tree(join(dir, 'design'))).toEqual(afterOnce);
     // The demo model ships its derived sets, so a run changes nothing.
     expect(afterOnce).toEqual(before);
   });
 
-  test('rebuilds the derived sets from typical, and the model still checks clean', () => {
+  test('rebuilds the derived sets from typical, and the model still checks clean', async () => {
     const dir = project();
     edit(dir, 'design/data/note.json', (j) => {
       j.typical[0].title = 'Groceries and more';
       delete j.many;
       j.empty = [j.typical[0]];
     });
-    expect(run(dir, 'fixtures').code).toBe(0);
+    expect((await run(dir, 'fixtures')).code).toBe(0);
     const file = JSON.parse(readFileSync(notes(dir), 'utf8'));
     expect(Object.keys(file)).toEqual(['typical', 'empty', 'long', 'many', 'sparse', 'i18n']);
     expect(file.empty).toEqual([]);
     expect(file.many).toHaveLength(500);
     expect(file.many[0].title).toBe('Groceries and more');
     expect(file.i18n[0].title).toBe('Groceries and more àéîõü');
-    const check = run(dir, 'check');
+    const check = await run(dir, 'check');
     expect([check.code, check.out]).toEqual([0, 'no findings\n']);
   });
 
-  test('keeps a set it does not derive, after the derived ones', () => {
+  test('keeps a set it does not derive, after the derived ones', async () => {
     const dir = project();
     edit(dir, 'design/data/folder.json', (j) => {
       j.mine = [j.typical[0]];
     });
-    expect(run(dir, 'fixtures').code).toBe(0);
+    expect((await run(dir, 'fixtures')).code).toBe(0);
     const file = JSON.parse(readFileSync(join(dir, 'design/data/folder.json'), 'utf8'));
     expect(Object.keys(file)).toEqual([
       'typical',
@@ -531,21 +538,21 @@ describe('studio fixtures', () => {
     expect(file.mine).toEqual([file.typical[0]]);
   });
 
-  test('never writes through a symbolic link: a linked data file is not read, so it is refused', () => {
+  test('never writes through a symbolic link: a linked data file is not read, so it is refused', async () => {
     const dir = project();
     const outside = join(dir, 'outside.json');
     writeFileSync(outside, readFileSync(notes(dir), 'utf8'));
     rmSync(notes(dir));
     symlinkSync(outside, notes(dir));
     const before = readFileSync(outside, 'utf8');
-    const result = run(dir, 'fixtures');
+    const result = await run(dir, 'fixtures');
     expect(result.code).toBe(1);
     expect(result.out).toContain('entity note has no design/data/note.json');
     expect(readFileSync(outside, 'utf8')).toBe(before);
     expect(lstatSync(notes(dir)).isSymbolicLink()).toBe(true);
   });
 
-  test('writes nothing when a later entity has no typical set, or no data file', () => {
+  test('writes nothing when a later entity has no typical set, or no data file', async () => {
     const noTypical = project();
     edit(noTypical, 'design/data/folder.json', (j) => {
       j.typical[0].name = 'Changed';
@@ -555,7 +562,7 @@ describe('studio fixtures', () => {
     });
     const folders = join(noTypical, 'design/data/folder.json');
     const before = readFileSync(folders, 'utf8');
-    const a = run(noTypical, 'fixtures');
+    const a = await run(noTypical, 'fixtures');
     expect(a.code).toBe(1);
     expect(a.out).toContain('the typical set has at least 3 records');
     expect(readFileSync(folders, 'utf8')).toBe(before);
@@ -566,13 +573,13 @@ describe('studio fixtures', () => {
     });
     const folderBytes = readFileSync(join(noFile, 'design/data/folder.json'), 'utf8');
     rmSync(join(noFile, 'design/data/note.json'));
-    const b = run(noFile, 'fixtures');
+    const b = await run(noFile, 'fixtures');
     expect(b.code).toBe(1);
     expect(b.out).toContain('entity note has no design/data/note.json');
     expect(readFileSync(join(noFile, 'design/data/folder.json'), 'utf8')).toBe(folderBytes);
   });
 
-  test('refuses a typical set that fails the fixture check, and writes nothing', () => {
+  test('refuses a typical set that fails the fixture check, and writes nothing', async () => {
     const dir = project();
     edit(dir, 'design/data/folder.json', (j) => {
       j.typical[0].name = 'Changed';
@@ -591,52 +598,52 @@ describe('studio fixtures', () => {
       });
       const changed = readFileSync(join(bad, 'design/data/folder.json'), 'utf8');
       expect(changed).not.toBe(folders);
-      const result = run(bad, 'fixtures');
+      const result = await run(bad, 'fixtures');
       expect([result.code, result.out.includes(message)]).toEqual([1, true]);
       expect(readFileSync(join(bad, 'design/data/folder.json'), 'utf8')).toBe(changed);
     }
   });
 
-  test('refuses a ref to an entity that does not exist, and a field named constructor works', () => {
+  test('refuses a ref to an entity that does not exist, and a field named constructor works', async () => {
     const dir = project();
     edit(dir, 'design/entities.json', (j) => {
       j.note.fields.folderId.ref = 'ghost';
     });
-    const bad = run(dir, 'fixtures');
+    const bad = await run(dir, 'fixtures');
     expect(bad.code).toBe(1);
     expect(bad.out).toContain('unknown-ref');
     edit(dir, 'design/entities.json', (j) => {
       j.note.fields.folderId.ref = 'constructor';
     });
-    expect(run(dir, 'fixtures').code).toBe(1);
+    expect((await run(dir, 'fixtures')).code).toBe(1);
 
     // An unrelated unknown-ref (an icon) does not block regenerating the sets.
     const icon = project();
     edit(icon, 'design/entities.json', (j) => {
       j.note.icon = 'nope';
     });
-    expect(run(icon, 'fixtures').code).toBe(0);
+    expect((await run(icon, 'fixtures')).code).toBe(0);
 
     const odd = project();
     edit(odd, 'design/entities.json', (j) => {
       j.note.fields.constructor = { type: 'string', optional: true };
     });
-    expect(run(odd, 'fixtures').code).toBe(0);
-    expect(run(odd, 'check').code).toBe(0);
+    expect((await run(odd, 'fixtures')).code).toBe(0);
+    expect((await run(odd, 'check')).code).toBe(0);
   });
 
-  test('replaces a derived set that is itself invalid', () => {
+  test('replaces a derived set that is itself invalid', async () => {
     const dir = project();
     const before = readFileSync(notes(dir), 'utf8');
     edit(dir, 'design/data/note.json', (j) => {
       j.long = [{ title: null }];
       j.many = 'nope';
     });
-    expect(run(dir, 'fixtures').code).toBe(0);
+    expect((await run(dir, 'fixtures')).code).toBe(0);
     expect(readFileSync(notes(dir), 'utf8')).toBe(before);
   });
 
-  test('refuses a unique value the many set cannot extend, naming its field', () => {
+  test('refuses a unique value the many set cannot extend, naming its field', async () => {
     const dir = project();
     edit(dir, 'design/entities.json', (j) => {
       j.note.fields.rank = { type: 'number', unique: true };
@@ -646,36 +653,36 @@ describe('studio fixtures', () => {
         r.rank = 9007199254740900 + i;
       });
     });
-    const result = run(dir, 'fixtures');
+    const result = await run(dir, 'fixtures');
     expect(result.code).toBe(1);
     expect(result.err).toContain('design/data/note.json: unique number "rank"');
   });
 
-  test('exits 1 when the model does not load, 2 when it cannot run', () => {
+  test('exits 1 when the model does not load, 2 when it cannot run', async () => {
     const dir = project();
     writeFileSync(join(dir, 'design/entities.json'), '{');
-    expect(run(dir, 'fixtures').code).toBe(1);
-    expect(run(project(false), 'fixtures').code).toBe(2);
-    expect(run(project(), 'fixtures', 'now').code).toBe(2);
+    expect((await run(dir, 'fixtures')).code).toBe(1);
+    expect((await run(project(false), 'fixtures')).code).toBe(2);
+    expect((await run(project(), 'fixtures', 'now')).code).toBe(2);
     const noDesign = mkdtempSync(join(tmpdir(), 'studio-cli-'));
     made.push(noDesign);
-    expect(run(noDesign, 'fixtures').code).toBe(2);
+    expect((await run(noDesign, 'fixtures')).code).toBe(2);
   });
 
-  test('has nothing to derive in a fresh model', () => {
+  test('has nothing to derive in a fresh model', async () => {
     const dir = emptyRepo();
-    expect(run(dir, 'init').code).toBe(0);
-    const result = run(dir, 'fixtures');
+    expect((await run(dir, 'init')).code).toBe(0);
+    const result = await run(dir, 'fixtures');
     expect(result.code).toBe(0);
     expect(result.out).toBe('rewrote 0 fixture files\n');
   });
 });
 
-test('help lists the commands; an unknown command exits 2', () => {
+test('help lists the commands; an unknown command exits 2', async () => {
   expect(HELP).toContain('check');
   expect(HELP).toContain('init');
   expect(HELP).toContain('fixtures');
   expect(HELP).toContain('ia');
-  expect(run(tmpdir(), 'nope').code).toBe(2);
-  expect(run(tmpdir()).code).toBe(0);
+  expect((await run(tmpdir(), 'nope')).code).toBe(2);
+  expect((await run(tmpdir())).code).toBe(0);
 });

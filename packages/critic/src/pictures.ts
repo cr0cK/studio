@@ -70,7 +70,11 @@ export function planPictures(options: PictureOptions): Picture[] {
 }
 
 const escapeHtml = (s: string) =>
-  s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+  s
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
 
 /** The contact sheet: the pictures grouped by feature and page, each state at its viewports. */
 export function contactSheet(model: Model, pictures: Picture[]): string {
@@ -90,7 +94,9 @@ export function contactSheet(model: Model, pictures: Picture[]): string {
       for (const list of states.values()) {
         const first = list[0] as Picture;
         const state = first.page.page.states[first.stateIndex];
-        body.push(`<article>\n<h4>${escapeHtml(state?.id ?? '')} <small>${escapeHtml(state?.label ?? '')}</small></h4>\n<div class="row">`);
+        body.push(
+          `<article>\n<h4>${escapeHtml(state?.id ?? '')} <small>${escapeHtml(state?.label ?? '')}</small></h4>\n<div class="row">`,
+        );
         for (const p of list) {
           body.push(
             `<figure><a href="${escapeHtml(p.name)}.html"><img src="${escapeHtml(p.name)}.png" alt="${escapeHtml(`${state?.id} ${p.theme} ${p.viewport}`)}" loading="lazy"></a><figcaption>${escapeHtml(`${p.viewport}, ${p.theme}`)}</figcaption></figure>`,
@@ -136,7 +142,9 @@ export async function renderPictures(options: PictureOptions): Promise<PictureRe
   const { model, outDir } = options;
   const pictures = planPictures(options);
   mkdirSync(outDir, { recursive: true });
-  const names = new Set(pictures.map((p) => `${p.page.page.states[p.stateIndex]?.id}.${p.theme}.${p.viewport}`));
+  const names = new Set(
+    pictures.map((p) => `${p.page.page.states[p.stateIndex]?.id}.${p.theme}.${p.viewport}`),
+  );
   const stateIds = [...new Set(pictures.map((p) => p.name.split('.')[0] as string))];
   /** The file an action to `stateId` leads to: the same viewport and theme, else the 375 one. */
   const hrefsFor = (picture: Picture) =>
@@ -150,7 +158,11 @@ export async function renderPictures(options: PictureOptions): Promise<PictureRe
       }),
     );
 
-  const worker = new KitWorker(options.files, options.fonts ?? {}, options.renderTimeoutMs ?? 30_000);
+  const worker = new KitWorker(
+    options.files,
+    options.fonts ?? {},
+    options.renderTimeoutMs ?? 30_000,
+  );
   const session = await openBrowser({ deviceScaleFactor: 2 });
   const written: string[] = [];
   const findings = new Map<string, Finding>();
@@ -177,7 +189,9 @@ export async function renderPictures(options: PictureOptions): Promise<PictureRe
             const f: Finding = {
               check: 'render',
               severity: 'error',
-              file: failure.component ? `design/kit/web/${failure.component}.tsx` : picture.page.file,
+              file: failure.component
+                ? `design/kit/web/${failure.component}.tsx`
+                : picture.page.file,
               page: picture.page.id,
               state: state?.id ?? '',
               ...(failure.component ? { component: failure.component } : {}),

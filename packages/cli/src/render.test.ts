@@ -1,0 +1,418 @@
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { BrowserUnavailable, type RenderChecksOptions } from '@studio/critic';
+import { afterEach, describe, expect, test } from 'vitest';
+import { type Critic, main } from './index.js';
+
+const FIXTURE = fileURLToPath(new URL('../../core/fixtures/notes/design', import.meta.url));
+const BIN = fileURLToPath(new URL('../dist/bin.js', import.meta.url));
+const DIST_CRITIC = fileURLToPath(new URL('../../critic/dist/index.js', import.meta.url));
+const made: string[] = [];
+const TIMEOUT = 120_000;
+
+afterEach(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function project(edit?: (dir: string) => void): string {
+  const dir = mkdtempSync(join(tmpdir(), 'studio-render-'));
+  made.push(dir);
+  cpSync(FIXTURE, join(dir, 'design'), { recursive: true });
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  execFileSync('git', ['config', 'user.email', 'a@b.c'], { cwd: dir });
+  execFileSync('git', ['config', 'user.name', 'a'], { cwd: dir });
+  edit?.(dir);
+  return dir;
+}
+
+const commit = (dir: string) => {
+  execFileSync('git', ['add', '-A'], { cwd: dir });
+  execFileSync('git', ['commit', '-qm', 'x'], { cwd: dir });
+};
+
+interface Call {
+  pages: string[];
+  layout: boolean;
+  quick: boolean | undefined;
+  withLayout: boolean;
+}
+
+/** A critic that records what it was asked to draw. */
+function recorder(calls: Call[]): Critic {
+  return {
+    runRenderChecks: async (o: RenderChecksOptions) => {
+      calls.push({
+        pages: o.pages.map((p) => p.id),
+        layout: o.layout,
+        quick: o.quick,
+        withLayout: o.withLayout,
+      });
+      return [];
+    },
+    renderPictures: async () => ({ written: [], findings: [] }),
+  };
+}
+
+async function run(cwd: string, critic: Critic, ...argv: string[]) {
+  let out = '';
+  let err = '';
+  const code = await main(argv, {
+    cwd,
+    critic,
+    stdout: (t) => {
+      out += t;
+    },
+    stderr: (t) => {
+      err += t;
+    },
+  });
+  return { code, out, err };
+}
+
+describe('studio check draws what the stage says', () => {
+  test('--quick is passed on; every page is drawn at stage pages, with the layout', async () => {
+    const calls: Call[] = [];
+    const dir = project();
+    expect((await run(dir, recorder(calls), 'check', '--quick')).code).toBe(0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.quick).toBe(true);
+    expect(calls[0]?.pages).toHaveLength(5);
+    expect(calls[0]?.withLayout).toBe(true);
+  });
+
+  test('stage ia draws nothing, direction and kit the sample page, layout adds the layout page', async () => {
+    const at = (stage: string) =>
+      project((dir) => {
+        const file = join(dir, 'design/studio.json');
+        writeFileSync(
+          file,
+          readFileSync(file, 'utf8').replace('"stage": "pages"', `"stage": "${stage}"`),
+        );
+        const page = join(dir, 'design/pages/notes/notes-list.json');
+        writeFileSync(
+          page,
+          readFileSync(page, 'utf8').replace('"archetype"', '"sample": true,\n  "archetype"'),
+        );
+      });
+    const seen = async (stage: string) => {
+      const calls: Call[] = [];
+      await run(at(stage), recorder(calls), 'check');
+      return calls[0];
+    };
+    expect(await seen('ia')).toBeUndefined();
+    expect(await seen('direction')).toMatchObject({
+      pages: ['notes-list'],
+      layout: false,
+      withLayout: false,
+    });
+    expect(await seen('kit')).toMatchObject({ pages: ['notes-list'], layout: false });
+    expect(await seen('layout')).toMatchObject({
+      pages: ['notes-list'],
+      layout: true,
+      withLayout: true,
+    });
+  });
+
+  test('a file that failed its schema skips every render check, each with a warning', async () => {
+    const calls: Call[] = [];
+    const dir = project((d) => writeFileSync(join(d, 'design/kit/Chip.json'), '{'));
+    const { out, code } = await run(dir, recorder(calls), 'check', '--json');
+    expect(calls).toHaveLength(0);
+    const found = JSON.parse(out) as { check: string; severity: string; message: string }[];
+    const skipped = found.filter(
+      (f) => f.message.startsWith('skipped:') && f.severity === 'warning',
+    );
+    expect(skipped.map((f) => f.check)).toEqual(
+      expect.arrayContaining(['axe', 'overflow', 'render', 'touch-target']),
+    );
+    expect(code).toBe(1);
+  });
+
+  test('no browser exits 2', async () => {
+    const critic: Critic = {
+      runRenderChecks: async () => {
+        throw new BrowserUnavailable(
+          'cannot start Chromium; run: pnpm --filter @studio/critic exec playwright install chromium',
+        );
+      },
+      renderPictures: async () => ({ written: [], findings: [] }),
+    };
+    const result = await run(project(), critic, 'check');
+    expect(result.code).toBe(2);
+    expect(result.err).toContain('playwright install chromium');
+  });
+});
+
+describe('studio check --changed', () => {
+  const pagesOf = async (dir: string) => {
+    const calls: Call[] = [];
+    const result = await run(dir, recorder(calls), 'check', '--changed');
+    return { calls, result };
+  };
+
+  test('without a HEAD every file counts as changed', async () => {
+    const { calls } = await pagesOf(project());
+    expect(calls[0]?.pages).toHaveLength(5);
+  });
+
+  test('draws only the pages the changed files reach', async () => {
+    const dir = project(commit);
+    expect((await pagesOf(dir)).calls).toHaveLength(0); // nothing changed: no page
+    writeFileSync(
+      join(dir, 'design/kit/web/Switch.css'),
+      `${readFileSync(join(dir, 'design/kit/web/Switch.css'), 'utf8')}\n`,
+    );
+    expect((await pagesOf(dir)).calls[0]?.pages).toEqual(['settings']);
+    commit(dir);
+    // an untracked file counts: a new icon reaches no page, a new page reaches itself
+    writeFileSync(join(dir, 'design/icons/extra.svg'), '<svg viewBox="0 0 24 24"/>');
+    expect((await pagesOf(dir)).calls).toHaveLength(0);
+  });
+
+  test('a deleted file is read on HEAD, a renamed one on both sides', async () => {
+    const dir = project(commit);
+    rmSync(join(dir, 'design/kit/web/Switch.css'));
+    expect((await pagesOf(dir)).calls[0]?.pages).toEqual(['settings']);
+    execFileSync('git', ['checkout', '--', '.'], { cwd: dir });
+    execFileSync('git', ['mv', 'design/kit/web/Dialog.css', 'design/kit/web/Dialog2.css'], {
+      cwd: dir,
+    });
+    expect((await pagesOf(dir)).calls[0]?.pages).toEqual(['notes-list']);
+  });
+
+  test('a token change reaches every page', async () => {
+    const dir = project(commit);
+    const file = join(dir, 'design/tokens/space.json');
+    writeFileSync(file, `${readFileSync(file, 'utf8')} `);
+    expect((await pagesOf(dir)).calls[0]?.pages).toHaveLength(5);
+  });
+});
+
+describe('studio impact and studio up', () => {
+  const none: Critic = recorder([]);
+  test('prints the pages one per line, or as JSON', async () => {
+    const dir = project();
+    expect((await run(dir, none, 'impact', 'Switch')).out).toBe('settings\n');
+    expect(JSON.parse((await run(dir, none, 'impact', 'Dialog', '--json')).out)).toEqual([
+      'notes-list',
+    ]);
+    expect((await run(dir, none, 'impact', 'AppBar')).out.trim().split('\n')).toHaveLength(5);
+    expect((await run(dir, none, 'impact', 'elevation.lg')).out).toBe('notes-list\n');
+    expect((await run(dir, none, 'impact', 'switch')).out).toBe('settings\n');
+  });
+
+  test('an unknown target, no target, no model: exit 2', async () => {
+    const dir = project();
+    expect((await run(dir, none, 'impact', 'Nope')).code).toBe(2);
+    expect((await run(dir, none, 'impact')).code).toBe(2);
+    expect((await run(tmpdir(), none, 'impact', 'Button')).code).toBe(2);
+  });
+
+  test('studio up arrives with LIV', async () => {
+    const result = await run(project(), none, 'up');
+    expect(result.code).toBe(2);
+    expect(result.err).toContain('studio up arrives with LIV');
+  });
+});
+
+describe('studio render (Chromium)', () => {
+  const real = async (cwd: string, ...argv: string[]) => {
+    let out = '';
+    let err = '';
+    const code = await main(argv, {
+      cwd,
+      stdout: (t) => {
+        out += t;
+      },
+      stderr: (t) => {
+        err += t;
+      },
+    });
+    return { code, out, err };
+  };
+
+  test(
+    'writes <STATE>.<theme>.<viewport>.html and .png, to design/.render by default',
+    async () => {
+      const dir = project();
+      const result = await real(
+        dir,
+        'render',
+        'notes-list#NOTES-LIST',
+        '--viewport',
+        '768',
+        '--theme',
+        'dark',
+      );
+      expect(result.code).toBe(0);
+      expect(readdirSync(join(dir, 'design/.render')).sort()).toEqual([
+        'NOTES-LIST.dark.768.html',
+        'NOTES-LIST.dark.768.png',
+      ]);
+      const png = readFileSync(join(dir, 'design/.render/NOTES-LIST.dark.768.png'));
+      expect(png.subarray(1, 4).toString()).toBe('PNG');
+      // scale factor 2: 768 px wide, unframed
+      expect(png.readUInt32BE(16)).toBe(768 * 2);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'every state of a page at 375, 768 and 1280, in both themes; the compact class is framed',
+    async () => {
+      const dir = project();
+      const out = join(dir, 'pictures');
+      expect((await real(dir, 'render', 'sign-in', '--out', out)).code).toBe(0);
+      const names = readdirSync(out).filter((f) => f.endsWith('.png'));
+      expect(names).toHaveLength(2 * 2 * 3); // two states, two themes, three viewports
+      expect(names).toContain('SIGN-IN.light.375.png');
+      const framed = readFileSync(join(out, 'SIGN-IN.light.375.html'), 'utf8');
+      expect(framed).toContain('class="studio-device"');
+      expect(readFileSync(join(out, 'SIGN-IN.light.1280.html'), 'utf8')).not.toContain(
+        'class="studio-device"',
+      );
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'render --all writes a contact sheet, and every action link leads to an existing file',
+    async () => {
+      const dir = project();
+      const out = join(dir, 'all');
+      expect((await real(dir, 'render', '--all', '--out', out)).code).toBe(0);
+      const files = new Set(readdirSync(out));
+      expect(files.has('index.html')).toBe(true);
+      const sheet = readFileSync(join(out, 'index.html'), 'utf8');
+      expect(sheet).toContain('<h2>notes</h2>');
+      expect(sheet).toContain('<h3>notes-list</h3>');
+      let links = 0;
+      for (const name of files) {
+        if (!name.endsWith('.html') || name === 'index.html') continue;
+        const html = readFileSync(join(out, name), 'utf8');
+        for (const m of html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)) {
+          links++;
+          expect(files.has(m[1] as string), `${name} -> ${m[1]}`).toBe(true);
+        }
+        for (const m of html.matchAll(/<img src="([^"]+)"/g))
+          expect(files.has(m[1] as string)).toBe(true);
+      }
+      expect(links).toBeGreaterThan(10);
+      // every state of every page has its pictures
+      for (const m of sheet.matchAll(/<img src="([^"]+)"/g))
+        expect(files.has(m[1] as string)).toBe(true);
+    },
+    TIMEOUT * 2,
+  );
+
+  test('unknown page, state, viewport and bad usage exit 2', async () => {
+    const dir = project();
+    expect((await real(dir, 'render', 'nope')).code).toBe(2);
+    expect((await real(dir, 'render', 'sign-in#NOPE')).code).toBe(2);
+    expect((await real(dir, 'render', 'sign-in', '--viewport', 'tablet')).code).toBe(2);
+    expect((await real(dir, 'render')).code).toBe(2);
+    expect((await real(dir, 'render', '--all', 'sign-in')).code).toBe(2);
+    expect((await real(dir, 'render', 'sign-in', '--theme', 'blue')).code).toBe(2);
+  });
+});
+
+/** The Chromium processes started with this temporary directory as their profile root. */
+function chromiumOf(tmp: string): string[] {
+  const ps = execFileSync('ps', ['-eo', 'pid,args'], { encoding: 'utf8' });
+  return ps.split('\n').filter((l) => l.includes(tmp) && /chrom/i.test(l));
+}
+
+async function until(fn: () => boolean, ms: number): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (fn()) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return fn();
+}
+
+const exited = (child: ChildProcess) =>
+  new Promise<number | null>((resolve) => {
+    if (child.exitCode !== null) resolve(child.exitCode);
+    else child.once('exit', (code) => resolve(code));
+  });
+
+describe('Chromium is gone when the process ends (subprocess)', () => {
+  const tmpFor = () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'studio-proc-'));
+    made.push(tmp);
+    return tmp;
+  };
+
+  test(
+    'after a normal exit',
+    async () => {
+      const dir = project();
+      const tmp = tmpFor();
+      const child = spawn('node', [BIN, 'check', '--quick', 'sign-in'], {
+        cwd: dir,
+        env: { ...process.env, TMPDIR: tmp },
+        stdio: 'ignore',
+      });
+      expect(await exited(child)).toBe(0);
+      expect(await until(() => chromiumOf(tmp).length === 0, 10_000)).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'after an error thrown while it is open',
+    async () => {
+      const tmp = tmpFor();
+      const script = `import { openBrowser } from ${JSON.stringify(DIST_CRITIC)};
+      await openBrowser();
+      console.log('open');
+      throw new Error('boom');`;
+      const child = spawn('node', ['--input-type=module', '-e', script], {
+        env: { ...process.env, TMPDIR: tmp },
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      let seen = '';
+      child.stdout?.on('data', (d: Buffer) => {
+        seen += d.toString();
+      });
+      expect(await exited(child)).toBe(1);
+      expect(seen).toContain('open');
+      expect(await until(() => chromiumOf(tmp).length === 0, 10_000)).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'after SIGINT, mid-run',
+    async () => {
+      const dir = project();
+      const tmp = tmpFor();
+      const child = spawn('node', [BIN, 'check'], {
+        cwd: dir,
+        env: { ...process.env, TMPDIR: tmp },
+        stdio: 'ignore',
+      });
+      expect(await until(() => chromiumOf(tmp).length > 0, 30_000)).toBe(true);
+      child.kill('SIGINT');
+      expect(await exited(child)).toBe(130);
+      expect(await until(() => chromiumOf(tmp).length === 0, 10_000)).toBe(true);
+    },
+    TIMEOUT,
+  );
+});
+
+test('the built bin is where the subprocess tests expect it', () => {
+  expect(existsSync(BIN)).toBe(true);
+});

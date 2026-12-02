@@ -12,8 +12,8 @@ import {
   cloneElement,
   createElement,
   Fragment,
-  isValidElement,
   type FunctionComponent,
+  isValidElement,
   type ReactElement,
   type ReactNode,
 } from 'react';
@@ -112,7 +112,9 @@ export function drawNode(c: CNode, ctx: Ctx): ReactNode {
       return drawPage(c, ctx);
     case '@record': {
       const record = c.record;
-      const inner = record ? { ...ctx, record: { entity: record.entity, id: String(record.data.id) } } : ctx;
+      const inner = record
+        ? { ...ctx, record: { entity: record.entity, id: String(record.data.id) } }
+        : ctx;
       return (
         <div
           className="studio-record"
@@ -238,7 +240,11 @@ function drawPrimitive(c: CNode, ctx: Ctx): ReactNode {
       const inner = { ...ctx, depth: ctx.depth + 1 };
       return (
         <section className="studio-section" {...attrs}>
-          {createElement(`h${level}`, { className: 'studio-section__title' }, String(resolve(c.props.title as PropValue, ctx) ?? ''))}
+          {createElement(
+            `h${level}`,
+            { className: 'studio-section__title' },
+            String(resolve(c.props.title as PropValue, ctx) ?? ''),
+          )}
           {drawList(c.children, inner)}
         </section>
       );
@@ -358,7 +364,11 @@ export function decorate(
   }
   return createElement(
     'span',
-    { style: { display: 'contents' }, ...attrs, ...(action ? { 'data-studio-to': action.to } : {}) },
+    {
+      style: { display: 'contents' },
+      ...attrs,
+      ...(action ? { 'data-studio-to': action.to } : {}),
+    },
     out,
   );
 }

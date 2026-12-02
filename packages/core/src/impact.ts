@@ -33,7 +33,8 @@ const PRIMITIVE_NAMES: readonly string[] = [...PRIMITIVES, 'Slot'];
 const GLOBAL_FILE =
   /^design\/(studio\.json|layers\.json|icons\/index\.json|layout\/.+|fonts\/.+|tokens\/(color\.(light|dark)|space|size|type|size-class)\.json)$/;
 /** Files that change no drawing. */
-const INERT_FILE = /^design\/(DESIGN\.md|IA\.md|\.gitignore|extract\/.+|\.render\/.+|\.export\/.+)$/;
+const INERT_FILE =
+  /^design\/(DESIGN\.md|IA\.md|\.gitignore|extract\/.+|\.render\/.+|\.export\/.+)$/;
 
 class Reach {
   private readonly pages = new Map<string, Uses>();
@@ -78,7 +79,8 @@ class Reach {
     uses.entities.add(name);
     const entity = own(this.model.entities, name);
     if (!entity) return;
-    for (const field of Object.values(entity.fields)) if (field.ref) this.addEntity(uses, field.ref);
+    for (const field of Object.values(entity.fields))
+      if (field.ref) this.addEntity(uses, field.ref);
     for (const view of Object.values(entity.views)) {
       walkNodes(view, '', (node) => this.addNode(uses, node));
     }
@@ -107,7 +109,10 @@ class Reach {
     entry.page.states.forEach((_, index) => {
       for (const sizeClass of SIZE_CLASSES) {
         const state = composeState(this.model, entry, index, sizeClass, false);
-        composed.push(state.base, state.overlays.map((o) => o.root));
+        composed.push(
+          state.base,
+          state.overlays.map((o) => o.root),
+        );
         // An overlay root's layer is the one that stacks it.
         for (const overlay of state.overlays) if (overlay.layer) uses.layers.add(overlay.layer);
       }
@@ -196,38 +201,46 @@ class Reach {
   }
 
   file(path: string): string[] {
-    if (INERT_FILE.test(path)) return [];
-    if (!path.startsWith('design/')) return [];
+    if (INERT_FILE.test(path) || !path.startsWith('design/')) return [];
     if (GLOBAL_FILE.test(path)) return this.all;
-    let m: RegExpExecArray | null;
-    if ((m = /^design\/pages\/[^/]+\/([^/]+)\.json$/.exec(path))) {
-      return this.model.pages.some((p) => p.id === m?.[1]) ? [m[1] as string] : [];
+    const rules: [RegExp, (name: string) => string[]][] = [
+      [/^design\/pages\/[^/]+\/([^/]+)\.json$/, (id) => (this.pageIds().has(id) ? [id] : [])],
+      [/^design\/tokens\/(radius|elevation)\.json$/, () => this.tokenFile(path)],
+      [/^design\/entities\.json$/, () => this.pagesWhere((u) => u.entities.size > 0)],
+      [/^design\/data\/([^/]+)\.json$/, (name) => this.entity(name)],
+      [/^design\/kit\/web\/([A-Z][A-Za-z0-9]*)\.(?:tsx|css)$/, (name) => this.component(name)],
+      [/^design\/kit\/web\/.+$/, () => this.importedBy(path)],
+      [/^design\/kit\/([^/]+)\.json$/, (name) => this.component(name)],
+      [/^design\/icons\/([^/]+)\.svg$/, (name) => this.icon(name)],
+      [/^design\/archetypes\/([^/]+)\.json$/, (name) => this.archetype(name)],
+      [/^design\/patterns\/([^/]+)\.md$/, (name) => this.pattern(name)],
+    ];
+    for (const [re, reach] of rules) {
+      const m = re.exec(path);
+      if (m) return reach(m[1] as string);
     }
-    if ((m = /^design\/tokens\/(radius|elevation)\.json$/.exec(path))) {
-      const out = new Set<string>();
-      for (const t of this.model.tokenEntries) {
-        if (t.file === path) for (const id of this.token(t.path)) out.add(id);
-      }
-      return [...out].sort();
-    }
-    if (path === 'design/entities.json') return this.pagesWhere((u) => u.entities.size > 0);
-    if ((m = /^design\/data\/([^/]+)\.json$/.exec(path))) return this.entity(m[1] as string);
-    if ((m = /^design\/kit\/web\/([A-Z][A-Za-z0-9]*)\.(?:tsx|css)$/.exec(path))) {
-      return this.component(m[1] as string);
-    }
-    if (/^design\/kit\/web\//.test(path)) {
-      const out = new Set<string>();
-      for (const name of this.importers.get(path) ?? []) {
-        for (const id of this.component(name)) out.add(id);
-      }
-      return [...out].sort();
-    }
-    if ((m = /^design\/kit\/([^/]+)\.json$/.exec(path))) return this.component(m[1] as string);
-    if ((m = /^design\/icons\/([^/]+)\.svg$/.exec(path))) return this.icon(m[1] as string);
-    if ((m = /^design\/archetypes\/([^/]+)\.json$/.exec(path))) return this.archetype(m[1] as string);
-    if ((m = /^design\/patterns\/([^/]+)\.md$/.exec(path))) return this.pattern(m[1] as string);
     // A file this version does not know reaches every page, never none.
     return this.all;
+  }
+
+  private pageIds(): Set<string> {
+    return new Set(this.model.pages.map((p) => p.id));
+  }
+
+  private tokenFile(path: string): string[] {
+    const out = new Set<string>();
+    for (const t of this.model.tokenEntries) {
+      if (t.file === path) for (const id of this.token(t.path)) out.add(id);
+    }
+    return [...out].sort();
+  }
+
+  private importedBy(path: string): string[] {
+    const out = new Set<string>();
+    for (const name of this.importers.get(path) ?? []) {
+      for (const id of this.component(name)) out.add(id);
+    }
+    return [...out].sort();
   }
 }
 

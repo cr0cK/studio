@@ -48,12 +48,7 @@ export interface Job {
 }
 
 /** The renders of one state (FND §4.2), or its quick subset (§4.3). */
-export function jobsOf(
-  model: Model,
-  page: PageEntry,
-  stateIndex: number,
-  quick: boolean,
-): Job[] {
+export function jobsOf(model: Model, page: PageEntry, stateIndex: number, quick: boolean): Job[] {
   const state = page.page.states[stateIndex];
   if (!state) return [];
   const jobs: Job[] = [];
@@ -77,7 +72,9 @@ export function jobsOf(
   const widths = quick ? QUICK_WIDTHS : LIGHT_WIDTHS;
   for (const width of widths) {
     jobs.push(
-      at(width, HEIGHT[sizeClassOf(width)], String(width), 'light', { axe: AXE_WIDTHS.includes(width) }),
+      at(width, HEIGHT[sizeClassOf(width)], String(width), 'light', {
+        axe: AXE_WIDTHS.includes(width),
+      }),
     );
   }
   // The dark theme is drawn at 1280, where axe reads it; at 360 no check reads it.
@@ -120,7 +117,11 @@ interface Context {
   file: string;
 }
 
-function toFinding(raw: RawFinding, ctx: Context, origins: Record<string, { file: string; pointer: string }>): Finding {
+function toFinding(
+  raw: RawFinding,
+  ctx: Context,
+  origins: Record<string, { file: string; pointer: string }>,
+): Finding {
   const first = raw.nodes[0];
   const origin = first ? origins[first] : undefined;
   const component = raw.component;
@@ -158,21 +159,24 @@ async function runAxe(page: Page): Promise<RawFinding[]> {
   const found = [...collect(result.violations, 'error'), ...collect(result.incomplete, 'warning')];
   if (found.length === 0) return [];
   // Map each axe target back to the studio node it sits in.
-  const names = await page.evaluate((targets) => {
-    return targets.map((selector) => {
-      try {
-        const el = document.querySelector(selector);
-        const node = el?.closest('[data-studio-node]');
-        const component = el?.closest('[data-studio-component]');
-        return {
-          node: node?.getAttribute('data-studio-node') ?? null,
-          component: component?.getAttribute('data-studio-component') ?? null,
-        };
-      } catch {
-        return { node: null, component: null };
-      }
-    });
-  }, found.map((f) => f.target));
+  const names = await page.evaluate(
+    (targets) => {
+      return targets.map((selector) => {
+        try {
+          const el = document.querySelector(selector);
+          const node = el?.closest('[data-studio-node]');
+          const component = el?.closest('[data-studio-component]');
+          return {
+            node: node?.getAttribute('data-studio-node') ?? null,
+            component: component?.getAttribute('data-studio-component') ?? null,
+          };
+        } catch {
+          return { node: null, component: null };
+        }
+      });
+    },
+    found.map((f) => f.target),
+  );
   return found.map((f, i) => {
     const hit = names[i];
     return {
@@ -200,7 +204,8 @@ export function mergeWidths(findings: { finding: Finding; total: number[] }[]): 
     const sorted = [...widths].sort((a, b) => a - b);
     const everywhere = total.length > 0 && total.every((w) => widths.has(w));
     const out: Finding = { ...finding, width: sorted[0] as number };
-    if (!everywhere && sorted.length > 0) out.message = `${finding.message} (at ${sorted.join(', ')})`;
+    if (!everywhere && sorted.length > 0)
+      out.message = `${finding.message} (at ${sorted.join(', ')})`;
     return out;
   });
 }
@@ -220,11 +225,17 @@ export async function runRenderChecks(options: RenderChecksOptions): Promise<Fin
     spaceValues: spaceScale(model),
     minTarget: model.studio?.minTarget ?? 44,
     truncate: Object.fromEntries(Object.entries(model.kit).map(([n, k]) => [n, k.kit.truncate])),
-    interactive: Object.fromEntries(Object.entries(model.kit).map(([n, k]) => [n, k.kit.interactive])),
+    interactive: Object.fromEntries(
+      Object.entries(model.kit).map(([n, k]) => [n, k.kit.interactive]),
+    ),
     sizeClass,
   });
 
-  const worker = new KitWorker(options.files, options.fonts ?? {}, options.renderTimeoutMs ?? 30_000);
+  const worker = new KitWorker(
+    options.files,
+    options.fonts ?? {},
+    options.renderTimeoutMs ?? 30_000,
+  );
   let session: BrowserSession | undefined;
   const collected: { finding: Finding; total: number[] }[] = [];
   const failures = new Map<string, Finding>();
@@ -240,7 +251,8 @@ export async function runRenderChecks(options: RenderChecksOptions): Promise<Fin
       `${job.page.id}/${job.stateIndex}/${job.theme}/${job.fixture ?? ''}/${kind}`;
     for (const job of queue) {
       for (const kind of ['measure', 'axe'] as const) {
-        if (job[kind]) totals.set(totalKey(job, kind), [...(totals.get(totalKey(job, kind)) ?? []), job.width]);
+        if (job[kind])
+          totals.set(totalKey(job, kind), [...(totals.get(totalKey(job, kind)) ?? []), job.width]);
       }
     }
     let next = 0;

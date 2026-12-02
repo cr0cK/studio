@@ -1,10 +1,4 @@
-import {
-  dimensionPx,
-  type Model,
-  type ResolvedToken,
-  type SizeClass,
-  toRgba,
-} from '@studio/core';
+import { dimensionPx, type Model, type ResolvedToken, type SizeClass, toRgba } from '@studio/core';
 
 type Theme = 'light' | 'dark';
 
@@ -82,10 +76,7 @@ function declarations(token: ResolvedToken): [string, string][] {
     case 'shadow': {
       const s = value as Record<string, unknown>;
       return [
-        [
-          name,
-          `${px(s.offsetX)} ${px(s.offsetY)} ${px(s.blur)} ${px(s.spread)} ${color(s.color)}`,
-        ],
+        [name, `${px(s.offsetX)} ${px(s.offsetY)} ${px(s.blur)} ${px(s.spread)} ${color(s.color)}`],
       ];
     }
     default:

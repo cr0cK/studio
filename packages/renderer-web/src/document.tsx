@@ -18,7 +18,11 @@ export function sizeClassOf(width: number): SizeClass {
 }
 
 const escapeHtml = (s: string) =>
-  s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+  s
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
 
 const ZONE_TAG: Record<string, string> = { header: 'header', footer: 'footer', aside: 'aside' };
 
@@ -87,7 +91,12 @@ export function renderDocument(input: RenderInput): RenderOutput {
       checked.add(key);
       try {
         renderToStaticMarkup(
-          createElement(KitNodeForCheck, { impl, props: aloneProps(c, ctx), attrs: {}, action: undefined }),
+          createElement(KitNodeForCheck, {
+            impl,
+            props: aloneProps(c, ctx),
+            attrs: {},
+            action: undefined,
+          }),
         );
       } catch (error) {
         message = `threw while rendering: ${(error as Error).message}`;
@@ -104,7 +113,10 @@ export function renderDocument(input: RenderInput): RenderOutput {
     const def = model.layers?.layers.find((l) => l.name === layer);
     const content = drawNode(overlay.root, { ...ctx, depth: 3 });
     const attrs: Record<string, string> = {};
-    if (layer === 'modal' && !/role="dialog"/.test(renderToStaticMarkup(createElement('div', null, content)))) {
+    if (
+      layer === 'modal' &&
+      !/role="dialog"/.test(renderToStaticMarkup(createElement('div', null, content)))
+    ) {
       attrs.role = 'dialog';
       attrs['aria-modal'] = 'true';
       attrs['aria-label'] = state?.label ?? stateId;
@@ -112,7 +124,12 @@ export function renderDocument(input: RenderInput): RenderOutput {
     return createElement(
       'div',
       { key: i, className: 'studio-layer', 'data-studio-layer': layer },
-      def?.scrim ? createElement('div', { className: 'studio-scrim studio-layer__scrim', 'aria-hidden': 'true' }) : null,
+      def?.scrim
+        ? createElement('div', {
+            className: 'studio-scrim studio-layer__scrim',
+            'aria-hidden': 'true',
+          })
+        : null,
       createElement('div', { className: 'studio-layer__body', ...attrs }, content),
     );
   });
@@ -132,14 +149,22 @@ export function renderDocument(input: RenderInput): RenderOutput {
                   className: `studio-zone${zone.hasSlot ? ' studio-zone--main' : ''}`,
                   'data-studio-zone': zone.name,
                 },
-                zone.nodes.map((n, i) => createElement('div', { key: i, style: { display: 'contents' } }, drawNode(n, ctx))),
+                zone.nodes.map((n, i) =>
+                  createElement(
+                    'div',
+                    { key: i, style: { display: 'contents' } },
+                    drawNode(n, ctx),
+                  ),
+                ),
               ),
             ),
           )
         : createElement(
             'main',
             { className: 'studio-zone studio-zone--main' },
-            composed.base.map((n, i) => createElement('div', { key: i, style: { display: 'contents' } }, drawNode(n, ctx))),
+            composed.base.map((n, i) =>
+              createElement('div', { key: i, style: { display: 'contents' } }, drawNode(n, ctx)),
+            ),
           );
     return createElement(
       'div',
@@ -171,7 +196,10 @@ export function renderDocument(input: RenderInput): RenderOutput {
           createElement(KitNodeForCheck, {
             impl,
             props: aloneProps(c, { ...ctx, broken: alone }),
-            attrs: { 'data-studio-node': nodeName(c.origin, c.id), 'data-studio-component': c.type },
+            attrs: {
+              'data-studio-node': nodeName(c.origin, c.id),
+              'data-studio-component': c.type,
+            },
             action: undefined,
           }),
         );
@@ -180,7 +208,11 @@ export function renderDocument(input: RenderInput): RenderOutput {
       }
     });
     markup = renderToStaticMarkup(
-      createElement('div', { className: 'studio-screen', style: { minHeight: `${viewport.height}px` } }, createElement('main', null, pieces)),
+      createElement(
+        'div',
+        { className: 'studio-screen', style: { minHeight: `${viewport.height}px` } },
+        createElement('main', null, pieces),
+      ),
     );
   }
 

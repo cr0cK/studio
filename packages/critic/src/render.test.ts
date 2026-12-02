@@ -67,7 +67,9 @@ test('an overlay is drawn open on its layer, a modal as a dialog', async () => {
 test('action links lead to the files the caller names, else are inert', async () => {
   const hrefs = { 'NOTES-SORT': 'NOTES-SORT.light.375.html' };
   const { html } = await draw(demoFiles(), 'notes-list', 'NOTES-LIST', 375, hrefs);
-  expect(html).toMatch(/<a\b[^>]*data-studio-to="NOTES-SORT"[^>]*href="NOTES-SORT\.light\.375\.html"/);
+  expect(html).toMatch(
+    /<a\b[^>]*data-studio-to="NOTES-SORT"[^>]*href="NOTES-SORT\.light\.375\.html"/,
+  );
   const { html: inert } = await draw(demoFiles(), 'notes-list', 'NOTES-LIST', 375, {});
   const tag = /<a\b[^>]*data-studio-to="NOTES-SORT"[^>]*>/.exec(inert)?.[0] ?? '';
   expect(tag).toContain('aria-disabled="true"');
@@ -76,82 +78,109 @@ test('action links lead to the files the caller names, else are inert', async ()
   expect(inert).toMatch(/<button\b[^>]*data-studio-component="Chip"/);
 });
 
-test('prototype: a hook works, a throw and a failed build become error boxes, siblings render', async () => {
-  const files = edit((f) => {
-    replaceIn(
-      f,
-      'design/kit/web/Switch.tsx',
-      'const on = props.value === true;',
-      "const [on] = useState(props.value === true);",
-    );
-    replaceIn(f, 'design/kit/web/Switch.tsx', "import type", "import { useState } from 'react';\nimport type");
-    replaceIn(
-      f,
-      'design/kit/web/Chip.tsx',
-      'export default function Chip({ state, props }: KitProps) {',
-      "export default function Chip({ state, props }: KitProps) {\n  if (props.label === 'Pinned') throw new Error('boom');",
-    );
-    replaceIn(f, 'design/kit/web/Banner.tsx', 'export default function Banner(', 'export default function Banner(( {');
-  });
-  const list = await draw(files, 'notes-list', 'NOTES-LIST');
-  expect(list.html).toContain('Chip: threw while rendering: boom');
-  expect(list.failures).toEqual([{ component: 'Chip', message: 'threw while rendering: boom' }]);
-  // siblings of the failing component draw
-  expect(list.html).toContain('data-studio-component="Button"');
-  const settings = await draw(files, 'settings', 'SETTINGS');
-  expect(settings.html).toMatch(/role="switch"/);
-  const banner = await draw(files, 'overview', 'OVERVIEW-OFFLINE');
-  expect(banner.failures[0]?.component).toBe('Banner');
-  expect(banner.failures[0]?.message).toMatch(/failed to build/);
-  expect(banner.html).toContain('studio-error-box');
-  expect(banner.html).toContain('<h1');
-}, TIMEOUT);
+test(
+  'prototype: a hook works, a throw and a failed build become error boxes, siblings render',
+  async () => {
+    const files = edit((f) => {
+      replaceIn(
+        f,
+        'design/kit/web/Switch.tsx',
+        'const on = props.value === true;',
+        'const [on] = useState(props.value === true);',
+      );
+      replaceIn(
+        f,
+        'design/kit/web/Switch.tsx',
+        'import type',
+        "import { useState } from 'react';\nimport type",
+      );
+      replaceIn(
+        f,
+        'design/kit/web/Chip.tsx',
+        'export default function Chip({ state, props }: KitProps) {',
+        "export default function Chip({ state, props }: KitProps) {\n  if (props.label === 'Pinned') throw new Error('boom');",
+      );
+      replaceIn(
+        f,
+        'design/kit/web/Banner.tsx',
+        'export default function Banner(',
+        'export default function Banner(( {',
+      );
+    });
+    const list = await draw(files, 'notes-list', 'NOTES-LIST');
+    expect(list.html).toContain('Chip: threw while rendering: boom');
+    expect(list.failures).toEqual([{ component: 'Chip', message: 'threw while rendering: boom' }]);
+    // siblings of the failing component draw
+    expect(list.html).toContain('data-studio-component="Button"');
+    const settings = await draw(files, 'settings', 'SETTINGS');
+    expect(settings.html).toMatch(/role="switch"/);
+    const banner = await draw(files, 'overview', 'OVERVIEW-OFFLINE');
+    expect(banner.failures[0]?.component).toBe('Banner');
+    expect(banner.failures[0]?.message).toMatch(/failed to build/);
+    expect(banner.html).toContain('studio-error-box');
+    expect(banner.html).toContain('<h1');
+  },
+  TIMEOUT,
+);
 
-test('a kit that never returns fails its state instead of hanging the check', async () => {
-  const files = edit((f) =>
-    replaceIn(
-      f,
-      'design/kit/web/Chip.tsx',
-      'export default function Chip({ state, props }: KitProps) {',
-      'export default function Chip({ state, props }: KitProps) {\n  for (;;);',
-    ),
-  );
-  const findings = await renderChecks(files, { pages: ['notes-list'], quick: true, renderTimeoutMs: 1500 });
-  expect(findings.some((f) => f.check === 'render' && /exceeded|ended|closed/.test(f.message))).toBe(true);
-}, TIMEOUT);
+test(
+  'a kit that never returns fails its state instead of hanging the check',
+  async () => {
+    const files = edit((f) =>
+      replaceIn(
+        f,
+        'design/kit/web/Chip.tsx',
+        'export default function Chip({ state, props }: KitProps) {',
+        'export default function Chip({ state, props }: KitProps) {\n  for (;;);',
+      ),
+    );
+    const findings = await renderChecks(files, {
+      pages: ['notes-list'],
+      quick: true,
+      renderTimeoutMs: 1500,
+    });
+    expect(
+      findings.some((f) => f.check === 'render' && /exceeded|ended|closed/.test(f.message)),
+    ).toBe(true);
+  },
+  TIMEOUT,
+);
 
-test('--quick skips a variant whose only error is at 600, in the dark theme or with a stress set', async () => {
-  const at600 = edit((f) =>
-    {
-      f['design/kit/web/Button.css'] += '\n@media (width: 600px) {\n  .button {\n    min-width: 2000px;\n  }\n}\n';
-    },
-  );
-  const dark = edit((f) => {
-    const text = JSON.parse(f['design/tokens/color.dark.json'] as string);
-    text.color['on-primary'].$value = {
-      colorSpace: 'srgb',
-      components: [0.62, 0.78, 1],
-      hex: '#9fc7ff',
-    };
-    f['design/tokens/color.dark.json'] = JSON.stringify(text);
-  });
-  const stress = edit((f) =>
-    replaceIn(
-      f,
-      'design/kit/web/ListItem.css',
-      '.list-item__title {\n  overflow: hidden;\n  text-overflow: ellipsis;',
-      '.list-item__title {\n  overflow: visible;\n  text-overflow: clip;',
-    ),
-  );
-  for (const [name, files, expected] of [
-    ['600', at600, 'overflow'],
-    ['dark', dark, 'axe'],
-    ['stress', stress, 'overflow'],
-  ] as const) {
-    const pages = ['notes-list'];
-    const quick = await renderChecks(files, { pages, quick: true });
-    expect(errorIds(quick), `quick ${name}`).toEqual([]);
-    const full = await renderChecks(files, { pages });
-    expect(errorIds(full), `full ${name}`).toContain(expected);
-  }
-}, TIMEOUT * 3);
+test(
+  '--quick skips a variant whose only error is at 600, in the dark theme or with a stress set',
+  async () => {
+    const at600 = edit((f) => {
+      f['design/kit/web/Button.css'] +=
+        '\n@media (width: 600px) {\n  .button {\n    min-width: 2000px;\n  }\n}\n';
+    });
+    const dark = edit((f) => {
+      const text = JSON.parse(f['design/tokens/color.dark.json'] as string);
+      text.color['on-primary'].$value = {
+        colorSpace: 'srgb',
+        components: [0.62, 0.78, 1],
+        hex: '#9fc7ff',
+      };
+      f['design/tokens/color.dark.json'] = JSON.stringify(text);
+    });
+    const stress = edit((f) =>
+      replaceIn(
+        f,
+        'design/kit/web/ListItem.css',
+        '.list-item__title {\n  overflow: hidden;\n  text-overflow: ellipsis;',
+        '.list-item__title {\n  overflow: visible;\n  text-overflow: clip;',
+      ),
+    );
+    for (const [name, files, expected] of [
+      ['600', at600, 'overflow'],
+      ['dark', dark, 'axe'],
+      ['stress', stress, 'overflow'],
+    ] as const) {
+      const pages = ['notes-list'];
+      const quick = await renderChecks(files, { pages, quick: true });
+      expect(errorIds(quick), `quick ${name}`).toEqual([]);
+      const full = await renderChecks(files, { pages });
+      expect(errorIds(full), `full ${name}`).toContain(expected);
+    }
+  },
+  TIMEOUT * 3,
+);

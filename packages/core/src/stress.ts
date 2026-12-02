@@ -41,7 +41,8 @@ export function withStressSet(model: Model, set: string): Model {
     walkPage(entry.page, (node) => {
       const flag = node.props?.open;
       const bind = node.props?.bind;
-      if (node.type !== 'Collection' || typeof flag !== 'string' || typeof bind !== 'string') return;
+      if (node.type !== 'Collection' || typeof flag !== 'string' || typeof bind !== 'string')
+        return;
       const binding = own(entry.page.data, bind);
       if (binding) openFlags.set(flag, binding.entity);
     });

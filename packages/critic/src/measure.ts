@@ -55,7 +55,9 @@ export function measure(args: MeasureArgs): RawFinding[] {
   );
   const marginOf = (el: Element): number[] => {
     // The typed computed value keeps `auto`, which the used value turns into pixels.
-    const map = (el as Element & { computedStyleMap?: () => Map<string, unknown> }).computedStyleMap?.();
+    const map = (
+      el as Element & { computedStyleMap?: () => Map<string, unknown> }
+    ).computedStyleMap?.();
     return ['margin-top', 'margin-right', 'margin-bottom', 'margin-left'].map((name) => {
       const typed = map?.get(name) as { toString(): string } | undefined;
       if (typed && String(typed) === 'auto') return 0;
@@ -71,7 +73,10 @@ export function measure(args: MeasureArgs): RawFinding[] {
     const sides = ['top', 'right', 'bottom', 'left'];
     const margins = marginOf(el);
     const values: [string, number][] = [
-      ...sides.map((s, i): [string, number] => [`padding-${s}`, px(cs.getPropertyValue(`padding-${s}`))]),
+      ...sides.map((s): [string, number] => [
+        `padding-${s}`,
+        px(cs.getPropertyValue(`padding-${s}`)),
+      ]),
       ...sides.map((s, i): [string, number] => [`margin-${s}`, margins[i] as number]),
       ['row-gap', cs.rowGap === 'normal' ? 0 : px(cs.rowGap)],
       ['column-gap', cs.columnGap === 'normal' ? 0 : px(cs.columnGap)],
@@ -187,7 +192,12 @@ export function measure(args: MeasureArgs): RawFinding[] {
   for (const el of all) {
     const cs = getComputedStyle(el);
     if (cs.overflowX !== 'visible' || !hasBox(el) || tag(el) === 'svg') continue;
-    if (cs.display.startsWith('inline') && cs.display !== 'inline-block' && cs.display !== 'inline-flex') continue;
+    if (
+      cs.display.startsWith('inline') &&
+      cs.display !== 'inline-block' &&
+      cs.display !== 'inline-flex'
+    )
+      continue;
     if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1) {
       add(
         'overflow',
@@ -202,11 +212,14 @@ export function measure(args: MeasureArgs): RawFinding[] {
     if (!hasBox(el) || (el.textContent ?? '').trim() === '') continue;
     const cs = getComputedStyle(el);
     const clamp = (cs as CSSStyleDeclaration & { webkitLineClamp?: string }).webkitLineClamp;
-    const scroller = ['auto', 'scroll'].includes(cs.overflowX) || ['auto', 'scroll'].includes(cs.overflowY);
+    const scroller =
+      ['auto', 'scroll'].includes(cs.overflowX) || ['auto', 'scroll'].includes(cs.overflowY);
     if (scroller) continue;
-    const clippedX = ['hidden', 'clip'].includes(cs.overflowX) && el.scrollWidth > el.clientWidth + 1;
+    const clippedX =
+      ['hidden', 'clip'].includes(cs.overflowX) && el.scrollWidth > el.clientWidth + 1;
     const ellipsis = cs.textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth + 1;
-    const clamped = clamp !== undefined && clamp !== 'none' && el.scrollHeight > el.clientHeight + 1;
+    const clamped =
+      clamp !== undefined && clamp !== 'none' && el.scrollHeight > el.clientHeight + 1;
     if (!clippedX && !ellipsis && !clamped) continue;
     const comp = el.closest('[data-studio-component]');
     const name = comp?.getAttribute('data-studio-component');
@@ -221,7 +234,11 @@ export function measure(args: MeasureArgs): RawFinding[] {
     const full = el.closest('[title], [aria-label]');
     const label = full?.getAttribute('title') ?? full?.getAttribute('aria-label') ?? '';
     if (!full || !comp?.contains(full) || label.trim() === '') {
-      add('truncation', `truncated text in ${name} has no accessible full text (title or aria-label)`, [el]);
+      add(
+        'truncation',
+        `truncated text in ${name} has no accessible full text (title or aria-label)`,
+        [el],
+      );
     }
   }
 
@@ -235,7 +252,9 @@ export function measure(args: MeasureArgs): RawFinding[] {
     if (tops.size < 2) continue;
     const average = text.length / tops.size;
     if (average > 75) {
-      add('line-length', `body text averages ${Math.round(average)} characters per line, over 75`, [el]);
+      add('line-length', `body text averages ${Math.round(average)} characters per line, over 75`, [
+        el,
+      ]);
     } else if (average < 45 && args.sizeClass !== 'compact') {
       add(
         'line-length',

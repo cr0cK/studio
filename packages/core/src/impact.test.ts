@@ -54,7 +54,8 @@ describe('studio impact', () => {
     expect(impactOf(model, 'design/kit/web/Switch.css').pages).toEqual(['settings']);
     const files = notesModel();
     files['design/kit/web/helper.ts'] = 'export const h = 1;\n';
-    files['design/kit/web/Switch.tsx'] = `import { h } from './helper';\nvoid h;\n${files['design/kit/web/Switch.tsx']}`;
+    files['design/kit/web/Switch.tsx'] =
+      `import { h } from './helper';\nvoid h;\n${files['design/kit/web/Switch.tsx']}`;
     expect(impactOf(load(files), 'design/kit/web/helper.ts').pages).toEqual(['settings']);
   });
 
@@ -77,8 +78,18 @@ describe('stress sets', () => {
   test('a state that reads typical is drawn with each stress set', () => {
     expect(STRESS_SETS).toEqual(['long', 'many', 'sparse', 'i18n']);
     const states = list?.page.states ?? [];
-    expect(usesTypicalSet(list?.page as never, states.findIndex((s) => s.id === 'NOTES-LIST'))).toBe(true);
-    expect(usesTypicalSet(list?.page as never, states.findIndex((s) => s.id === 'NOTES-EMPTY'))).toBe(false);
+    expect(
+      usesTypicalSet(
+        list?.page as never,
+        states.findIndex((s) => s.id === 'NOTES-LIST'),
+      ),
+    ).toBe(true);
+    expect(
+      usesTypicalSet(
+        list?.page as never,
+        states.findIndex((s) => s.id === 'NOTES-EMPTY'),
+      ),
+    ).toBe(false);
   });
 
   test('typical holds the stress records, and a record binding follows the index', () => {
@@ -120,7 +131,8 @@ describe('per-record composition', () => {
     const groups: string[] = [];
     const visit = (nodes: typeof composed.base) => {
       for (const n of nodes) {
-        if (n.type === '@group') groups.push(`${n.props.key}:${n.slots.header?.length ?? 0}:${n.children.length}`);
+        if (n.type === '@group')
+          groups.push(`${n.props.key}:${n.slots.header?.length ?? 0}:${n.children.length}`);
         for (const l of Object.values(n.slots)) visit(l);
         visit(n.children);
       }

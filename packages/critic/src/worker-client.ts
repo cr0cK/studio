@@ -85,7 +85,8 @@ export class KitWorker {
     clearTimeout(entry.timer);
     this.pending.delete(message.id);
     if (message.type === 'error') entry.reject(new RenderError(message.message));
-    else entry.resolve({ html: message.html, failures: message.failures, origins: message.origins });
+    else
+      entry.resolve({ html: message.html, failures: message.failures, origins: message.origins });
   }
 
   private failAll(error: Error): void {

@@ -37,7 +37,10 @@ function plugin(files: Record<string, string>): Plugin {
         namespace: 'studio',
       }));
       b.onResolve({ filter: /^react$/ }, () => ({ path: REACT, external: true }));
-      b.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: JSX_RUNTIME, external: true }));
+      b.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({
+        path: JSX_RUNTIME,
+        external: true,
+      }));
       b.onResolve({ filter: /^\.{1,2}\// }, (args) => {
         const path = resolveRelative(args.importer, args.path, files);
         return path
@@ -45,7 +48,9 @@ function plugin(files: Record<string, string>): Plugin {
           : { errors: [{ text: `cannot resolve "${args.path}" under design/kit/web/` }] };
       });
       b.onResolve({ filter: /.*/ }, (args) => ({
-        errors: [{ text: `"${args.path}" is not allowed: a kit imports react and design/kit/web/ only` }],
+        errors: [
+          { text: `"${args.path}" is not allowed: a kit imports react and design/kit/web/ only` },
+        ],
       }));
       b.onLoad({ filter: /.*/, namespace: 'studio' }, (args) => {
         const contents = files[args.path] ?? '';
@@ -98,7 +103,9 @@ export async function loadKit(files: Record<string, string>, names: string[]): P
             : { error: `${entry} does not default-export a component` };
       } catch (error) {
         const failure = error as { errors?: Message[]; message?: string };
-        kit[name] = { error: `failed to build: ${describe(failure.errors?.[0]) || failure.message}` };
+        kit[name] = {
+          error: `failed to build: ${describe(failure.errors?.[0]) || failure.message}`,
+        };
       }
     }
   } finally {

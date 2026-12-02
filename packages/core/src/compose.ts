@@ -173,7 +173,7 @@ function expandData(node: Node, c: CNode, env: Env): void {
   if (open) draw(node.props?.openView);
 }
 
-function viewNameOf(entity: Entity, name: unknown): keyof Entity['views'] | undefined {
+function viewNameOf(name: unknown): keyof Entity['views'] | undefined {
   return typeof name === 'string' && (VIEW_NAMES as readonly string[]).includes(name)
     ? (name as keyof Entity['views'])
     : undefined;
@@ -187,7 +187,7 @@ function recordNode(
   record: DataRecord,
   viewName: unknown,
 ): CNode | undefined {
-  const view = viewNameOf(entity, viewName);
+  const view = viewNameOf(viewName);
   if (!view) return undefined;
   const base = `/${escapePointer(entityName)}/views/${view}`;
   const rec: CNode = {

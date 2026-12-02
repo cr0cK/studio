@@ -20,7 +20,9 @@ export interface BrowserSession {
  * on SIGINT and SIGTERM, before the process exits; if the process dies any other way Chromium,
  * which is driven over a pipe, ends with it.
  */
-export async function openBrowser(options: { deviceScaleFactor?: number } = {}): Promise<BrowserSession> {
+export async function openBrowser(
+  options: { deviceScaleFactor?: number } = {},
+): Promise<BrowserSession> {
   let browser: Browser;
   try {
     browser = await chromium.launch({

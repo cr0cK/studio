@@ -181,7 +181,14 @@ export function changedFiles(root: string): Changes | undefined {
     return undefined;
   }
   const prefix = git(root, ['rev-parse', '--show-prefix']).replace(/\n$/, '');
-  const out = git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', 'design']);
+  const out = git(root, [
+    'status',
+    '--porcelain=v1',
+    '-z',
+    '--untracked-files=all',
+    '--',
+    'design',
+  ]);
   const records = out.split('\0');
   const present: string[] = [];
   const removed: string[] = [];

@@ -82,7 +82,8 @@ function renderTargets(model: Model, only?: string[]): { pages: PageEntry[]; lay
   const stage = model.studio?.stage ?? 'pages';
   let pages: PageEntry[] = [];
   if (stage === 'pages') pages = model.pages;
-  else if (stageAtLeast(stage, 'direction')) pages = model.pages.filter((p) => p.page.sample === true);
+  else if (stageAtLeast(stage, 'direction'))
+    pages = model.pages.filter((p) => p.page.sample === true);
   if (only) pages = pages.filter((p) => only.includes(p.id));
   return { pages, layout: stage === 'layout' };
 }
@@ -194,7 +195,10 @@ export async function runRender(args: string[], io: Io): Promise<number> {
   if (all && (viewport !== undefined || theme !== undefined)) {
     return cannotRun(io, '--all draws every viewport and theme');
   }
-  if ((args.includes('--viewport') && viewport === undefined) || (args.includes('--out') && out === undefined)) {
+  if (
+    (args.includes('--viewport') && viewport === undefined) ||
+    (args.includes('--out') && out === undefined)
+  ) {
     return cannotRun(io, 'an option is missing its value');
   }
   const where = locate(io);
@@ -220,7 +224,10 @@ export async function runRender(args: string[], io: Io): Promise<number> {
       targets = [{ page, stateIndex }];
     }
   }
-  if (viewport !== undefined && !['375', '768', '1280', ...Object.keys(model.studio?.viewports ?? {})].includes(viewport)) {
+  if (
+    viewport !== undefined &&
+    !['375', '768', '1280', ...Object.keys(model.studio?.viewports ?? {})].includes(viewport)
+  ) {
     return cannotRun(io, `no such viewport: ${viewport}`);
   }
   const outDir = resolve(io.cwd, out ?? join(where.root, 'design', '.render'));
@@ -261,9 +268,14 @@ export function runImpact(args: string[], io: Io): number {
   if (fatal) return cannotRun(io, fatal.message);
   const result = impactOf(model, targets[0] as string);
   if (result.kinds.length === 0) {
-    return cannotRun(io, `unknown target ${targets[0]}: not a component, token, entity, archetype, pattern, layout or file of design/`);
+    return cannotRun(
+      io,
+      `unknown target ${targets[0]}: not a component, token, entity, archetype, pattern, layout or file of design/`,
+    );
   }
-  io.stdout(json ? `${JSON.stringify(result.pages)}\n` : result.pages.map((p) => `${p}\n`).join(''));
+  io.stdout(
+    json ? `${JSON.stringify(result.pages)}\n` : result.pages.map((p) => `${p}\n`).join(''),
+  );
   return EXIT.ok;
 }
 

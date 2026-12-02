@@ -1,5 +1,5 @@
-import { type Model, type PageEntry, layoutPage, loadModel, withStressSet } from '@studio/core';
-import { renderDocument, type KitMap } from '@studio/renderer-web';
+import { layoutPage, loadModel, type Model, type PageEntry, withStressSet } from '@studio/core';
+import { type KitMap, renderDocument } from '@studio/renderer-web';
 import { loadKit } from './bundle.js';
 import type { WorkerRequest, WorkerResponse } from './protocol.js';
 
@@ -39,8 +39,10 @@ async function handle(message: WorkerRequest): Promise<void> {
     }
     view = stressed;
   }
-  let entry: PageEntry | undefined =
-    message.pageId === '@layout' ? layoutPage(view) : view.pages.find((p) => p.id === message.pageId);
+  const entry: PageEntry | undefined =
+    message.pageId === '@layout'
+      ? layoutPage(view)
+      : view.pages.find((p) => p.id === message.pageId);
   if (!entry) throw new Error(`no such page: ${message.pageId}`);
   const hrefs = message.hrefs;
   const out = renderDocument({
