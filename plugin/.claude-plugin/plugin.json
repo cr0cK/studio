@@ -1,0 +1,6 @@
+{
+  "name": "studio",
+  "version": "0.1.0",
+  "description": "studio's agents: the art director skill (studio:direct), one worker agent per level of the design model (tokens, entities, kit, layout, page) and the visual critic.",
+  "keywords": ["design", "design-system", "agents"]
+}
