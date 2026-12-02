@@ -1,0 +1,5 @@
+label=r8 peak_memory_current_MiB=1547 max_chromium_outside_scope=0 samples=35
+label=r32 peak_memory_current_MiB=2673 max_chromium_outside_scope=0 samples=33
+label=never peak_memory_current_MiB=6924 max_chromium_outside_scope=0 samples=30
+label=final1 peak_memory_current_MiB=1769 max_chromium_outside_scope=0 samples=31
+label=final2 peak_memory_current_MiB=1800 max_chromium_outside_scope=0 samples=31

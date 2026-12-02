@@ -14,7 +14,7 @@ Two unattended runs were made (the limit). **Run 2** is the one made with the co
 | §7 spacing values on the scale           | 6: 4, 8, 12, 16, 24 and 43 (an auto margin, see below)                                                                                 | 5: 4, 8, 12, 16, 32                 |
 | Dropped content restored or listed       | 28 proposed decisions D1 to D28, 15 of them deviations                                                                                 | 23 deviations (D15 to D37)          |
 | §4.3 `studio check` (limit 180 s)        | 124.7 s                                                                                                                                | 41.5 s                              |
-| §4.3 `studio check feed` (limit 45 s)    | **51.5 s** (the pre-fix code takes 47 to 48 s on the same model)                                                                       | 18.3 s                              |
+| §4.3 `studio check feed` (limit 45 s)    | **51.5 s** (the pre-fix code takes 47 to 52 s on the same model)                                                                       | 18.3 s                              |
 
 Input mockup, same measure: 54 text styles, 18 spacing values (14 off the 4 px scale). The machine was busier in run 2's timings (shared RAM, full swap, other
 sessions' Chromium); run 1's times were taken on a quiet machine, on a different model.
@@ -68,13 +68,15 @@ more than 4 open (`packages/critic/src/browser.test.ts`: recycling, the 4-page c
 Measure (`measure-memory.sh`: a full `studio check` of run 2's model in `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0`, `memory.current` every 2 s, every
 Chromium descendant's `/proc/<pid>/cgroup` checked):
 
-|                                                                       | Peak `memory.current`                                           | Result                | Chromium outside the scope |
-| --------------------------------------------------------------------- | --------------------------------------------------------------- | --------------------- | -------------------------- |
-| Before (old code; D-Bus fix applied from outside, so the scope holds) | 7638 MiB sampled, then killed at the 8 GiB cap after 29 samples | no output             | 0                          |
-| After, `RECYCLE_AFTER` 8                                              | 1756 MiB (1547 on a re-run)                                     | completes, 45 samples | 0                          |
-| After, `RECYCLE_AFTER` 16 (this PR)                                   | 1769 and 1800 MiB                                               | completes, 31 samples | 0                          |
+|                                                                       | Peak `memory.current`                                           | Result                     | Chromium outside the scope |
+| --------------------------------------------------------------------- | --------------------------------------------------------------- | -------------------------- | -------------------------- |
+| Before (old code; D-Bus fix applied from outside, so the scope holds) | 7638 MiB sampled, then killed at the 8 GiB cap after 29 samples | no output                  | 0                          |
+| After, `RECYCLE_AFTER` 8                                              | 1756 MiB (1547 on a re-run)                                     | completes, 45 samples      | 0                          |
+| After, `RECYCLE_AFTER` 16 (this PR)                                   | 1769 and 1800 MiB (`memory-recycle-sweep.txt`)                  | completes, 31 samples each | 0                          |
 
-Without the fix the scope did not hold at all (13.9 GB RSS, 7.7 GB in Chromium's own scope: the figures the other session measured, no data file here). Both timings are taken on a model that carries 2 errors, so they are not a clean §4.3 measurement. Recycling costs time: `studio check feed`, old vs new code, at `RECYCLE_AFTER` 8: 47.0 / 47.8 s vs 52.1 / 50.6 s (+8 %); at 16: 52.7 / 51.4 s vs 38.4 / 36.8 s (the old code slows down as its renderers grow). On `checks.test.ts` at 2 CPUs: main 78.5 s, 8 88.5 s, 16 81.9 s, 32 79 s; scope peak of the full check: 8 1.5 GiB, 16 1.8 GiB, 32 2.7 GiB, never 6.9 GiB. Data: `results/memory-*.txt`, `results/times-feed-old-vs-new.txt`.
+Without the fix the scope did not hold at all (13.9 GB RSS, 7.7 GB in Chromium's own scope: the figures the other session measured, no data file here). Recycling and time: on `checks.test.ts` at 2 CPUs, main 78.5 s, `RECYCLE_AFTER` 8 88.5 s (+13 %), 16 81.9 s (+4 %), 32 79.1 s, never 79.3 s. Peak of the full check (one run each): 8 1.5 GiB, 16 1.8 GiB, 32 2.7 GiB,
+no recycling 6.9 GiB. `studio check feed`, old vs new code (two runs each, noisy: the old code alone moved from 47.4 to 52.0 s between the two batches): at 8, 47.0 / 47.8 s vs 52.1 / 50.6 s; at 16, 52.7 / 51.4 s vs 38.4 / 36.8 s.
+These timings are taken on a model that carries 2 errors, so they are not a clean §4.3 measurement. Data: `results/memory-*.txt`, `results/checks-test-recycle-sweep.txt`, `results/times-feed-old-vs-new.txt`.
 
 ## The runs
 

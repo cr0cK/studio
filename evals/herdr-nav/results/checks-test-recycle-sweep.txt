@@ -1,0 +1,7 @@
+# packages/critic/src/checks.test.ts, taskset -c 0,1, vitest --maxWorkers=2, wall seconds, two runs per value
+main browser.ts   78.19 78.95
+RECYCLE_AFTER 8   84.27 88.74 87.55 89.49
+RECYCLE_AFTER 16  81.56 82.26
+RECYCLE_AFTER 32  79.17 79.02
+never             78.90 79.73
+no D-Bus env      101.33 95.18   (recycle 8)
