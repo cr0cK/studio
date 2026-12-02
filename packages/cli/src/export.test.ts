@@ -674,6 +674,18 @@ describe('what the export must not touch', () => {
   });
 });
 
+describe('export beside a running studio (LIV)', () => {
+  test('the files of design/.studio/ do not make the bundle dirty', async () => {
+    const dir = project();
+    writeFileSync(join(dir, 'design', '.gitignore'), '/.studio/\n/.render/\n/.export/\n');
+    commit(dir);
+    mkdirSync(join(dir, 'design', '.studio'));
+    writeFileSync(join(dir, 'design', '.studio', 'session.json'), '{}');
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, 'out', 'bundle.json'), 'utf8')).dirty).toBe(false);
+  });
+});
+
 describe('the atomic publication', () => {
   test('a failure between the two renames leaves the previous bundle at <dir>', async () => {
     const dir = project();

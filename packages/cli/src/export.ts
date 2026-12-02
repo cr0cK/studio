@@ -60,7 +60,10 @@ function headOf(root: string): string | null {
 function isDirty(root: string): boolean {
   const changes = changedFiles(root);
   if (!changes) return true;
-  const own = (f: string) => f.startsWith('design/.export/') || f.startsWith('design/.render/');
+  const own = (f: string) =>
+    f.startsWith('design/.export/') ||
+    f.startsWith('design/.render/') ||
+    f.startsWith('design/.studio/'); // a running studio's files (LIV)
   // An ignored file (a font under an ignored `design/fonts/`) goes into the bundle but not the commit.
   const ignored = ignoredFiles(root);
   if (!ignored) return true;
