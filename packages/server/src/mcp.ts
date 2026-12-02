@@ -1,8 +1,10 @@
+import { dirname } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { baseOf, bearer, callStudio, currentSession } from './client.js';
+import { assertUntrackedStore } from './store-guard.js';
 
 export const INSTRUCTIONS = `You are the art director of a studio up session. Call the hello tool first.
 What the owner does in the studio page reaches you as an event {id, kind, at, iteration?, payload}.
@@ -94,6 +96,12 @@ async function* readSse(
  * to stdout. Resolves with an exit code when Claude Code closes the pipe.
  */
 export async function runMcp(io: McpIo): Promise<number> {
+  try {
+    await assertUntrackedStore(dirname(dirname(io.studioDir)));
+  } catch (error) {
+    io.stderr(`studio: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 2;
+  }
   const first = currentSession(io.studioDir);
   if ('error' in first) {
     io.stderr(`studio: ${first.error.message}\n`);

@@ -1,4 +1,6 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -7,6 +9,18 @@ import { BIN, cleanup, pagePost, ports, repo, start } from './bridge-support.js'
 import { main } from './index.js';
 
 afterEach(cleanup);
+
+function trackedSessionRepo(): string {
+  const root = repo();
+  const dir = join(root, 'design', '.studio');
+  mkdirSync(dir);
+  writeFileSync(
+    join(dir, 'session.json'),
+    JSON.stringify({ port: 4600, token: 'x', pid: 2 ** 22 + 99 }),
+  );
+  execFileSync('git', ['add', '-f', 'design/.studio/session.json'], { cwd: root });
+  return root;
+}
 
 const Channel = z.object({
   method: z.literal('notifications/claude/channel'),
@@ -207,9 +221,11 @@ describe('studio mcp, driven by a stub session (LIV §4)', () => {
     await session.close();
   });
 
-  test('refuses to start without a running studio, and writes nothing to stdout', async () => {
-    const root = repo();
-    const child = spawn(process.execPath, [BIN, 'mcp'], { cwd: root });
+  test.each([
+    { when: 'without a running studio', setup: repo, message: 'no studio is running here' },
+    { when: 'with a tracked session.json', setup: trackedSessionRepo, message: 'tracked by git' },
+  ])('refuses to start $when and writes nothing to stdout', async ({ setup, message }) => {
+    const child = spawn(process.execPath, [BIN, 'mcp'], { cwd: setup() });
     let out = '';
     let err = '';
     child.stdout.on('data', (d) => {
@@ -221,13 +237,12 @@ describe('studio mcp, driven by a stub session (LIV §4)', () => {
     const code = await new Promise((resolve) => child.on('close', resolve));
     expect(code).toBe(2);
     expect(out).toBe('');
-    expect(err).toContain('no studio is running here');
+    expect(err).toMatch(/^studio: /);
+    expect(err).toContain(message);
   });
 
   test('refuses a session.json whose pid is not alive', async () => {
     const root = repo();
-    const { writeFileSync, mkdirSync } = await import('node:fs');
-    const { join } = await import('node:path');
     mkdirSync(join(root, 'design', '.studio'), { recursive: true });
     writeFileSync(
       join(root, 'design', '.studio', 'session.json'),
@@ -359,5 +374,12 @@ describe('studio inbox, the stub in inbox mode (LIV §4)', () => {
     expect(none.code).toBe(2);
     expect(none.err).toContain('no studio is running here');
     expect((await inbox(root, '--nope')).code).toBe(2);
+  });
+
+  test('exits 2 with empty stdout when session.json is tracked', async () => {
+    const { code, out, err } = await inbox(trackedSessionRepo());
+    expect(code).toBe(2);
+    expect(out).toBe('');
+    expect(err).toMatch(/^studio: .*tracked by git/);
   });
 });

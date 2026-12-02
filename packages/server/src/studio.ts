@@ -6,7 +6,7 @@ import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { Bridge, type Mode } from './bridge.js';
 import { createHandler } from './http.js';
-import { acquireLock, type LockHandle } from './lock.js';
+import { acquireLock, type LockHandle, type LockResult } from './lock.js';
 import {
   PORT_FIRST,
   PORT_LAST,
@@ -17,11 +17,11 @@ import {
   writeSession,
 } from './session.js';
 import { Store } from './store.js';
+import { assertUntrackedStore, StudioStartError } from './store-guard.js';
+
+export { StudioStartError } from './store-guard.js';
 
 const run = promisify(execFile);
-
-/** A reason `studio up` cannot start: printed, exit 2. */
-export class StudioStartError extends Error {}
 
 export interface StartOptions {
   /** The directory holding `design/`. */
@@ -60,29 +60,6 @@ async function git(root: string, args: string[]): Promise<string | undefined> {
     return (await run('git', args, { cwd: root })).stdout;
   } catch {
     return undefined;
-  }
-}
-
-async function assertUntrackedStore(
-  root: string,
-  pathspec: string,
-  gitOptions: string[] = [],
-): Promise<void> {
-  const args = [...gitOptions, 'ls-files', '-z', '--', pathspec];
-  let tracked: string;
-  try {
-    tracked = (await run('git', args, { cwd: root })).stdout;
-  } catch (cause) {
-    throw new StudioStartError(
-      'studio up needs a git checkout. The tracked-store check could not run.',
-      { cause },
-    );
-  }
-  if (tracked !== '') {
-    const command = ['git', ...gitOptions, 'rm', '-r', '-f', '--', `'${pathspec}'`].join(' ');
-    throw new StudioStartError(
-      `design/.studio/ is tracked by git, so its events could come from the repository. Run ${command} (the files go too), then studio up again.`,
-    );
   }
 }
 
@@ -139,23 +116,33 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
   const pid = o.pid ?? process.pid;
   // Studio writes its files under design/.studio/ and replays its logs: neither may come from a clone.
   for (const dir of [join(o.root, 'design'), studioDir]) {
+    let stats: ReturnType<typeof lstatSync>;
     try {
-      if (!lstatSync(dir).isDirectory())
-        throw new StudioStartError(`${dir} is a link, not a directory`);
-    } catch (error) {
-      if (error instanceof StudioStartError) throw error;
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      stats = lstatSync(dir);
+    } catch (cause) {
+      const code = (cause as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') continue;
+      throw new StudioStartError(`cannot inspect ${dir} (${code ?? String(cause)})`, { cause });
     }
+    if (stats.isSymbolicLink()) throw new StudioStartError(`${dir} is a link`);
+    if (!stats.isDirectory()) throw new StudioStartError(`${dir} is not a directory`);
   }
-  await assertUntrackedStore(o.root, ':(icase)design/.studio');
-  // The root index does not list the contents of a nested repository or submodule.
-  await assertUntrackedStore(o.root, ':(icase).studio', ['-C', 'design']);
+  await assertUntrackedStore(o.root);
   mkdirSync(studioDir, { recursive: true });
-  const locked = await acquireLock(studioDir, {
-    pid,
-    entry: o.entry,
-    ...(o.isStudio ? { isStudio: o.isStudio } : {}),
-  });
+  let locked: LockResult;
+  try {
+    locked = await acquireLock(studioDir, {
+      pid,
+      entry: o.entry,
+      ...(o.isStudio ? { isStudio: o.isStudio } : {}),
+    });
+  } catch (cause) {
+    const code = (cause as NodeJS.ErrnoException | undefined)?.code;
+    throw new StudioStartError(
+      `cannot acquire lock at ${join(studioDir, 'lock')} (${code ?? String(cause)})`,
+      { cause },
+    );
+  }
   if (!locked.ok) {
     if (locked.reason !== 'running') {
       throw new StudioStartError(

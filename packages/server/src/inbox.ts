@@ -1,4 +1,6 @@
+import { dirname } from 'node:path';
 import { callStudio } from './client.js';
+import { assertUntrackedStore } from './store-guard.js';
 
 /** The longest one `studio inbox --wait` waits: below a shell tool's own time limit. */
 export const INBOX_WAIT_S = 90;
@@ -18,6 +20,12 @@ export interface InboxIo {
  * nothing when none came in time. Exit 2 when no studio answers.
  */
 export async function runInbox(io: InboxIo): Promise<number> {
+  try {
+    await assertUntrackedStore(dirname(dirname(io.studioDir)));
+  } catch (error) {
+    io.stderr(`studio: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 2;
+  }
   const seconds = io.wait ? (io.waitSeconds ?? INBOX_WAIT_S) : 0;
   const result = await callStudio(
     io.studioDir,

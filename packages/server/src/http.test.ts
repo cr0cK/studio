@@ -338,6 +338,34 @@ describe('start (LIV §1)', () => {
     expect(readdirSync(outside).sort()).toEqual(['victim']);
   });
 
+  test.each(['design', 'design/.studio'])('refuses a regular file at %s', async (path) => {
+    const root = repo();
+    const file = join(root, path);
+    rmSync(file, { recursive: true, force: true });
+    writeFileSync(file, '');
+
+    await expect(start(root)).rejects.toThrow(`${file} is not a directory`);
+  });
+
+  test('reports the path and code when inspecting a directory fails', async () => {
+    const root = join(repo(), 'file');
+    writeFileSync(root, '');
+
+    const starting = start(root);
+    await expect(starting).rejects.toThrow(StudioStartError);
+    await expect(starting).rejects.toThrow(`cannot inspect ${join(root, 'design')} (ENOTDIR)`);
+  });
+
+  test('reports the path and code when acquiring the lock fails', async () => {
+    const root = repo();
+    const lock = join(root, 'design', '.studio', 'lock');
+    mkdirSync(lock, { recursive: true });
+
+    const starting = start(root);
+    await expect(starting).rejects.toThrow(StudioStartError);
+    await expect(starting).rejects.toThrow(`cannot acquire lock at ${lock} (EISDIR)`);
+  });
+
   test('a design/.studio/ tracked by git is not replayed: the studio refuses to start', async () => {
     const root = repo();
     const dir = join(root, 'design', '.studio');

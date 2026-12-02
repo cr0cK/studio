@@ -12,6 +12,7 @@ export {
   studioDirOf,
 } from './session.js';
 export type { ChatItem, StudioEvent } from './store.js';
+export { assertUntrackedStore } from './store-guard.js';
 export {
   type RunningStudio,
   type StartOptions,
