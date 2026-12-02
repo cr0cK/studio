@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BrowserUnavailable, type RenderChecksOptions } from '@studio/critic';
+import { readDesignFiles } from '@studio/server';
 import { afterEach, describe, expect, test } from 'vitest';
 import { type Critic, main } from './index.js';
 import { noBrowserReferences } from './test-support.js';
@@ -82,6 +83,18 @@ async function run(cwd: string, critic: Critic, ...argv: string[]) {
   });
   return { code, out, err };
 }
+
+test('the CLI design reader includes JavaScript source files', () => {
+  const sources = {
+    'design/kit/web/helper.js': 'export const label = "JS";\n',
+    'design/kit/web/helper.jsx': 'export const label = <span>JSX</span>;\n',
+    'design/kit/web/helper.mjs': 'export const label = "ES module";\n',
+    'design/kit/web/helper.cjs': 'module.exports = "CommonJS";\n',
+  };
+  const dir = project();
+  for (const [path, content] of Object.entries(sources)) writeFileSync(join(dir, path), content);
+  expect(readDesignFiles(dir)).toMatchObject(sources);
+});
 
 describe('studio check draws what the stage says', () => {
   test('--quick is passed on; every page is drawn at stage pages, with the layout', async () => {

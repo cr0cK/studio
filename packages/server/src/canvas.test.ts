@@ -268,23 +268,28 @@ test('reuses the worker for model and CSS edits, restarts for code, kit names an
   }
 });
 
-test('a pending draw retries on the replacement worker after a kit edit', async () => {
+test.each([1, 2])('a pending draw succeeds after %i kit worker restarts', async (restarts) => {
   const root = demo();
   const component = join(root, BUTTON);
-  const entered = join(root, 'render-entered');
-  // Keep the first render in progress until the watcher retires this worker.
-  writeFileSync(
-    component,
-    `export default function Button() {
-      process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(entered)}, '');
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
-      return <b>Retired worker</b>;
-    }`,
-  );
+  const marker = (attempt: number) => join(root, `render-entered-${attempt}`);
+  // Keep each render in progress until the watcher retires that worker.
+  const blocked = (attempt: number) => `export default function Button() {
+    process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(marker(attempt))}, '');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+    return <b>Retired worker</b>;
+  }`;
+  writeFileSync(component, blocked(1));
   const { get } = await open(root);
   const pending = get('/draw/kit/Button');
-  await expect.poll(() => existsSync(entered), { timeout: 15_000 }).toBe(true);
-  writeFileSync(component, 'export default function Button() { return <b>Replacement worker</b> }');
+  for (let attempt = 1; attempt <= restarts; attempt++) {
+    await expect.poll(() => existsSync(marker(attempt)), { timeout: 15_000 }).toBe(true);
+    writeFileSync(
+      component,
+      attempt < restarts
+        ? blocked(attempt + 1)
+        : 'export default function Button() { return <b>Replacement worker</b> }',
+    );
+  }
   expect(await check(pending, 200)).toContain('Replacement worker');
 });
 

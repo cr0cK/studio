@@ -28,6 +28,7 @@ interface GoodDesign {
 
 export const fontPath = '/api/design-font';
 const CODE_FILE = /\.(?:tsx?|jsx?|mjs|cjs)$/;
+const MAX_DRAW_ATTEMPTS = 5;
 
 function changedKeys(before: Record<string, string> | undefined, after: Record<string, string>) {
   return [...new Set([...Object.keys(before ?? {}), ...Object.keys(after)])].filter(
@@ -171,7 +172,7 @@ export class Canvas {
 
   private refresh(change: DesignChange): void {
     try {
-      const files = readDesignFiles(this.root, CODE_FILE);
+      const files = readDesignFiles(this.root);
       const { model, findings, fatal } = loadModel(files);
       const errors = findings
         .filter(
@@ -264,19 +265,24 @@ export class Canvas {
   }
 
   async draw(url: URL): Promise<{ status: number; html: string }> {
-    const design = this.good;
+    let design = this.good;
     if (!design) return { status: 409, html: 'design/ has errors' };
-    try {
-      return await this.drawFrom(url, design).catch((error: unknown) => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.drawFrom(url, design);
+      } catch (error) {
+        if (error instanceof URIError) return { status: 400, html: 'Malformed drawing address' };
         const latest = this.good;
-        if (!(error instanceof RenderError) || !latest || latest.worker === design.worker) {
-          throw error;
+        if (
+          attempt === MAX_DRAW_ATTEMPTS ||
+          !(error instanceof RenderError) ||
+          !latest ||
+          latest.worker === design.worker
+        ) {
+          return { status: 500, html: describeThrown(error) };
         }
-        return this.drawFrom(url, latest);
-      });
-    } catch (error) {
-      if (error instanceof URIError) return { status: 400, html: 'Malformed drawing address' };
-      return { status: 500, html: describeThrown(error) };
+        design = latest;
+      }
     }
   }
 

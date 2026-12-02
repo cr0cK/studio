@@ -1,14 +1,14 @@
 import { type Dirent, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
-const TEXT = /\.(json|md|tsx?|css|svg)$/;
+const TEXT = /\.(?:json|md|tsx?|jsx?|mjs|cjs|css|svg)$/;
 const SKIPPED_DIRS = new Set(['.studio', '.render', '.export', 'extract', 'node_modules']);
 
 /**
- * Every file of `design/` as a map of `design/…` paths to contents. Callers can include additional
- * text formats. Other files (such as fonts) are listed with empty content.
+ * Every file of `design/` as a map of `design/…` paths to contents. Non-text files such as fonts
+ * are listed with empty content.
  */
-export function readDesignFiles(root: string, extraText?: RegExp): Record<string, string> {
+export function readDesignFiles(root: string): Record<string, string> {
   const files: Record<string, string> = {};
   const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -17,8 +17,7 @@ export function readDesignFiles(root: string, extraText?: RegExp): Record<string
         if (!SKIPPED_DIRS.has(entry.name) || dir !== join(root, 'design')) walk(full);
       } else if (entry.isFile()) {
         const path = relative(root, full).split(sep).join('/');
-        const text = TEXT.test(entry.name) || extraText?.test(entry.name);
-        files[path] = text ? readFileSync(full, 'utf8') : '';
+        files[path] = TEXT.test(entry.name) ? readFileSync(full, 'utf8') : '';
       }
     }
   };
