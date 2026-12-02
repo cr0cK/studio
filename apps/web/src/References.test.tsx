@@ -2,7 +2,7 @@ import type { ComponentProps, ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, test, vi } from 'vitest';
 import { postReference, type ReferenceItem, type ReferenceSet } from './api';
-import { ReferenceCard, ReferenceDialog, References } from './References';
+import { ReferenceCard, ReferenceDialog, References, referencePostFeedback } from './References';
 
 const settings: ReferenceItem = {
   id: 'i1',
@@ -175,4 +175,18 @@ test('distinguishes a vanished reference from other server failures', async () =
   );
   expect(html).toContain(`role="alert">${message}</p>`);
   expect(html).toContain('Comment (optional)');
+});
+
+test('shows a pending post error in the panel if the owner closed the dialog', () => {
+  const submitted = {} as HTMLDialogElement;
+  const other = {} as HTMLDialogElement;
+  const message = 'Could not revise the checkpoint.';
+  const result = { error: message };
+  expect(referencePostFeedback(result, submitted, null)).toEqual({
+    error: { message, inPanel: true },
+  });
+  expect(referencePostFeedback(result, submitted, submitted)).toEqual({
+    error: { message, inPanel: false },
+  });
+  expect(referencePostFeedback(result, submitted, other)).toBeUndefined();
 });

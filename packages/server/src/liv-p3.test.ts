@@ -179,7 +179,10 @@ test.each(['accept', 'refuse', 'abandon'] as const)(
     });
     expect(working.revision?.dirty).toBe(true);
     expect(working.warnings).not.toContainEqual(dirtyWarning);
-    expect(await page('reference', { ...selection, comment: 'While working' })).toEqual({ id: 1 });
+    expect(await page('reference', { ...selection, comment: 'While working' })).toEqual({
+      id: 1,
+      queued: true,
+    });
     expect((await state()).references[0]?.items[0]?.queued).toBe(true);
     expect(referenceLog(root)).toEqual([
       {
@@ -200,7 +203,7 @@ test.each(['accept', 'refuse', 'abandon'] as const)(
     await page('annotate', pin(root, 'order-1'));
     await page('chat', { text: 'While you work' });
     await page('annotate', pin(root, 'order-2'));
-    expect(await page('reference', selection)).toEqual({ id: 2 });
+    expect(await page('reference', selection)).toEqual({ id: 2, queued: true });
     const queued = await state();
     expect(queued.annotations.map((pin) => pin.queued)).toEqual([true, true]);
     expect(queued.references[0]?.items[0]?.queued).toBe(true);
@@ -403,13 +406,13 @@ test('checkpoint selections deliver in order and leave the unanswered card in wo
     'reference',
     'reference',
   ]);
-  expect(studio.bridge.store.events.slice(1).map((event) => event.payload.comment)).toEqual([
-    'first',
-    'second',
+  expect(studio.bridge.store.events.slice(1)).toMatchObject([
+    { iteration, payload: { comment: 'first' } },
+    { iteration, payload: { comment: 'second' } },
   ]);
 });
 
-test('accepts a queued reference when checkpoint revision fails review', async () => {
+test('delivers the reference when a changed checkpoint returns to working', async () => {
   const { root, studio } = await fixture();
   const { page, worker, state } = api(studio);
   const selection = await createReference(studio);
@@ -423,19 +426,45 @@ test('accepts a queued reference when checkpoint revision fails review', async (
   git(root, 'switch', '-qc', 'moved');
   const response = await postJson(studio.port, '/api/reference', owner(studio), selection);
   expect(response.status).toBe(200);
-  expect(JSON.parse(response.body)).toEqual({ id: 1, queued: true });
-  expect(referenceLog(root)).toMatchObject([{ ...selection, type: 'queued', n: 1 }]);
-  expect((await state()).references[0]?.items[0]?.queued).toBe(true);
+  expect(JSON.parse(response.body)).toEqual({ id: 1 });
   expect(studio.bridge.store.events).toMatchObject([
     { kind: 'references-ready' },
     { kind: 'iteration', payload: { outcome: 'changed-since-review' } },
+    { kind: 'reference', iteration, payload: selection },
   ]);
+  const snapshot = await state();
+  expect(snapshot.iteration?.outcome).toBe('working');
+  expect(snapshot.references[0]?.items[0]?.queued).toBe(false);
   expect(await page('iteration/abandon', { iteration })).toEqual({ applied: true });
-  expect(studio.bridge.store.events.at(-1)).toMatchObject({
-    kind: 'reference',
-    payload: selection,
-  });
   expect(studio.bridge.store.events.filter((event) => event.kind === 'reference')).toHaveLength(1);
+});
+
+test('keeps the reference queued when a failed revision leaves the checkpoint ready', async () => {
+  const { root, studio } = await fixture();
+  const { page, worker, state } = api(studio);
+  const selection = await createReference(studio);
+  const { iteration } = await worker('plan', plan);
+  writeFileSync(join(root, 'design/IA.md'), '# Information architecture');
+  await worker('checkpoint', {
+    iteration,
+    step: 'IA',
+    artifacts: [{ label: 'IA', path: 'design/IA.md' }],
+  });
+  const log = join(root, 'design/.studio/iterations.jsonl');
+  const backup = `${log}.backup`;
+  renameSync(log, backup);
+  mkdirSync(log);
+  try {
+    expect(await page('reference', selection)).toEqual({ id: 1, queued: true });
+    const snapshot = await state();
+    expect(snapshot.iteration?.outcome).toBe('ready');
+    expect(snapshot.references[0]?.items[0]?.queued).toBe(true);
+    expect(referenceLog(root)).toMatchObject([{ ...selection, type: 'queued', n: 1 }]);
+    expect(studio.bridge.store.events.map((event) => event.kind)).toEqual(['references-ready']);
+  } finally {
+    rmdirSync(log);
+    renameSync(backup, log);
+  }
 });
 
 test('accepts a queued reference when another answer revised the checkpoint first', async () => {

@@ -139,7 +139,13 @@ export class Bridge {
     this.referenceQueue = new ReferenceQueue(studioDir, store.maxReferenceNumber);
     this.referenceSets = new References(studioDir, {
       ...(options.referenceDownload && { download: options.referenceDownload }),
-      protectedSets: () => new Set([...this.referenceQueue.pending.values()].map(({ set }) => set)),
+      protectedSets: () => {
+        const sets = new Set([...this.referenceQueue.pending.values()].map(({ set }) => set));
+        for (const { kind, payload } of store.pending()) {
+          if (kind === 'reference' && typeof payload.set === 'string') sets.add(payload.set);
+        }
+        return sets;
+      },
       onReady: (ready) => {
         try {
           this.deliver(store.addEvent('references-ready', ready));
@@ -445,12 +451,18 @@ export class Bridge {
         revision.queued.push(record);
       } else {
         const queued = [record];
-        // Posts for the same card share a revision. If it does not apply, the normal
-        // end-of-iteration flush will deliver the selections already saved in the queue.
+        // Posts for the same card share a revision. A stale review can take the card
+        // back to working even when the revision returns an error.
         const task = this.iterations
           .reviseCheckpoint(current.id)
           .then((result) => {
-            if (result.ok && result.value.applied) this.flushOwnerEvents(queued);
+            const revised = this.iterations.current;
+            if (
+              (result.ok && result.value.applied) ||
+              (!result.ok && revised?.id === current.id && revised.outcome === 'working')
+            ) {
+              this.flushOwnerEvents({ iteration: current.id, references: queued });
+            }
           })
           .finally(() => {
             if (this.referenceRevision?.task === task) this.referenceRevision = undefined;
@@ -458,11 +470,12 @@ export class Bridge {
         revision = this.referenceRevision = { id, queued, task };
       }
       await revision.task;
-      if (!this.store.hasReferenceEvent(record.n)) return { id: record.n, queued: true };
     } else {
       this.flushOwnerEvents();
     }
-    return { id: record.n };
+    return this.store.hasReferenceEvent(record.n)
+      ? { id: record.n }
+      : { id: record.n, queued: true };
   }
 
   async checkpointAnswer(body: Record<string, unknown>): Promise<{ applied: boolean }> {
@@ -561,12 +574,15 @@ export class Bridge {
 
   // ---- delivery ----
 
-  private flushOwnerEvents(checkpointReferences?: readonly QueuedReference[]): void {
-    if (this.closed || (!checkpointReferences && !this.iterations.canReleaseAnnotations)) return;
-    const pins = checkpointReferences
+  private flushOwnerEvents(checkpoint?: {
+    iteration: number;
+    references: readonly QueuedReference[];
+  }): void {
+    if (this.closed || (!checkpoint && !this.iterations.canReleaseAnnotations)) return;
+    const pins = checkpoint
       ? []
       : this.annotations.pins.filter((pin) => !this.publishedPins.has(pin.id));
-    const references = checkpointReferences ?? this.referenceQueue.pending.values();
+    const references = checkpoint?.references ?? this.referenceQueue.pending.values();
     // Older annotation logs have no timestamp. They predate references, and a stable sort
     // preserves their pin order as well as putting annotations first on a timestamp tie.
     const pending = [
@@ -588,7 +604,7 @@ export class Bridge {
           const { type: _type, n, at: _at, ...payload } = entry.record;
           if (!this.referenceQueue.pending.has(n)) continue;
           if (!this.store.hasReferenceEvent(n)) {
-            this.deliver(this.store.addEvent('reference', payload, undefined, n));
+            this.deliver(this.store.addEvent('reference', payload, checkpoint?.iteration, n));
           }
           this.referenceQueue.markDelivered(n);
         }
@@ -599,7 +615,7 @@ export class Bridge {
         return;
       }
     }
-    if (!checkpointReferences && this.ownerQueueError) {
+    if (!checkpoint && this.ownerQueueError) {
       this.ownerQueueError = undefined;
       updated = true;
     }

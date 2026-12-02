@@ -302,17 +302,26 @@ test('never writes through a set directory replaced by a symlink during a downlo
   expect(readdirSync(outside)).toEqual([]);
 });
 
-test('an image write failure reports the whole set failed without publishing it', async () => {
+test('publishes the set with an item error when one image cannot be written', async () => {
   const onReady = vi.fn();
   const refs = open({ onReady, download: async () => success });
   refs.create('search', [withImage, withImage]);
   const dir = join(referencesDir, 's1');
   mkdirSync(join(dir, 'i1.png'));
-  await vi.waitFor(() => expect(onReady.mock.calls).toEqual([[{ set: 's1', ok: 0, failed: 2 }]]));
+  await vi.waitFor(() => expect(onReady).toHaveBeenCalledOnce());
   await refs.close();
-  expect(onReady).toHaveBeenCalledOnce();
-  expect(existsSync(join(dir, 'set.json'))).toBe(false);
-  expect(refs.list()).toEqual([]);
+  expect(onReady).toHaveBeenCalledWith({ set: 's1', ok: 1, failed: 1 });
+  const saved = JSON.parse(readFileSync(join(dir, 'set.json'), 'utf8'));
+  expect(saved).toMatchObject({
+    id: 's1',
+    items: [
+      { id: 'i1', image: null, error: 'could not save image' },
+      { id: 'i2', image: 'i2.png', error: null },
+    ],
+  });
+  expect(refs.get('s1')).toEqual(saved);
+  expect(open().get('s1')).toEqual(saved);
+  expect(readFileSync(join(dir, 'i2.png'))).toEqual(png);
 });
 
 test('never writes through a symlink at the metadata staging path', async () => {

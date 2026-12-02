@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { Snapshot } from './bridge.js';
@@ -200,6 +208,52 @@ describe('reference selection (MCP §1.3)', () => {
     }
   });
 
+  test('keeps an unacknowledged reference image through retention and replays its event', async () => {
+    const root = iterationRepo();
+    const bytes = Buffer.from('89504e470d0a1a0a0000', 'hex');
+    const studio = await start(root, {
+      referenceDownload: async () => ({ ok: true, bytes, type: 'image/png' }),
+    });
+    await postJson(studio.port, '/agent/references', agent(studio), {
+      query: 'search',
+      items: [{ ...item, imageUrl: 'https://images.test/search.png' }],
+    });
+    await vi.waitFor(() => expect(studio.bridge.store.events).toHaveLength(1));
+    expect(await studio.bridge.reference({ set: 's1', item: 'i1' })).toEqual({ id: 1 });
+    const path = 'design/.studio/references/s1/i1.png';
+    const event = studio.bridge.store.pending().find(({ kind }) => kind === 'reference');
+    expect(event).toMatchObject({ payload: { set: 's1', image: path } });
+    await studio.close();
+
+    const dir = join(root, 'design/.studio/references');
+    const original = JSON.parse(readFileSync(join(dir, 's1', 'set.json'), 'utf8'));
+    const withoutImage = { ...original.items[0], image: null, error: 'no image' };
+    for (let n = 2; n <= 21; n++) {
+      const id = `s${n}`;
+      mkdirSync(join(dir, id));
+      writeFileSync(
+        join(dir, id, 'set.json'),
+        JSON.stringify({ ...original, id, items: [withoutImage] }),
+      );
+    }
+
+    const restarted = await start(root);
+    const stream = await sse(restarted.port, '/agent/stream', agent(restarted));
+    try {
+      const replayed = await stream.wait(
+        (message) =>
+          message.event === 'event' && (message.data as { kind: string }).kind === 'reference',
+      );
+      expect(replayed.data).toEqual(event);
+      const snapshot = await state(restarted.port, owner(restarted));
+      expect(snapshot.references).toHaveLength(21);
+      expect(snapshot.references.at(-1)).toMatchObject({ id: 's1', items: [{ queued: false }] });
+      expect(readFileSync(join(root, path))).toEqual(bytes);
+    } finally {
+      stream.close();
+    }
+  });
+
   test('keeps an unwritable event queued and releases it before the next selection', async () => {
     const root = iterationRepo();
     const studio = await start(root);
@@ -214,7 +268,9 @@ describe('reference selection (MCP §1.3)', () => {
     mkdirSync(events);
     const select = (comment: string) =>
       postJson(studio.port, '/api/reference', owner(studio), { set: 's1', item: 'i1', comment });
-    expect((await select('first')).status).toBe(200);
+    const first = await select('first');
+    expect(first.status).toBe(200);
+    expect(JSON.parse(first.body)).toEqual({ id: 1, queued: true });
     const before = await state(studio.port, owner(studio));
     expect(before.references[0]?.items[0]?.queued).toBe(true);
     expect(before.warnings).toContainEqual(expect.stringContaining('Cannot deliver references:'));
@@ -222,7 +278,9 @@ describe('reference selection (MCP §1.3)', () => {
 
     rmdirSync(events);
     renameSync(backup, events);
-    expect((await select('second')).status).toBe(200);
+    const second = await select('second');
+    expect(second.status).toBe(200);
+    expect(JSON.parse(second.body)).toEqual({ id: 2 });
     expect(studio.bridge.store.events.slice(1).map((e) => e.payload.comment)).toEqual([
       'first',
       'second',
@@ -257,6 +315,7 @@ describe('reference selection (MCP §1.3)', () => {
       item: 'i1',
     });
     expect(result.status).toBe(200);
+    expect(JSON.parse(result.body)).toEqual({ id: 1 });
     await studio.close();
     rmdirSync(queue);
     renameSync(backup, queue);

@@ -8,6 +8,17 @@ import {
 
 const NO_SETS: readonly ReferenceSet[] = [];
 
+export function referencePostFeedback(
+  result: Awaited<ReturnType<typeof postReference>>,
+  submitted: HTMLDialogElement,
+  active: HTMLDialogElement | null,
+) {
+  // A reply from a dismissed dialog cannot replace a different preview the owner opened.
+  if (active && active !== submitted) return;
+  if ('error' in result) return { error: { message: result.error, inPanel: active === null } };
+  return result;
+}
+
 function referenceImage(item: ReferenceItem): string | undefined {
   if (item.image && /^\/api\/references\/[\w-]+\/[\w-]+\/image$/.test(item.image)) {
     return item.image;
@@ -153,7 +164,7 @@ export function References({
 }) {
   const [selection, setSelection] = useState<ReferenceSelection>();
   const [goneFrom, setGoneFrom] = useState<readonly ReferenceSet[] | null>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<{ message: string; inPanel: boolean }>();
   const [pending, setPending] = useState(false);
   const posting = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -196,16 +207,16 @@ export function References({
     setPending(false);
 
     if ('gone' in result) reloadSnapshot();
-    // A reply from a dismissed dialog cannot replace a different preview the owner opened.
-    if (dialog.current && dialog.current !== modal) return;
-    if ('ok' in result) {
+    const feedback = referencePostFeedback(result, modal, dialog.current);
+    if (!feedback) return;
+    if ('ok' in feedback) {
       setSelection(undefined);
       onStarted();
-    } else if ('gone' in result) {
+    } else if ('gone' in feedback) {
       setSelection(undefined);
       setGoneFrom(null);
-    } else if (dialog.current === modal) {
-      setError(result.error);
+    } else {
+      setError(feedback.error);
     }
   }
 
@@ -214,6 +225,11 @@ export function References({
       {goneFrom !== undefined && (
         <p className="banner" role="alert">
           This reference no longer exists
+        </p>
+      )}
+      {error?.inPanel && (
+        <p className="banner" role="alert">
+          {error.message}
         </p>
       )}
       {sets.length === 0 && (
@@ -249,7 +265,7 @@ export function References({
           item={item}
           disabledReason={disabledReason}
           pending={pending}
-          error={error}
+          error={error?.inPanel ? undefined : error?.message}
           onClose={() => setSelection(undefined)}
           onStart={start}
         />

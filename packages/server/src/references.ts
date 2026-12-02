@@ -335,11 +335,10 @@ export class References {
         writeNewFile(join(dir, image), bytes);
         return { ...item, id, image, error: null };
       } catch {
-        // Let the other downloads settle before reporting a failed set.
-        return undefined;
+        return { ...item, id, image: null, error: 'could not save image' };
       }
     });
-    if (signal.aborted || !items.every((item) => item !== undefined)) return 0;
+    if (signal.aborted) return 0;
     this.assertSetDirectory(dir);
     const set = { id, query, at, items };
     const temp = join(dir, 'set.json.tmp');
