@@ -19,6 +19,7 @@ import {
   readDesignFiles,
   runInbox,
   runMcp,
+  type StartOptions,
   StudioStartError,
   startStudio,
   studioDirOf,
@@ -49,6 +50,7 @@ export interface UpSeams {
   pingDelayMs?: number;
   pingTimeoutMs?: number;
   isStudio?: (pid: number) => Promise<boolean>;
+  referenceDownload?: StartOptions['referenceDownload'];
   /** Called once the server listens. */
   ready?: (studio: RunningStudio) => void;
 }
@@ -205,6 +207,7 @@ export async function runUp(args: string[], io: Io): Promise<number> {
       ...(seams.pingDelayMs === undefined ? {} : { pingDelayMs: seams.pingDelayMs }),
       ...(seams.pingTimeoutMs === undefined ? {} : { pingTimeoutMs: seams.pingTimeoutMs }),
       ...(seams.isStudio ? { isStudio: seams.isStudio } : {}),
+      ...(seams.referenceDownload && { referenceDownload: seams.referenceDownload }),
       onLockLost: () => {
         io.stderr('studio: another studio took the lock; stopping\n');
         finish(EXIT.cannotRun);
