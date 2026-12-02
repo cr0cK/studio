@@ -29,6 +29,7 @@ React 19 + Vite, zod.
 | `packages/cli`          | The `studio` commands: init, check, render, export... |
 | `packages/renderer-web` | Static web drawing of a page state                    |
 | `apps/web`              | The studio UI                                         |
+| `plugin`                | Claude Code plugin: `studio:direct`, worker agents    |
 | `design/`               | (in a product repo, not here) the design model        |
 | `docs/`                 | `architecture.md`, `specs/`                           |
 

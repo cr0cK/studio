@@ -1,0 +1,11 @@
+{
+  "name": "studio",
+  "owner": { "name": "studio" },
+  "plugins": [
+    {
+      "name": "studio",
+      "source": "./plugin",
+      "description": "The art director skill (studio:direct), the worker agents and the visual critic of studio."
+    }
+  ]
+}
