@@ -1,0 +1,46 @@
+{
+  "name": "AppBar",
+  "description": "The title bar of a page.",
+  "variants": {},
+  "states": [
+    "default"
+  ],
+  "slots": {
+    "actions": {
+      "accepts": [
+        "IconButton",
+        "Button"
+      ],
+      "required": false,
+      "many": true
+    }
+  },
+  "props": {
+    "title": {
+      "type": "string",
+      "required": true
+    }
+  },
+  "tokens": [
+    "color.on-surface",
+    "color.surface",
+    "size.control.md",
+    "space.16",
+    "space.8",
+    "type.title"
+  ],
+  "interactive": false,
+  "truncate": false,
+  "adapt": {
+    "compact": {
+      "overflow": {
+        "slot": "actions",
+        "keep": 1,
+        "into": "Menu"
+      }
+    }
+  },
+  "provenance": {
+    "source": "hand"
+  }
+}

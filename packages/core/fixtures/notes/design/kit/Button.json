@@ -1,0 +1,53 @@
+{
+  "name": "Button",
+  "description": "An action.",
+  "variants": {
+    "kind": [
+      "primary",
+      "secondary",
+      "ghost",
+      "destructive"
+    ]
+  },
+  "states": [
+    "default",
+    "pressed",
+    "disabled"
+  ],
+  "slots": {},
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "icon": {
+      "type": "icon",
+      "required": false
+    },
+    "onPress": {
+      "type": "action",
+      "required": false
+    }
+  },
+  "tokens": [
+    "color.danger",
+    "color.focus",
+    "color.on-danger",
+    "color.on-primary",
+    "color.on-surface",
+    "color.primary",
+    "color.surface",
+    "radius.md",
+    "size.control.md",
+    "size.focus-ring",
+    "space.16",
+    "space.8",
+    "type.label"
+  ],
+  "interactive": true,
+  "truncate": false,
+  "adapt": {},
+  "provenance": {
+    "source": "hand"
+  }
+}

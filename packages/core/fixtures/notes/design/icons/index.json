@@ -1,0 +1,20 @@
+{
+  "add": {
+    "source": "seed"
+  },
+  "delete": {
+    "source": "seed"
+  },
+  "more": {
+    "source": "seed"
+  },
+  "note": {
+    "source": "seed"
+  },
+  "folder": {
+    "source": "seed"
+  },
+  "search": {
+    "source": "seed"
+  }
+}

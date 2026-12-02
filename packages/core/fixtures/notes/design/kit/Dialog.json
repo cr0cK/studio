@@ -1,0 +1,52 @@
+{
+  "name": "Dialog",
+  "description": "A modal question.",
+  "variants": {},
+  "states": [
+    "default"
+  ],
+  "slots": {
+    "body": {
+      "accepts": [
+        "Text",
+        "Stack",
+        "TextField"
+      ],
+      "required": true,
+      "many": true
+    },
+    "actions": {
+      "accepts": [
+        "Button"
+      ],
+      "required": true,
+      "many": true
+    }
+  },
+  "props": {
+    "title": {
+      "type": "string",
+      "required": true
+    }
+  },
+  "tokens": [
+    "color.on-surface-raised",
+    "color.surface-raised",
+    "elevation.lg",
+    "radius.lg",
+    "space.16",
+    "space.24",
+    "type.heading"
+  ],
+  "interactive": false,
+  "truncate": false,
+  "adapt": {
+    "compact": {
+      "as": "Sheet"
+    }
+  },
+  "provenance": {
+    "source": "hand"
+  },
+  "layer": "modal"
+}

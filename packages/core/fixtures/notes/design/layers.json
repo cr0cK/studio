@@ -1,0 +1,81 @@
+{
+  "layers": [
+    {
+      "name": "base",
+      "elevation": null,
+      "scrim": false,
+      "focusTrap": false,
+      "over": []
+    },
+    {
+      "name": "sticky",
+      "elevation": "elevation.sm",
+      "scrim": false,
+      "focusTrap": false,
+      "over": [
+        "base"
+      ]
+    },
+    {
+      "name": "popover",
+      "elevation": "elevation.md",
+      "scrim": false,
+      "focusTrap": false,
+      "over": [
+        "base",
+        "sticky"
+      ]
+    },
+    {
+      "name": "drawer",
+      "elevation": "elevation.lg",
+      "scrim": true,
+      "focusTrap": true,
+      "over": [
+        "base",
+        "sticky"
+      ]
+    },
+    {
+      "name": "modal",
+      "elevation": "elevation.lg",
+      "scrim": true,
+      "focusTrap": true,
+      "over": [
+        "base",
+        "sticky",
+        "drawer"
+      ]
+    },
+    {
+      "name": "toast",
+      "elevation": "elevation.md",
+      "scrim": false,
+      "focusTrap": false,
+      "over": [
+        "base",
+        "sticky",
+        "popover",
+        "drawer",
+        "modal"
+      ]
+    },
+    {
+      "name": "tooltip",
+      "elevation": "elevation.sm",
+      "scrim": false,
+      "focusTrap": false,
+      "over": [
+        "base",
+        "sticky",
+        "popover",
+        "drawer",
+        "modal",
+        "toast"
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "seed"
+  }
+}

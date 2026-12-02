@@ -1,0 +1,46 @@
+{
+  "name": "Sheet",
+  "description": "A panel that slides over the page.",
+  "variants": {},
+  "states": [
+    "default"
+  ],
+  "slots": {
+    "body": {
+      "accepts": [
+        "Text",
+        "Stack",
+        "TextField"
+      ],
+      "required": true,
+      "many": true
+    },
+    "actions": {
+      "accepts": [
+        "Button"
+      ],
+      "required": true,
+      "many": true
+    }
+  },
+  "props": {
+    "title": {
+      "type": "string",
+      "required": true
+    }
+  },
+  "tokens": [
+    "color.on-surface-raised",
+    "color.surface-raised",
+    "elevation.lg",
+    "radius.lg",
+    "space.16"
+  ],
+  "interactive": false,
+  "truncate": false,
+  "adapt": {},
+  "provenance": {
+    "source": "hand"
+  },
+  "layer": "drawer"
+}

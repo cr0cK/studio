@@ -1,0 +1,93 @@
+import { execFileSync } from 'node:child_process';
+import {
+  closeSync,
+  existsSync,
+  fchmodSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+
+const TEXT = /\.(json|md|tsx?|css|svg)$/;
+const SKIPPED_DIRS = new Set(['.render', '.export', 'extract', 'node_modules']);
+
+/** The directory holding `design/`: the given one or its nearest parent. */
+export function findDesignRoot(cwd: string): string | undefined {
+  let dir = resolve(cwd);
+  for (;;) {
+    const candidate = join(dir, 'design');
+    if (existsSync(candidate) && statSync(candidate).isDirectory()) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+export function inGitRepository(dir: string): boolean {
+  try {
+    execFileSync('git', ['rev-parse', '--is-inside-work-tree'], {
+      cwd: dir,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Every file of `design/` as a map of `design/…` paths to contents. Files that are not text (the
+ * fonts) are listed with an empty content: the checks only need to know they exist.
+ */
+export function readDesignFiles(root: string): Record<string, string> {
+  const files: Record<string, string> = {};
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!SKIPPED_DIRS.has(entry.name) || dir !== join(root, 'design')) walk(full);
+      } else if (entry.isFile()) {
+        const path = relative(root, full).split(sep).join('/');
+        files[path] = TEXT.test(entry.name) ? readFileSync(full, 'utf8') : '';
+      }
+    }
+  };
+  walk(join(root, 'design'));
+  return files;
+}
+
+/**
+ * Writes a file by renaming a temporary file over it: a symbolic link at the target is replaced,
+ * never followed, so the file it points to stays untouched.
+ */
+export function writeFileReplacing(path: string, content: string): void {
+  const temp = `${path}.${process.pid}.tmp`;
+  let mode: number | undefined;
+  try {
+    const stat = lstatSync(path);
+    // Only a regular file lends its mode; a link gets the default.
+    if (stat.isFile()) mode = stat.mode & 0o777;
+  } catch {
+    // a new file keeps the default mode
+  }
+  // `wx` throws before creating anything when the name is taken, so a colliding file is never removed.
+  const fd = openSync(temp, 'wx', 0o600);
+  try {
+    try {
+      writeFileSync(fd, content);
+      fchmodSync(fd, mode ?? 0o666 & ~process.umask());
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, path);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+}
