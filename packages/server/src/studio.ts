@@ -63,6 +63,29 @@ async function git(root: string, args: string[]): Promise<string | undefined> {
   }
 }
 
+async function assertUntrackedStore(
+  root: string,
+  pathspec: string,
+  gitOptions: string[] = [],
+): Promise<void> {
+  const args = [...gitOptions, 'ls-files', '-z', '--', pathspec];
+  let tracked: string;
+  try {
+    tracked = (await run('git', args, { cwd: root })).stdout;
+  } catch (cause) {
+    throw new StudioStartError(
+      'studio up needs a git checkout. The tracked-store check could not run.',
+      { cause },
+    );
+  }
+  if (tracked !== '') {
+    const command = ['git', ...gitOptions, 'rm', '-r', '-f', '--', `'${pathspec}'`].join(' ');
+    throw new StudioStartError(
+      `design/.studio/ is tracked by git, so its events could come from the repository. Run ${command} (the files go too), then studio up again.`,
+    );
+  }
+}
+
 function productOf(root: string): string {
   try {
     const parsed = JSON.parse(readFileSync(join(root, 'design', 'studio.json'), 'utf8')) as {
@@ -124,12 +147,9 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
   }
-  const tracked = await git(o.root, ['ls-files', '-z', '--', 'design/.studio']);
-  if (tracked !== undefined && tracked !== '') {
-    throw new StudioStartError(
-      'design/.studio/ is tracked by git, so its events could come from the repository: run git rm -r -f design/.studio (the files go too), then studio up again',
-    );
-  }
+  await assertUntrackedStore(o.root, ':(icase)design/.studio');
+  // The root index does not list the contents of a nested repository or submodule.
+  await assertUntrackedStore(o.root, ':(icase).studio', ['-C', 'design']);
   mkdirSync(studioDir, { recursive: true });
   const locked = await acquireLock(studioDir, {
     pid,

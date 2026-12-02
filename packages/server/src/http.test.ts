@@ -13,6 +13,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
+import { StudioStartError } from './studio.js';
 import { agent, cleanup, http, owner, ports, postJson, repo, start } from './test-support.js';
 
 afterEach(cleanup);
@@ -348,6 +349,38 @@ describe('start (LIV §1)', () => {
     execFileSync('git', ['add', '-f', 'design/.studio/events.jsonl'], { cwd: root });
     await expect(start(root)).rejects.toThrow('tracked by git');
     expect(() => statSync(join(dir, 'lock'))).toThrow();
+  });
+
+  test('the studio refuses to start when git cannot read the index', async () => {
+    const root = repo();
+    writeFileSync(join(root, '.git', 'index'), 'corrupt index');
+
+    const starting = start(root);
+    await expect(starting).rejects.toThrow(StudioStartError);
+    await expect(starting).rejects.toThrow(
+      'studio up needs a git checkout. The tracked-store check could not run.',
+    );
+  });
+
+  test('the studio refuses to start when design/.Studio/ is tracked by git', async () => {
+    const root = repo();
+    const dir = join(root, 'design', '.Studio');
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'events.jsonl'), '');
+    execFileSync('git', ['add', '-f', 'design/.Studio/events.jsonl'], { cwd: root });
+
+    await expect(start(root)).rejects.toThrow('tracked by git');
+  });
+
+  test('the studio refuses to start when a nested design repository tracks .studio/', async () => {
+    const root = repo();
+    const design = join(root, 'design');
+    execFileSync('git', ['init', '-q'], { cwd: design });
+    mkdirSync(join(design, '.studio'));
+    writeFileSync(join(design, '.studio', 'events.jsonl'), '');
+    execFileSync('git', ['add', '-f', '.studio/events.jsonl'], { cwd: design });
+
+    await expect(start(root)).rejects.toThrow('tracked by git');
   });
 
   test('a new token at each run', async () => {
