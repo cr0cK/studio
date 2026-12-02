@@ -32,3 +32,5 @@ tracking issue. -->
   agent bridge; #4.
 - `HOF` (2026-12-02): the handoff bundle, tokens for Flutter and Swift, references, and visual
   comparison; #6.
+- `MCP` (2026-12-02): Mobbin references in the studio, a detached studio, and the sdp interface;
+  tracking issue to come.
