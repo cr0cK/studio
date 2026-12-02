@@ -60,14 +60,14 @@ export function fixtureFindings(model: Model): Finding[] {
         const at = (key?: string) =>
           pointerOf(key === undefined ? [setName, i] : [setName, i, key]);
         for (const key of Object.keys(record)) {
-          if (!(key in entity.fields)) {
+          if (!Object.hasOwn(entity.fields, key)) {
             out.push(
               finding('fixture', file, `"${key}" is not a field of ${name}`, { pointer: at(key) }),
             );
           }
         }
         for (const [key, field] of Object.entries(entity.fields)) {
-          const value = record[key];
+          const value = Object.hasOwn(record, key) ? record[key] : undefined;
           if (value === undefined) {
             if (!field.optional) {
               out.push(finding('fixture', file, `field "${key}" is required`, { pointer: at() }));

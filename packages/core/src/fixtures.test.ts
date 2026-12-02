@@ -269,6 +269,23 @@ describe('fields named like inherited members, and values the format cannot hold
     expect(b.ok ? '' : b.message).toContain('unique number "n"');
   });
 
+  test('a fractional maximum whose increments collapse is refused, a negative one is accepted', () => {
+    const numbers = plain({
+      id: { type: 'string', unique: true },
+      n: { type: 'number', unique: true },
+    });
+    const at = (n: number) => [1, 2, 3].map((i) => ({ id: `n${i}`, n }));
+    const half = renderFixtureFile(numbers, { typical: at(4503599627370495.5) });
+    expect(half.ok).toBe(false);
+    expect(half.ok ? '' : half.message).toContain('unique number "n"');
+    const negative = renderFixtureFile(numbers, { typical: at(-(2 ** 53)) });
+    expect(negative.ok).toBe(true);
+    if (negative.ok) {
+      const many = (JSON.parse(negative.text) as { many: { n: number }[] }).many;
+      expect(new Set(many.map((r) => r.n)).size).toBe(500);
+    }
+  });
+
   test('an invalid date in typical is left as it is (the fixture check reports it)', () => {
     const dates = plain({
       id: { type: 'string', unique: true },

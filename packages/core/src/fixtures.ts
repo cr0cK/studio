@@ -87,9 +87,12 @@ function manyRecords(entity: Entity, typical: readonly DataRecord[]): DataRecord
         if (current === undefined || value > current) latest.set(name, value);
       }
     }
+    // Each of the 500 values must exist in the format: finite, and strictly above the last.
     const top = largest.get(name);
-    if (top !== undefined && !(Math.abs(top) + MANY_COUNT <= Number.MAX_SAFE_INTEGER)) {
-      throw new RangeError(`unique number "${name}": ${top} plus ${MANY_COUNT} is not exact`);
+    for (let n = 1; top !== undefined && n <= MANY_COUNT; n++) {
+      if (!(top + n > top + (n - 1)) || !Number.isFinite(top + n)) {
+        throw new RangeError(`unique number "${name}": ${top} plus ${MANY_COUNT} is not exact`);
+      }
     }
     const last = latest.get(name);
     if (

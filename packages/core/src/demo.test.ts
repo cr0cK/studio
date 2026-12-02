@@ -34,6 +34,42 @@ test('the demo model uses the seed kit, icons, archetypes, patterns, layers and 
   );
 });
 
+const COMPONENTS = [
+  'AppBar',
+  'Banner',
+  'Button',
+  'Card',
+  'Chip',
+  'Dialog',
+  'IconButton',
+  'ListItem',
+  'Menu',
+  'NavBar',
+  'Progress',
+  'Sheet',
+  'Status',
+  'Switch',
+  'TextField',
+  'Toast',
+];
+const ARCHETYPES = ['auth', 'dashboard', 'form', 'list-detail', 'settings'];
+
+test('the seed has exactly the 16 components and 5 archetypes of the spec', () => {
+  const names = (dir: string) =>
+    Object.keys(seed)
+      .filter((path) => new RegExp(`^${dir}/[^/]+\\.json$`).test(path))
+      .map((path) => path.slice(dir.length + 1, -'.json'.length))
+      .sort();
+  expect(names('kit')).toEqual(COMPONENTS);
+  expect(names('archetypes')).toEqual(ARCHETYPES);
+  // The demo's navigation bar goes where the layout's navigation goes.
+  const layout = JSON.parse(demo['design/layout/app.json'] as string);
+  const items = layout.zones.footer[0].slots.items.map(
+    (i: { props: { onPress: { to: string } } }) => i.props.onPress.to,
+  );
+  expect(items).toEqual(layout.navigation.map((n: { to: string }) => n.to));
+});
+
 test('the demo model has a page per archetype and a use of each seed component', () => {
   const archetypes = Object.keys(seed)
     .filter((path) => path.startsWith('archetypes/'))

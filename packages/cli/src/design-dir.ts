@@ -6,6 +6,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -24,12 +25,31 @@ function isRealDirectory(path: string): boolean {
   }
 }
 
-/** The directory holding `design/`: the given one or its nearest parent. */
+/** The top of the git work tree holding `dir`, or undefined outside one. */
+function workTreeTop(dir: string): string | undefined {
+  try {
+    const top = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      cwd: dir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return top === '' ? undefined : top;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The directory holding `design/`: the given one or its nearest parent in the same git work tree,
+ * never one of an enclosing repository.
+ */
 export function findDesignRoot(cwd: string): string | undefined {
   let dir = resolve(cwd);
+  const top = workTreeTop(dir);
   for (;;) {
     // `lstat`: a link named design is never followed, so a write never leaves the project.
     if (isRealDirectory(join(dir, 'design'))) return dir;
+    if (top !== undefined && realpathSync(dir) === realpathSync(top)) return undefined;
     const parent = dirname(dir);
     if (parent === dir) return undefined;
     dir = parent;

@@ -116,19 +116,28 @@ export function runInit(args: string[], io: Io): number {
   const dir = resolve(io.cwd);
   if (!inGitRepository(dir)) return cannotRun(io, 'not a git repository');
   const target = join(dir, 'design');
-  // Read the seed first: a failure here must not leave an empty design/ behind.
-  const files = initFiles(readSeedFiles(), basename(dir) || 'Product');
-  const exists = () => cannotRun(io, 'design/ already exists; init never overwrites it');
+  const exists = (where: string) =>
+    cannotRun(io, `${where} already exists; init never overwrites a model or shadows one`);
+  // A design/ here, even a link or a file, or one of a parent in this work tree, is a model already.
   try {
     lstatSync(target);
-    return exists();
+    return exists('design/');
   } catch {
     // nothing at design/, not even a dangling link: init goes on
+  }
+  const parent = findDesignRoot(dir);
+  if (parent !== undefined) return exists(`${join(relative(dir, parent), 'design')}/`);
+  // Read the seed before creating design/: a failure here leaves nothing behind.
+  let files: Record<string, string>;
+  try {
+    files = initFiles(readSeedFiles(), basename(dir) || 'Product');
+  } catch (error) {
+    return cannotRun(io, `cannot read the seed catalog: ${(error as Error).message}`);
   }
   try {
     mkdirSync(target);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return exists();
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return exists('design/');
     throw error;
   }
   try {
@@ -156,9 +165,11 @@ export function runFixtures(args: string[], io: Io): number {
   const files = withoutDerivedSets(readDesignFiles(where.root));
   const { model, findings, fatal } = loadModel(files);
   if (fatal) return cannotRun(io, fatal.message);
-  const invalid = hasErrors(findings)
-    ? findings
-    : checkModel(files).findings.filter((f) => f.check === 'fixture' && f.severity === 'error');
+  // What the derived sets depend on: the fixtures, and the entities' `ref`s they join through.
+  const dependsOn = (f: Finding) =>
+    f.severity === 'error' &&
+    (f.check === 'fixture' || (f.check === 'unknown-ref' && f.file === 'design/entities.json'));
+  const invalid = hasErrors(findings) ? findings : checkModel(files).findings.filter(dependsOn);
   if (invalid.length > 0 || !model.entities) {
     for (const f of invalid) io.stdout(`${formatFinding(f)}\n`);
     io.stderr('studio: the fixtures do not load or check; fix them before deriving the sets\n');

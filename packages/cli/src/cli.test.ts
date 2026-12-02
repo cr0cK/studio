@@ -263,6 +263,22 @@ describe('studio ia', () => {
   });
 });
 
+describe('design/ discovery', () => {
+  test('stops at the root of the git work tree: an enclosing repository is never used', () => {
+    const outer = project();
+    const inner = join(outer, 'vendor');
+    mkdirSync(inner);
+    execFileSync('git', ['init', '-q'], { cwd: inner });
+    for (const command of ['check', 'ia', 'fixtures']) {
+      expect([command, run(inner, command).code]).toEqual([command, 2]);
+    }
+    expect(existsSync(join(outer, 'design/IA.md'))).toBe(false);
+    // From a subdirectory of the same work tree the model is still found.
+    mkdirSync(join(outer, 'a/b'), { recursive: true });
+    expect(run(join(outer, 'a/b'), 'check').code).toBe(0);
+  });
+});
+
 describe('a symbolic link named design', () => {
   test('is not followed: no design/ is found, so nothing is written through it', () => {
     const dir = emptyRepo();
@@ -399,13 +415,40 @@ describe('studio init', () => {
     expect(readdirSync(dir)).toEqual(['.git']);
   });
 
-  test('puts design/ in the working directory, even when a parent has one', () => {
+  test('refuses when a parent of the work tree already has a model, which it would shadow', () => {
     const dir = project();
     const child = join(dir, 'app');
     mkdirSync(child);
+    const result = run(child, 'init');
+    expect(result.code).toBe(2);
+    expect(result.err).toContain('../design/ already exists');
+    expect(existsSync(join(child, 'design'))).toBe(false);
+  });
+
+  test('puts design/ in a subdirectory when no model is above it', () => {
+    const dir = emptyRepo();
+    const child = join(dir, 'app');
+    mkdirSync(child);
     expect(run(child, 'init').code).toBe(0);
-    expect(existsSync(join(child, 'design/studio.json'))).toBe(true);
     expect(JSON.parse(readFileSync(join(child, 'design/studio.json'), 'utf8')).product).toBe('app');
+    expect(existsSync(join(dir, 'design'))).toBe(false);
+  });
+
+  test('an unreadable seed exits 2 and leaves no design/', () => {
+    const dir = emptyRepo();
+    const seed = fileURLToPath(new URL('../../core/seed', import.meta.url));
+    chmodSync(seed, 0o000);
+    try {
+      const result = run(dir, 'init');
+      // Running as root can still read it: only assert when the read failed.
+      if (result.code !== 0) {
+        expect(result.code).toBe(2);
+        expect(result.err).toContain('cannot read the seed catalog');
+        expect(existsSync(join(dir, 'design'))).toBe(false);
+      }
+    } finally {
+      chmodSync(seed, 0o755);
+    }
   });
 });
 
@@ -492,10 +535,15 @@ describe('studio fixtures', () => {
     expect(readFileSync(folders, 'utf8')).toBe(before);
 
     const noFile = project();
+    edit(noFile, 'design/data/folder.json', (j) => {
+      j.typical[0].name = 'Changed';
+    });
+    const folderBytes = readFileSync(join(noFile, 'design/data/folder.json'), 'utf8');
     rmSync(join(noFile, 'design/data/note.json'));
     const b = run(noFile, 'fixtures');
     expect(b.code).toBe(1);
     expect(b.out).toContain('entity note has no design/data/note.json');
+    expect(readFileSync(join(noFile, 'design/data/folder.json'), 'utf8')).toBe(folderBytes);
   });
 
   test('refuses a typical set that fails the fixture check, and writes nothing', () => {
@@ -521,6 +569,23 @@ describe('studio fixtures', () => {
       expect([result.code, result.out.includes(message)]).toEqual([1, true]);
       expect(readFileSync(join(bad, 'design/data/folder.json'), 'utf8')).toBe(changed);
     }
+  });
+
+  test('refuses a ref to an entity that does not exist, and a field named constructor works', () => {
+    const dir = project();
+    edit(dir, 'design/entities.json', (j) => {
+      j.note.fields.folderId.ref = 'ghost';
+    });
+    const bad = run(dir, 'fixtures');
+    expect(bad.code).toBe(1);
+    expect(bad.out).toContain('unknown-ref');
+
+    const odd = project();
+    edit(odd, 'design/entities.json', (j) => {
+      j.note.fields.constructor = { type: 'string', optional: true };
+    });
+    expect(run(odd, 'fixtures').code).toBe(0);
+    expect(run(odd, 'check').code).toBe(0);
   });
 
   test('replaces a derived set that is itself invalid', () => {

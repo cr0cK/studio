@@ -171,7 +171,7 @@ export function layoutRefs(model: Model): Finding[] {
       ...nodeFindings(model, listRoots(nodes, `/zones/${escapePointer(zone)}`), {
         file: FILES.layout,
         layout: true,
-        targets: true,
+        targets,
       }),
     );
   }

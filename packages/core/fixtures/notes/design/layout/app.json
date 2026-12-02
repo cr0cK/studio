@@ -51,7 +51,8 @@
                 "icon": "note",
                 "label": "Notes",
                 "onPress": {
-                  "kind": "custom"
+                  "kind": "navigate",
+                  "to": "NOTES-LIST"
                 }
               }
             },
@@ -61,7 +62,8 @@
                 "icon": "add",
                 "label": "New note",
                 "onPress": {
-                  "kind": "custom"
+                  "kind": "navigate",
+                  "to": "NOTE-EDIT"
                 }
               }
             }
