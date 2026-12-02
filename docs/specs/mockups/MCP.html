@@ -1,0 +1,1085 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP — mockup</title>
+<!--
+  Spec mockup: one self-contained file, no build, no dependency.
+
+  Each state of the UI is a <template data-state> below. The viewer lists them on the left, grouped
+  by screen, renders the selected one on the right in an isolated frame, and keeps the selection in
+  the URL (#/@<id>), so a link points at one state.
+
+  Attributes of a state:
+    id              the state's id, unique, such as SIGNIN-ERROR
+    data-screen     the screen it belongs to; screens are listed in order of first appearance
+    data-summary    a few words under the id in the list
+    data-label      the title shown above the frame
+    data-route      where the user is: a URL, a menu path, a window
+    data-rules      the spec rules it shows, such as "Sign-in, Errors"
+    data-kind       happy, edge, or error
+
+  Interactive: any element with data-goto="<state id>" takes the viewer to that state when clicked,
+  so the mockup can be walked through like the product. "Flow" outlines those elements.
+
+  Product styles go in <style id="product">; they apply inside each frame only. Use the variables
+  below so both themes work. When the project has a design system that can build to static HTML,
+  compose the states from its real components instead of imitating them.
+-->
+<style id="product" media="not all">
+  :root[data-theme="dark"] {
+    --bg:#0e1013; --surface:#16191d; --raised:#1d2126; --fg:#e6e8eb; --muted:#9ba3ad; --border:#2d333b;
+    --accent:#2563eb; --accent-fg:#8ab4ff; --accent-soft:#1c2b4d;
+    --danger:#ff9a8f; --danger-soft:#3a1a18; --warn:#f2c35f; --warn-soft:#3a2d10; --ok:#6fd694; --ok-soft:#123222; --info-soft:#1c2b4d;
+    --scrim:#000000a6;
+    --a-bg:#0f1417; --a-surface:#182024; --a-fg:#e8eef0; --a-muted:#9fb0b6; --a-border:#2a363b; --a-accent:#2dd4bf; --a-on:#04201c; --a-frame:#2b3238;
+    --a-ok:#6fd694; --a-ok-bg:#123222; --a-bad:#ff9a8f; --a-bad-bg:#3a1a18; --a-danger:#ff9a8f;
+    --stage:#0b0d0f; --dot:#1b2025;
+  }
+  :root[data-theme="light"] {
+    --bg:#eef0f3; --surface:#ffffff; --raised:#f6f7f9; --fg:#171a1f; --muted:#566070; --border:#cfd4dc;
+    --accent:#2563eb; --accent-fg:#1d4ed8; --accent-soft:#e6eeff;
+    --danger:#b42318; --danger-soft:#fdecea; --warn:#8a4b00; --warn-soft:#fff1d6; --ok:#1a6b32; --ok-soft:#e3f5e8; --info-soft:#e6eeff;
+    --scrim:#14181f73;
+    --a-bg:#fafafa; --a-surface:#ffffff; --a-fg:#14171a; --a-muted:#5b6470; --a-border:#dfe3e8; --a-accent:#0f766e; --a-on:#ffffff; --a-frame:#c9ced6;
+    --a-ok:#1a6b32; --a-ok-bg:#e3f5e8; --a-bad:#b42318; --a-bad-bg:#fdecea; --a-danger:#b42318;
+    --stage:#e4e7ec; --dot:#d3d8df;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.45 system-ui, sans-serif; overflow: hidden; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: default; text-align: left; }
+  [data-goto] { cursor: pointer; }
+  code { font: 11.5px ui-monospace, monospace; }
+  .grow { flex: 1; }
+  .muted { color: var(--muted); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  kbd { font: 10.5px ui-monospace, monospace; border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; color: var(--muted); margin-left: 4px; }
+  .link { color: var(--accent-fg); text-decoration: underline; }
+
+  /* 401 page */
+  .plain { min-height: 100vh; display: grid; place-items: center; padding: 32px; background: var(--bg); }
+  .plain-card { max-width: 520px; display: grid; gap: 12px; }
+  .plain-card h1 { font-size: 22px; margin: 0; }
+  .plain-card p { margin: 0; }
+  .term { font: 13px/1.7 ui-monospace, monospace; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; }
+
+  /* shell */
+  .shell { height: 100vh; display: flex; flex-direction: column; background: var(--bg); }
+  .top { height: 44px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .brand { font-size: 14px; }
+  .branch { border: 1px solid var(--border); border-radius: 4px; padding: 1px 8px; font: 12px ui-monospace, monospace; white-space: nowrap; }
+  .branch .k { font: 11px system-ui; color: var(--muted); margin-right: 2px; }
+  .seg-row { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--raised); }
+  .seg { padding: 4px 10px; color: var(--muted); font-size: 12px; text-align: center; border-right: 1px solid var(--border); }
+  .seg:last-child { border-right: 0; }
+  .seg.on, :root[data-theme="light"] .ts-light, :root[data-theme="dark"] .ts-dark { background: var(--accent-soft); color: var(--accent-fg); font-weight: 600; }
+  .seg:disabled { opacity: .55; }
+  .seg-row.sm .seg { padding: 4px 9px; }
+  :root[data-theme="light"] .ts-dark:not(.on), :root[data-theme="dark"] .ts-light:not(.on) { background: transparent; color: var(--muted); font-weight: 400; }
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr) 296px; }
+
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 10px; font-size: 11.5px; line-height: 18px; white-space: nowrap; border: 1px solid transparent; }
+  .chip.ok { background: var(--ok-soft); color: var(--ok); }
+  .chip.bad { background: var(--danger-soft); color: var(--danger); }
+  .chip.warn { background: var(--warn-soft); color: var(--warn); }
+  .chip.run { background: var(--accent-soft); color: var(--accent-fg); }
+  .chip.muted { background: var(--raised); color: var(--muted); border-color: var(--border); }
+
+  .btn { padding: 5px 12px; border-radius: 6px; font-weight: 600; font-size: 12.5px; border: 1px solid transparent; text-align: center; white-space: nowrap; }
+  .btn.primary { background: var(--accent); color: #fff; }
+  .btn.secondary { background: var(--raised); border-color: var(--border); color: var(--fg); font-weight: 500; }
+  .btn.danger { background: #b42318; color: #fff; }
+  .btn.sm { padding: 3px 10px; font-size: 12px; }
+  .btn:disabled { opacity: .55; }
+  .btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-fg); color: var(--accent-fg); }
+
+  /* banners */
+  .banner { flex: none; display: flex; gap: 10px; align-items: flex-start; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+  .banner .b-i { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; flex: none; margin-top: 1px; }
+  .banner.warn { background: var(--warn-soft); color: var(--warn); } .banner.warn .b-i { background: var(--warn); color: var(--warn-soft); }
+  .banner.bad { background: var(--danger-soft); color: var(--danger); } .banner.bad .b-i { background: var(--danger); color: var(--danger-soft); }
+  .banner.info { background: var(--info-soft); color: var(--accent-fg); } .banner.info .b-i { background: var(--accent-fg); color: var(--info-soft); }
+  .b-t { min-width: 0; }
+  .b-list { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 2px; }
+  .center .banner { border-top: 0; }
+
+  /* left */
+  .left { background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+  .left .seg-row { margin: 10px; display: flex; }
+  .left .seg-row .seg { flex: 1; }
+  .tree-wrap { flex: 1; overflow: auto; padding: 0 6px 10px; }
+  .tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+  .tree ul { padding-left: 10px; margin-left: 6px; border-left: 1px solid var(--border); }
+  .t-group { padding: 4px 6px 0; font-weight: 600; }
+  .t-kind { font-weight: 400; color: var(--muted); font-size: 11px; margin-left: 4px; }
+  .t-head { padding: 10px 8px 4px; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .t-leaf, .t-state { display: block; width: 100%; padding: 3px 8px; border-radius: 4px; }
+  .t-leaf { height: 24px; line-height: 18px; }
+  .t-state { height: 40px; display: flex; flex-direction: column; justify-content: center; font-weight: 400; }
+  .t-state code { color: var(--muted); }
+  .t-state span { font-size: 12px; }
+  .SEL { background: var(--accent-soft); color: var(--accent-fg); }
+  .t-state.SEL code { color: var(--accent-fg); }
+  .t-empty { padding: 10px 8px; color: var(--muted); }
+
+  /* center */
+  .center { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .ctool { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--border); min-height: 46px; }
+  .c-title { min-width: 0; display: grid; }
+  .c-title b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .c-title span { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rbar { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--raised); border-bottom: 1px solid var(--border); }
+  .hint { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .ba { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--raised); }
+  .ba .seg { cursor: pointer; }
+  .stage { flex: 1; min-height: 0; overflow: auto; background: var(--stage); background-image: radial-gradient(var(--dot) 1px, transparent 1px); background-size: 16px 16px; display: flex; justify-content: center; align-items: flex-start; gap: 20px; padding: 24px; }
+  .stage.row { align-items: flex-start; }
+  .frame { margin: 0; display: grid; gap: 6px; justify-items: center; flex: none; }
+  .frame figcaption { font-size: 11.5px; color: var(--muted); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 0 8px; line-height: 20px; }
+  .device { position: relative; border-radius: 36px; outline: 8px solid var(--a-frame); background: var(--a-bg); }
+  .sheet-dev { border-radius: 8px; outline: 1px solid var(--a-frame); }
+  .stage .device:has(.wide) { border-radius: 0; outline-width: 2px; }
+  .sheet-wrap { margin: 0 auto; }
+  .nothing { align-self: center; margin: auto; display: grid; gap: 4px; text-align: center; max-width: 320px; }
+  .nothing b { font-size: 16px; }
+  .nothing span { color: var(--muted); }
+  .show-before .v-after, .show-after .v-before { display: none; }
+
+  /* right */
+  .right { background: var(--surface); border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .ptabs { flex: none; display: flex; border-bottom: 1px solid var(--border); }
+  .ptab { flex: 1; padding: 11px 4px 9px; text-align: center; color: var(--muted); border-bottom: 2px solid transparent; font-size: 12.5px; white-space: nowrap; }
+  .ptab.on { color: var(--fg); font-weight: 600; border-bottom-color: var(--accent-fg); }
+  .badge { margin-left: 4px; background: var(--danger-soft); color: var(--danger); border-radius: 8px; padding: 0 6px; font-size: 11px; }
+  .p-body { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+  .p-note { margin: 0; color: var(--muted); font-size: 12px; }
+  .msg { display: grid; gap: 3px; }
+  .msg-h { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; }
+  .msg-h time, .iter-h time, .w-st time, .c-m { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .msg-b { background: var(--raised); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  .msg.me .msg-b { background: var(--accent-soft); border-color: transparent; }
+  .msg-b p { margin: 0 0 6px; } .msg-b p:last-child { margin: 0; }
+  .composer { flex: none; display: grid; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); }
+  textarea, input.q-free { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; width: 100%; resize: none; }
+  textarea:disabled { opacity: .6; }
+  .composer .btn { justify-self: end; }
+  .q-opts { display: grid; gap: 6px; margin: 6px 0; }
+  .q-opts .btn { text-align: left; white-space: normal; }
+  .inline-finds { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 6px; }
+
+  .iter { display: grid; gap: 8px; }
+  .iter-h { display: flex; align-items: center; gap: 8px; }
+  .iter-h time { margin-left: auto; }
+  .req { margin: 0; color: var(--muted); }
+  .plan { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--raised); }
+  .plan dt { color: var(--muted); } .plan dd { margin: 0; }
+  .iter h3 { margin: 4px 0 0; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .workers { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .worker { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; }
+  .worker code { overflow-wrap: anywhere; }
+  .lvl { font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 3px; padding: 0 5px; }
+  .w-st { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+  .iter.done { padding-top: 10px; border-top: 1px solid var(--border); }
+
+  .finds, .commits { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .find { display: grid; gap: 3px; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--raised); }
+  .find.SEL { border-color: var(--accent-fg); }
+  .f-h { display: flex; gap: 8px; align-items: center; } .f-w { color: var(--muted); font: 11px ui-monospace, monospace; overflow-wrap: anywhere; }
+  .commit { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; }
+  .commit.SEL { border-color: var(--accent-fg); background: var(--accent-soft); color: var(--fg); }
+  .commit .c-m { grid-column: 1; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .commit .c-pin { grid-column: 1 / -1; color: var(--muted); font: 11.5px ui-monospace, monospace; } .commit .btn { grid-column: 2; grid-row: 1 / span 2; }
+
+  /* dialog */
+  .scrim { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; }
+  .dialog { width: 400px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px; display: grid; gap: 10px; }
+  .dialog h2 { margin: 0; font-size: 15px; } .dialog p { margin: 0; }
+  .d-a { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+  .d-files { margin: 0; padding: 8px 10px 8px 26px; background: var(--raised); border: 1px solid var(--border); border-radius: 6px; }
+
+  /* overlays on canvas */
+  .pop { position: absolute; width: 300px; transform: scale(calc(1 / var(--z, 1))); transform-origin: left bottom; z-index: 5; font: 13px/1.45 system-ui; color: var(--fg); text-align: left; }
+  .comment { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: grid; gap: 6px; box-shadow: 0 6px 24px #0006; }
+  .comment p { margin: 0; }
+  .cm-h { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+  .cm-ctx { color: var(--muted); font-size: 11.5px; }
+  .cm-a { display: flex; justify-content: flex-end; gap: 8px; }
+  .pin { position: absolute; top: -10px; right: -10px; z-index: 3; display: inline-flex; align-items: center; gap: 4px; transform: scale(calc(1 / var(--z, 1))); transform-origin: top right; font: 600 12px/1 system-ui; }
+  .pin.row { top: -12px; right: 10px; flex-direction: row-reverse; }
+  .pin-n { width: 22px; height: 22px; border-radius: 50%; background: #2563eb; color: #fff; display: grid; place-items: center; border: 2px solid #fff; }
+  .pin-q { background: #fff1d6; color: #8a4b00; border: 1px solid #8a4b00; border-radius: 10px; padding: 3px 7px; white-space: nowrap; }
+  .tag { position: absolute; left: 0; bottom: calc(100% + 6px); white-space: nowrap; background: #1d4ed8; color: #fff; font: 12px/1 ui-monospace, monospace; padding: 4px 8px; border-radius: 4px; transform: scale(calc(1 / var(--z, 1))); transform-origin: left bottom; z-index: 4; }
+  .sel-tag { left: auto; right: calc(100% + 8px); bottom: auto; top: 50%; transform: translateY(-50%) scale(calc(1 / var(--z, 1))); transform-origin: right center; }
+
+  /* the app drawn on the canvas */
+  .screen { width: 375px; height: 812px; background: var(--a-bg); color: var(--a-fg); display: flex; flex-direction: column; overflow: hidden; border-radius: 28px; font: 16px/1.4 system-ui; text-align: left; }
+  .a-status-bar { height: 34px; flex: none; display: flex; justify-content: space-between; padding: 12px 24px 0; font-size: 12px; color: var(--a-muted); }
+  .a-bar { height: 56px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; border-bottom: 1px solid var(--a-border); }
+  .a-bar h1 { margin: 0; font-size: 22px; }
+  .a-rel { position: relative; display: block; }
+  .a-icon { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; font-size: 20px; color: var(--a-fg); text-align: center; }
+  .a-icon.sel { outline: 2px solid #2563eb; outline-offset: 2px; }
+  .a-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px; }
+  .a-grow { flex: 1; }
+  .a-row { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--a-surface); border: 1px solid var(--a-border); border-radius: 12px; padding: 12px 14px; }
+  .a-row-main { display: grid; }
+  .a-sub { color: var(--a-muted); font-size: 13px; }
+  .a-status { font-size: 13px; font-weight: 600; white-space: nowrap; padding: 2px 8px; border-radius: 10px; }
+  .a-status.on { color: var(--a-ok); background: var(--a-ok-bg); } .a-status.off { color: var(--a-bad); background: var(--a-bad-bg); }
+  .a-btn { width: 100%; height: 48px; border-radius: 12px; font: 600 16px system-ui; text-align: center; border: 1px solid transparent; }
+  .a-btn.tall { height: 56px; }
+  .a-btn.primary { background: var(--a-accent); color: var(--a-on); }
+  .a-btn.secondary { background: var(--a-surface); color: var(--a-fg); border-color: var(--a-border); }
+  .a-btn.ghost { background: transparent; color: var(--a-fg); }
+  .a-btn.destructive { background: var(--a-bad-bg); color: var(--a-danger); border-color: var(--a-danger); }
+  .a-btn.hover { outline: 2px solid #2563eb; outline-offset: 3px; }
+  .a-btn.st-pressed { filter: brightness(.82); } .a-btn.st-focused { outline: 3px solid var(--a-fg); outline-offset: 2px; }
+  .a-btn:disabled { background: var(--a-surface); color: var(--a-muted); border-color: var(--a-border); }
+  .a-nav { height: 64px; flex: none; display: flex; justify-content: space-around; align-items: center; border-top: 1px solid var(--a-border); background: var(--a-surface); color: var(--a-muted); font-size: 13px; }
+  .a-nav .on { color: var(--a-fg); font-weight: 700; }
+  .a-empty { margin: auto; display: grid; gap: 4px; text-align: center; }
+  .a-slot { flex: 1; border: 2px dashed var(--a-border); border-radius: 12px; display: grid; place-content: center; text-align: center; color: var(--a-muted); }
+  .a-card { background: var(--a-surface); border: 1px solid var(--a-border); border-radius: 12px; padding: 12px 14px; }
+  .annotating .a-row, .annotating .a-bar { cursor: crosshair; }
+
+  .wide { display: flex; background: var(--a-bg); color: var(--a-fg); font: 16px/1.4 system-ui; text-align: left; height: 100%; }
+  .w-rail { width: 64px; flex: none; border-right: 1px solid var(--a-border); display: flex; flex-direction: column; align-items: center; gap: 16px; padding-top: 20px; color: var(--a-muted); }
+  .w-side { width: 220px; flex: none; border-right: 1px solid var(--a-border); display: flex; flex-direction: column; gap: 14px; padding: 20px; color: var(--a-muted); background: var(--a-surface); }
+  .w-side b, .w-rail .on, .w-side .on { color: var(--a-fg); }
+  .w-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .w-split { flex: 1; display: grid; grid-template-columns: 420px 1fr; min-height: 0; }
+  .w-detail { padding: 16px; display: grid; gap: 12px; align-content: start; border-left: 1px solid var(--a-border); }
+  .w-detail h2 { margin: 0; }
+  .wide .a-btn { width: 240px; }
+
+  .sheet { background: var(--a-bg); color: var(--a-fg); font: 16px/1.4 system-ui; padding: 24px; display: grid; gap: 10px; text-align: left; }
+  .sheet h2 { margin: 0; font-size: 22px; } .sheet h3 { margin: 12px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--a-muted); }
+  .sheet p { margin: 0; }
+  .k-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px 24px; margin-top: 8px; }
+  .k-ex { display: grid; gap: 6px; }
+  .k-label { font: 12px ui-monospace, monospace; color: var(--a-muted); }
+  .e-grid { display: grid; grid-template-columns: 64px 1fr; gap: 12px; align-items: start; }
+  .e-label { font: 12px ui-monospace, monospace; color: var(--a-muted); padding-top: 4px; }
+  .e-cell { display: flex; gap: 10px; flex-wrap: wrap; min-width: 0; } .e-cell.col { flex-direction: column; flex-wrap: nowrap; }
+  .e-cell .a-row { width: 100%; min-width: 0; } .e-cell .a-row-main { min-width: 0; } .e-cell .a-row-main b, .e-cell .a-row-main .a-sub { overflow-wrap: anywhere; }
+  .e-ref { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--a-border); border-radius: 14px; padding: 2px 10px 2px 4px; background: var(--a-surface); font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
+  .e-ref .a-status { padding: 0 4px; }
+  .e-card { display: grid; gap: 4px; justify-items: start; min-width: 0; overflow-wrap: anywhere; max-width: 100%; }
+  .e-header { display: grid; gap: 2px; justify-items: start; min-width: 0; overflow-wrap: anywhere; } .e-header h4 { margin: 0; font-size: 20px; }
+  .menu { padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--raised); color: var(--muted); font-size: 12px; }
+  .rc { flex: 1; min-width: 0; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; }
+  ::placeholder { color: var(--muted); opacity: 1; }
+  :root[data-theme="light"] .t-dark, :root[data-theme="dark"] .t-light { display: none; }
+  .cp { margin-top: 8px; display: grid; gap: 10px; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+  .cp-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .cp-a { display: flex; justify-content: flex-end; gap: 8px; }
+  .ia h4 { margin: 8px 0 2px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .ia h4:first-child { margin-top: 0; }
+  .ia ul { margin: 0; padding-left: 16px; display: grid; gap: 2px; } .ia p { margin: 0; } .ia li span { color: var(--muted); display: block; font-size: 12px; }
+  .dirs { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .dir { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; }
+  .dir.SEL { border-color: var(--accent-fg); }
+  .dir-t { display: grid; min-width: 0; } .dir-t .a-note { color: var(--muted); font-size: 12px; }
+  .link-b { color: var(--accent-fg); text-decoration: underline; font-weight: 600; }
+
+
+  .ptab { font-size: 12px; padding: 11px 2px 9px; }
+  .refs { display: flex; flex-direction: column; gap: 16px; }
+  .rset { display: grid; gap: 8px; }
+  .rset-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .rset-h b { font-weight: 600; overflow-wrap: anywhere; } .rset-h time { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .rgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; list-style: none; margin: 0; padding: 0; }
+  .ritem { display: grid; gap: 4px; align-content: start; text-align: left; width: 100%; padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); color: var(--fg); position: relative; }
+  div.ritem { cursor: default; }
+  .ritem:hover:not(div) { border-color: var(--accent-fg); }
+  .r-t { font-weight: 600; font-size: 12.5px; overflow-wrap: anywhere; } .r-a { color: var(--muted); font-size: 11.5px; }
+  .thumb { aspect-ratio: 4 / 5; border-radius: 5px; background: var(--stage); border: 1px solid var(--border); display: grid; place-items: center; overflow: hidden; }
+  .thumb.none { color: var(--muted); font-size: 12px; text-align: center; padding: 6px; border-style: dashed; }
+  .ph { width: 56%; height: 84%; border-radius: 9px; background: var(--surface); border: 2px solid var(--a-frame); display: grid; align-content: start; gap: 5px; padding: 8px 6px; }
+  .ph i { display: block; height: 7px; border-radius: 3px; background: var(--dot); }
+  .ph i.a { background: var(--a-accent); width: 55%; } .ph i.b { height: 16px; border-radius: 5px; } .ph i.s { width: 70%; } .ph i.h { height: 10px; width: 45%; background: var(--a-frame); }
+  .ph i.sw { height: 10px; width: 22px; border-radius: 6px; margin-left: auto; background: var(--a-accent); }
+  .ph.big { width: 150px; height: 300px; padding: 14px 10px; gap: 8px; border-radius: 16px; } .ph.big i { height: 10px; } .ph.big i.b { height: 26px; } .ph.big i.h { height: 14px; }
+  .q-chip { justify-self: start; }
+  .r-src { font-size: 11.5px; color: var(--accent-fg); text-decoration: underline; overflow-wrap: anywhere; }
+  .rdlg { width: 560px; display: grid; gap: 14px; }
+  .rdlg-b { display: grid; grid-template-columns: 200px 1fr; gap: 16px; }
+  .rdlg-prev { background: var(--stage); border: 1px solid var(--border); border-radius: 8px; display: grid; place-items: center; padding: 14px; }
+  .rdlg-info { display: grid; gap: 8px; align-content: start; } .rdlg-info h2 { margin: 0; font-size: 16px; }
+  .rdlg-info textarea { min-height: 70px; } .rdlg-info label { font-size: 12px; color: var(--muted); }
+  .rdlg-f { display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
+  .rdlg-err { color: var(--danger); font-size: 12.5px; margin-right: auto; }
+  .ref-line { display: inline-flex; gap: 6px; align-items: center; margin-bottom: 4px; color: var(--muted); font-size: 12px; }
+  ::placeholder { color: var(--muted); opacity: 1; }
+  ul.rules { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 2px; }
+
+</style>
+<style id="chrome">
+  * { box-sizing: border-box; }
+  :root { --c-bg:#0b1118; --c-panel:#111a24; --c-fg:#dbe4ec; --c-muted:#7d8d9c; --c-border:#223040; --c-accent:#14b8a6; }
+  html, body { height: 100%; margin: 0; }
+  body.viewer { display: flex; background: var(--c-bg); color: var(--c-fg); font: 13px/1.4 system-ui, sans-serif; }
+  aside { width: 300px; flex-shrink: 0; display: flex; flex-direction: column; border-right: 1px solid var(--c-border); background: var(--c-panel); }
+  aside .head { padding: 14px 16px; border-bottom: 1px solid var(--c-border); }
+  aside .head h1 { font-size: 14px; margin: 0 0 4px; }
+  aside .head p { margin: 0; color: var(--c-muted); font-size: 11px; }
+  nav { flex: 1; overflow-y: auto; padding: 8px 0; }
+  nav h2 { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--c-muted); margin: 12px 16px 4px; font-weight: 600; }
+  nav .item { display: flex; align-items: center; }
+  nav .state { flex: 1; min-width: 0; text-align: left; background: none; border: 1px solid transparent; color: var(--c-fg); padding: 6px 14px; cursor: pointer; }
+  nav .state:hover { background: #ffffff0d; }
+  nav .state[aria-current="true"] { border-color: var(--c-accent); background: #14b8a614; }
+  nav .state[aria-current="true"] .id { color: var(--c-accent); }
+  nav .id { display: block; font: 11px/1.4 ui-monospace, monospace; }
+  nav .sum { display: block; color: var(--c-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  nav .copy { opacity: 0; background: none; border: 0; color: var(--c-muted); cursor: pointer; padding: 4px 8px; }
+  nav .item:hover .copy, nav .copy:focus-visible { opacity: 1; }
+  main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--c-border); background: var(--c-panel); }
+  header button { background: none; color: var(--c-fg); border: 1px solid var(--c-border); border-radius: 4px; padding: 4px 10px; cursor: pointer; font: inherit; }
+  header button:disabled { opacity: .4; cursor: default; }
+  header button[aria-pressed="true"] { background: var(--c-accent); border-color: var(--c-accent); color: #fff; }
+  header .count { color: var(--c-muted); font-variant-numeric: tabular-nums; font-size: 11px; }
+  header .title { flex: 1; min-width: 0; }
+  header .title b { display: block; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header .title span { display: block; color: var(--c-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header .kind { font-size: 10px; text-transform: uppercase; border: 1px solid var(--c-border); border-radius: 10px; padding: 2px 8px; color: var(--c-muted); }
+  header .kind.error { color: #f05252; border-color: #f0525266; }
+  header .kind.edge { color: #e3a008; border-color: #e3a00866; }
+  iframe { flex: 1; border: 0; width: 100%; background: #fff; }
+</style>
+</head>
+<body>
+
+<template data-state id="MCP-REFS-EMPTY" data-screen="References" data-summary="No set yet" data-label="References — empty" data-route="127.0.0.1:4600/ · hosts-list#LOADED" data-rules="§1.3" data-kind="edge">
+<div class="shell"><header class="top"><b class="brand">herdr-anywhere</b><span class="branch"><span class="k">branch</span> main</span><span class="chip ok"><span aria-hidden="true">●</span>Connected</span>
+    <span class="grow"></span>
+    <div class="seg-row sm" role="group" aria-label="Size class"><button class="seg on">Compact</button><button class="seg">Medium</button><button class="seg">Expanded</button><button class="seg">All</button></div>
+    <button class="menu" aria-haspopup="menu">Viewport <span aria-hidden="true">▾</span></button>
+    <div class="seg-row sm" role="group" aria-label="Theme"><button class="seg ts-light">Light</button><button class="seg ts-dark">Dark</button></div></header>
+    <div class="body"><nav class="left" aria-label="Design model"><div class="seg-row" role="tablist"><button role="tab" class="seg on" aria-selected="true">Pages</button><button role="tab" class="seg" aria-selected="false">Kit</button><button role="tab" class="seg" aria-selected="false">Layout</button></div><div class="tree-wrap"><ul class="tree" role="tree" aria-label="Pages">
+    <li class="t-group">hosts <span class="t-kind">feature</span>
+      <ul><li class="t-group">hosts-list <span class="t-kind">page</span>
+        <ul>
+          <li><button class="t-state SEL" aria-current="true"><code>LOADED</code><span>Hosts loaded</span></button></li>
+          <li><button class="t-state"><code>EMPTY</code><span>No hosts yet</span></button></li>
+          <li><button class="t-state"><code>LOADING</code><span>Loading hosts</span></button></li>
+          <li><button class="t-state"><code>ERROR</code><span>Hosts failed to load</span></button></li>
+        </ul></li></ul></li>
+    <li class="t-group">agents <span class="t-kind">feature</span>
+      <ul><li class="t-group">agent-feed <span class="t-kind">page</span>
+        <ul><li><button class="t-state"><code>LOADED</code><span>Feed loaded</span></button></li></ul></li></ul></li>
+  </ul></div></nav>
+      <section class="center" aria-label="Canvas"><div class="ctool"><div class="c-title"><b>hosts-list#LOADED</b><span>Hosts loaded · 375 × 812</span></div><span class="grow"></span>
+    <button class="btn secondary" aria-pressed="false">Annotate <kbd>A</kbd></button></div><div class="stage "><figure class="frame "><figcaption>Compact · 375</figcaption>
+    <div class="fit" data-w="375" data-h="812"><div class="device" style="width:375px;height:812px"><div class="screen" data-studio-page="hosts-list" data-studio-state="LOADED">
+    <div class="a-status-bar"><span>09:41</span><span aria-hidden="true">LTE ▮▮▮</span></div>
+    <div class="a-bar"><h1>Hosts</h1>
+      <span class="a-rel"><button class="a-icon " aria-label="Search" data-studio-node="bar.search" data-studio-component="IconButton" data-studio-variant="ghost">⌕</button>
+      </span></div>
+    <div class="a-body">
+      <div class="a-row" data-studio-node="list.0" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>build-01</b><span class="a-sub">ssh 10.0.4.12</span><span class="a-sub">3 agents</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.1" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>gpu-box</b><span class="a-sub">ssh gpu.lab.internal</span><span class="a-sub">1 agent</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.2" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>old-nas</b><span class="a-sub">ssh 192.168.1.40</span><span class="a-sub">no agent</span></div><span class="a-status off"><span aria-hidden="true">✕</span> Offline</span></div>
+      <div class="a-grow"></div>
+      <span class="a-rel"><button class="a-btn primary  " data-studio-node="actions.add-host" data-studio-component="Button" data-studio-variant="primary">Add host</button>
+        </span>
+    </div>
+    <div class="a-nav"><span class="on">Hosts</span><span>Agents</span><span>Keys</span></div>
+  </div></div></div></figure></div></section>
+      <aside class="right"><div class="ptabs" role="tablist"><button role="tab" class="ptab" aria-selected="false">Chat</button><button role="tab" class="ptab on" aria-selected="true">References</button><button role="tab" class="ptab" aria-selected="false">Activity</button><button role="tab" class="ptab" aria-selected="false">Findings</button><button role="tab" class="ptab" aria-selected="false">History</button></div><div class="p-body"><p class="p-note">No references yet. Ask the art director for some.</p></div></aside></div></div>
+    <script>
+    (function(){
+      function fit(){
+        document.querySelectorAll('.stage').forEach(function(st){
+          var fits=[].slice.call(st.querySelectorAll('.fit')); if(!fits.length) return;
+          var pad=24, gap=20, cap=34, n=fits.length, sw=0, mh=0;
+          fits.forEach(function(f){ sw+=+f.dataset.w; mh=Math.max(mh,+f.dataset.h); });
+          var wOnly=st.classList.contains('fitw');
+          var z=(st.clientWidth-2*pad-gap*(n-1))/sw;
+          if(!wOnly) z=Math.min(z,(st.clientHeight-2*pad-cap)/mh);
+          z=Math.max(0.1,Math.min(1,z));
+          fits.forEach(function(f){ f.style.zoom=z; f.style.setProperty('--z',z); });
+        });
+      }
+      addEventListener('load',fit); addEventListener('resize',fit); fit();
+    })();
+    </script>
+</template>
+
+<template data-state id="MCP-REFS" data-screen="References" data-summary="Two sets, newest first" data-label="References — two sets" data-route="127.0.0.1:4600/ · hosts-list#LOADED" data-rules="§1.2, §1.3" data-kind="happy">
+<div class="shell"><header class="top"><b class="brand">herdr-anywhere</b><span class="branch"><span class="k">branch</span> main</span><span class="chip ok"><span aria-hidden="true">●</span>Connected</span>
+    <span class="grow"></span>
+    <div class="seg-row sm" role="group" aria-label="Size class"><button class="seg on">Compact</button><button class="seg">Medium</button><button class="seg">Expanded</button><button class="seg">All</button></div>
+    <button class="menu" aria-haspopup="menu">Viewport <span aria-hidden="true">▾</span></button>
+    <div class="seg-row sm" role="group" aria-label="Theme"><button class="seg ts-light">Light</button><button class="seg ts-dark">Dark</button></div></header>
+    <div class="body"><nav class="left" aria-label="Design model"><div class="seg-row" role="tablist"><button role="tab" class="seg on" aria-selected="true">Pages</button><button role="tab" class="seg" aria-selected="false">Kit</button><button role="tab" class="seg" aria-selected="false">Layout</button></div><div class="tree-wrap"><ul class="tree" role="tree" aria-label="Pages">
+    <li class="t-group">hosts <span class="t-kind">feature</span>
+      <ul><li class="t-group">hosts-list <span class="t-kind">page</span>
+        <ul>
+          <li><button class="t-state SEL" aria-current="true"><code>LOADED</code><span>Hosts loaded</span></button></li>
+          <li><button class="t-state"><code>EMPTY</code><span>No hosts yet</span></button></li>
+          <li><button class="t-state"><code>LOADING</code><span>Loading hosts</span></button></li>
+          <li><button class="t-state"><code>ERROR</code><span>Hosts failed to load</span></button></li>
+        </ul></li></ul></li>
+    <li class="t-group">agents <span class="t-kind">feature</span>
+      <ul><li class="t-group">agent-feed <span class="t-kind">page</span>
+        <ul><li><button class="t-state"><code>LOADED</code><span>Feed loaded</span></button></li></ul></li></ul></li>
+  </ul></div></nav>
+      <section class="center" aria-label="Canvas"><div class="ctool"><div class="c-title"><b>hosts-list#LOADED</b><span>Hosts loaded · 375 × 812</span></div><span class="grow"></span>
+    <button class="btn secondary" aria-pressed="false">Annotate <kbd>A</kbd></button></div><div class="stage "><figure class="frame "><figcaption>Compact · 375</figcaption>
+    <div class="fit" data-w="375" data-h="812"><div class="device" style="width:375px;height:812px"><div class="screen" data-studio-page="hosts-list" data-studio-state="LOADED">
+    <div class="a-status-bar"><span>09:41</span><span aria-hidden="true">LTE ▮▮▮</span></div>
+    <div class="a-bar"><h1>Hosts</h1>
+      <span class="a-rel"><button class="a-icon " aria-label="Search" data-studio-node="bar.search" data-studio-component="IconButton" data-studio-variant="ghost">⌕</button>
+      </span></div>
+    <div class="a-body">
+      <div class="a-row" data-studio-node="list.0" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>build-01</b><span class="a-sub">ssh 10.0.4.12</span><span class="a-sub">3 agents</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.1" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>gpu-box</b><span class="a-sub">ssh gpu.lab.internal</span><span class="a-sub">1 agent</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.2" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>old-nas</b><span class="a-sub">ssh 192.168.1.40</span><span class="a-sub">no agent</span></div><span class="a-status off"><span aria-hidden="true">✕</span> Offline</span></div>
+      <div class="a-grow"></div>
+      <span class="a-rel"><button class="a-btn primary  " data-studio-node="actions.add-host" data-studio-component="Button" data-studio-variant="primary">Add host</button>
+        </span>
+    </div>
+    <div class="a-nav"><span class="on">Hosts</span><span>Agents</span><span>Keys</span></div>
+  </div></div></div></figure></div></section>
+      <aside class="right"><div class="ptabs" role="tablist"><button role="tab" class="ptab" aria-selected="false">Chat</button><button role="tab" class="ptab on" aria-selected="true">References</button><button role="tab" class="ptab" aria-selected="false">Activity</button><button role="tab" class="ptab" aria-selected="false">Findings</button><button role="tab" class="ptab" aria-selected="false">History</button></div><div class="p-body"><div class="refs"><section class="rset" aria-label="Set"><div class="rset-h"><b>“settings screen with toggles”</b><time>10:48</time></div>
+    <ul class="rgrid"><li><button class="ritem" data-goto="MCP-REF-OPEN" aria-label="Settings, Orbit"><div class="thumb"><div class="ph"><i class="h"></i><i class="b"></i><i class="b"></i><i class="s"></i><i class="sw"></i><i class="b"></i></div></div><span class="r-t">Settings</span><span class="r-a">Orbit · iOS</span></button></li><li><button class="ritem" aria-label="Preferences, Kite"><div class="thumb"><div class="ph"><i class="h"></i><i class="s"></i><i class="sw"></i><i class="s"></i><i class="sw"></i><i class="a"></i></div></div><span class="r-t">Preferences</span><span class="r-a">Kite · iOS</span></button></li><li><button class="ritem" aria-label="Notification settings, Paper"><div class="thumb"><div class="ph"><i class="a"></i><i class="s"></i><i class="s"></i><i class="b"></i><i class="b"></i><i class="sw"></i></div></div><span class="r-t">Notification settings</span><span class="r-a">Paper · Android</span></button></li><li><button class="ritem" aria-label="Account, Orbit"><div class="thumb"><div class="ph"><i class="b"></i><i class="h"></i><i class="s"></i><i class="b"></i><i class="a"></i><i class="s"></i></div></div><span class="r-t">Account</span><span class="r-a">Orbit · iOS</span></button></li></ul></section><section class="rset" aria-label="Set"><div class="rset-h"><b>“empty state with a clear action”</b><time>10:20</time></div>
+    <ul class="rgrid"><li><button class="ritem" aria-label="No messages, Kite"><div class="thumb"><div class="ph"><i class="b"></i><i class="h"></i><i class="s"></i><i class="b"></i><i class="a"></i><i class="s"></i></div></div><span class="r-t">No messages</span><span class="r-a">Kite · iOS</span></button></li><li><button class="ritem" aria-label="Nothing here yet, Paper"><div class="thumb"><div class="ph"><i class="a"></i><i class="s"></i><i class="s"></i><i class="b"></i><i class="b"></i><i class="sw"></i></div></div><span class="r-t">Nothing here yet</span><span class="r-a">Paper · Web</span></button></li><li><button class="ritem" aria-label="Start a project, Orbit"><div class="thumb"><div class="ph"><i class="h"></i><i class="s"></i><i class="sw"></i><i class="s"></i><i class="sw"></i><i class="a"></i></div></div><span class="r-t">Start a project</span><span class="r-a">Orbit · Android</span></button></li></ul></section></div></div></aside></div></div>
+    <script>
+    (function(){
+      function fit(){
+        document.querySelectorAll('.stage').forEach(function(st){
+          var fits=[].slice.call(st.querySelectorAll('.fit')); if(!fits.length) return;
+          var pad=24, gap=20, cap=34, n=fits.length, sw=0, mh=0;
+          fits.forEach(function(f){ sw+=+f.dataset.w; mh=Math.max(mh,+f.dataset.h); });
+          var wOnly=st.classList.contains('fitw');
+          var z=(st.clientWidth-2*pad-gap*(n-1))/sw;
+          if(!wOnly) z=Math.min(z,(st.clientHeight-2*pad-cap)/mh);
+          z=Math.max(0.1,Math.min(1,z));
+          fits.forEach(function(f){ f.style.zoom=z; f.style.setProperty('--z',z); });
+        });
+      }
+      addEventListener('load',fit); addEventListener('resize',fit); fit();
+    })();
+    </script>
+</template>
+
+<template data-state id="MCP-REF-FAILED" data-screen="References" data-summary="An image that did not download" data-label="References — image unavailable" data-route="127.0.0.1:4600/ · hosts-list#LOADED" data-rules="§1.2, §1.3" data-kind="error">
+<div class="shell"><header class="top"><b class="brand">herdr-anywhere</b><span class="branch"><span class="k">branch</span> main</span><span class="chip ok"><span aria-hidden="true">●</span>Connected</span>
+    <span class="grow"></span>
+    <div class="seg-row sm" role="group" aria-label="Size class"><button class="seg on">Compact</button><button class="seg">Medium</button><button class="seg">Expanded</button><button class="seg">All</button></div>
+    <button class="menu" aria-haspopup="menu">Viewport <span aria-hidden="true">▾</span></button>
+    <div class="seg-row sm" role="group" aria-label="Theme"><button class="seg ts-light">Light</button><button class="seg ts-dark">Dark</button></div></header>
+    <div class="body"><nav class="left" aria-label="Design model"><div class="seg-row" role="tablist"><button role="tab" class="seg on" aria-selected="true">Pages</button><button role="tab" class="seg" aria-selected="false">Kit</button><button role="tab" class="seg" aria-selected="false">Layout</button></div><div class="tree-wrap"><ul class="tree" role="tree" aria-label="Pages">
+    <li class="t-group">hosts <span class="t-kind">feature</span>
+      <ul><li class="t-group">hosts-list <span class="t-kind">page</span>
+        <ul>
+          <li><button class="t-state SEL" aria-current="true"><code>LOADED</code><span>Hosts loaded</span></button></li>
+          <li><button class="t-state"><code>EMPTY</code><span>No hosts yet</span></button></li>
+          <li><button class="t-state"><code>LOADING</code><span>Loading hosts</span></button></li>
+          <li><button class="t-state"><code>ERROR</code><span>Hosts failed to load</span></button></li>
+        </ul></li></ul></li>
+    <li class="t-group">agents <span class="t-kind">feature</span>
+      <ul><li class="t-group">agent-feed <span class="t-kind">page</span>
+        <ul><li><button class="t-state"><code>LOADED</code><span>Feed loaded</span></button></li></ul></li></ul></li>
+  </ul></div></nav>
+      <section class="center" aria-label="Canvas"><div class="ctool"><div class="c-title"><b>hosts-list#LOADED</b><span>Hosts loaded · 375 × 812</span></div><span class="grow"></span>
+    <button class="btn secondary" aria-pressed="false">Annotate <kbd>A</kbd></button></div><div class="stage "><figure class="frame "><figcaption>Compact · 375</figcaption>
+    <div class="fit" data-w="375" data-h="812"><div class="device" style="width:375px;height:812px"><div class="screen" data-studio-page="hosts-list" data-studio-state="LOADED">
+    <div class="a-status-bar"><span>09:41</span><span aria-hidden="true">LTE ▮▮▮</span></div>
+    <div class="a-bar"><h1>Hosts</h1>
+      <span class="a-rel"><button class="a-icon " aria-label="Search" data-studio-node="bar.search" data-studio-component="IconButton" data-studio-variant="ghost">⌕</button>
+      </span></div>
+    <div class="a-body">
+      <div class="a-row" data-studio-node="list.0" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>build-01</b><span class="a-sub">ssh 10.0.4.12</span><span class="a-sub">3 agents</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.1" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>gpu-box</b><span class="a-sub">ssh gpu.lab.internal</span><span class="a-sub">1 agent</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.2" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>old-nas</b><span class="a-sub">ssh 192.168.1.40</span><span class="a-sub">no agent</span></div><span class="a-status off"><span aria-hidden="true">✕</span> Offline</span></div>
+      <div class="a-grow"></div>
+      <span class="a-rel"><button class="a-btn primary  " data-studio-node="actions.add-host" data-studio-component="Button" data-studio-variant="primary">Add host</button>
+        </span>
+    </div>
+    <div class="a-nav"><span class="on">Hosts</span><span>Agents</span><span>Keys</span></div>
+  </div></div></div></figure></div></section>
+      <aside class="right"><div class="ptabs" role="tablist"><button role="tab" class="ptab" aria-selected="false">Chat</button><button role="tab" class="ptab on" aria-selected="true">References</button><button role="tab" class="ptab" aria-selected="false">Activity</button><button role="tab" class="ptab" aria-selected="false">Findings</button><button role="tab" class="ptab" aria-selected="false">History</button></div><div class="p-body"><div class="refs"><section class="rset" aria-label="Set"><div class="rset-h"><b>“settings screen with toggles”</b><time>10:48</time></div>
+    <ul class="rgrid"><li><button class="ritem" aria-label="Settings, Orbit"><div class="thumb"><div class="ph"><i class="h"></i><i class="b"></i><i class="b"></i><i class="s"></i><i class="sw"></i><i class="b"></i></div></div><span class="r-t">Settings</span><span class="r-a">Orbit · iOS</span></button></li><li><div class="ritem"><div class="thumb none">Image unavailable</div><span class="r-t">Preferences</span><span class="r-a">Kite · iOS</span><a class="r-src" href="https://mobbin.com/screens/example-2" target="_blank" rel="noopener noreferrer">Source on mobbin.com ↗</a></div></li><li><button class="ritem" aria-label="Notification settings, Paper"><div class="thumb"><div class="ph"><i class="a"></i><i class="s"></i><i class="s"></i><i class="b"></i><i class="b"></i><i class="sw"></i></div></div><span class="r-t">Notification settings</span><span class="r-a">Paper · Android</span></button></li></ul></section></div></div></aside></div></div>
+    <script>
+    (function(){
+      function fit(){
+        document.querySelectorAll('.stage').forEach(function(st){
+          var fits=[].slice.call(st.querySelectorAll('.fit')); if(!fits.length) return;
+          var pad=24, gap=20, cap=34, n=fits.length, sw=0, mh=0;
+          fits.forEach(function(f){ sw+=+f.dataset.w; mh=Math.max(mh,+f.dataset.h); });
+          var wOnly=st.classList.contains('fitw');
+          var z=(st.clientWidth-2*pad-gap*(n-1))/sw;
+          if(!wOnly) z=Math.min(z,(st.clientHeight-2*pad-cap)/mh);
+          z=Math.max(0.1,Math.min(1,z));
+          fits.forEach(function(f){ f.style.zoom=z; f.style.setProperty('--z',z); });
+        });
+      }
+      addEventListener('load',fit); addEventListener('resize',fit); fit();
+    })();
+    </script>
+</template>
+
+<template data-state id="MCP-REF-OPEN" data-screen="References" data-summary="Item large, source link, comment" data-label="References — an item opened" data-route="127.0.0.1:4600/ · hosts-list#LOADED" data-rules="§1.3" data-kind="happy">
+<div class="shell"><header class="top"><b class="brand">herdr-anywhere</b><span class="branch"><span class="k">branch</span> main</span><span class="chip ok"><span aria-hidden="true">●</span>Connected</span>
+    <span class="grow"></span>
+    <div class="seg-row sm" role="group" aria-label="Size class"><button class="seg on">Compact</button><button class="seg">Medium</button><button class="seg">Expanded</button><button class="seg">All</button></div>
+    <button class="menu" aria-haspopup="menu">Viewport <span aria-hidden="true">▾</span></button>
+    <div class="seg-row sm" role="group" aria-label="Theme"><button class="seg ts-light">Light</button><button class="seg ts-dark">Dark</button></div></header>
+    <div class="body"><nav class="left" aria-label="Design model"><div class="seg-row" role="tablist"><button role="tab" class="seg on" aria-selected="true">Pages</button><button role="tab" class="seg" aria-selected="false">Kit</button><button role="tab" class="seg" aria-selected="false">Layout</button></div><div class="tree-wrap"><ul class="tree" role="tree" aria-label="Pages">
+    <li class="t-group">hosts <span class="t-kind">feature</span>
+      <ul><li class="t-group">hosts-list <span class="t-kind">page</span>
+        <ul>
+          <li><button class="t-state SEL" aria-current="true"><code>LOADED</code><span>Hosts loaded</span></button></li>
+          <li><button class="t-state"><code>EMPTY</code><span>No hosts yet</span></button></li>
+          <li><button class="t-state"><code>LOADING</code><span>Loading hosts</span></button></li>
+          <li><button class="t-state"><code>ERROR</code><span>Hosts failed to load</span></button></li>
+        </ul></li></ul></li>
+    <li class="t-group">agents <span class="t-kind">feature</span>
+      <ul><li class="t-group">agent-feed <span class="t-kind">page</span>
+        <ul><li><button class="t-state"><code>LOADED</code><span>Feed loaded</span></button></li></ul></li></ul></li>
+  </ul></div></nav>
+      <section class="center" aria-label="Canvas"><div class="ctool"><div class="c-title"><b>hosts-list#LOADED</b><span>Hosts loaded · 375 × 812</span></div><span class="grow"></span>
+    <button class="btn secondary" aria-pressed="false">Annotate <kbd>A</kbd></button></div><div class="stage "><figure class="frame "><figcaption>Compact · 375</figcaption>
+    <div class="fit" data-w="375" data-h="812"><div class="device" style="width:375px;height:812px"><div class="screen" data-studio-page="hosts-list" data-studio-state="LOADED">
+    <div class="a-status-bar"><span>09:41</span><span aria-hidden="true">LTE ▮▮▮</span></div>
+    <div class="a-bar"><h1>Hosts</h1>
+      <span class="a-rel"><button class="a-icon " aria-label="Search" data-studio-node="bar.search" data-studio-component="IconButton" data-studio-variant="ghost">⌕</button>
+      </span></div>
+    <div class="a-body">
+      <div class="a-row" data-studio-node="list.0" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>build-01</b><span class="a-sub">ssh 10.0.4.12</span><span class="a-sub">3 agents</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.1" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>gpu-box</b><span class="a-sub">ssh gpu.lab.internal</span><span class="a-sub">1 agent</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.2" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>old-nas</b><span class="a-sub">ssh 192.168.1.40</span><span class="a-sub">no agent</span></div><span class="a-status off"><span aria-hidden="true">✕</span> Offline</span></div>
+      <div class="a-grow"></div>
+      <span class="a-rel"><button class="a-btn primary  " data-studio-node="actions.add-host" data-studio-component="Button" data-studio-variant="primary">Add host</button>
+        </span>
+    </div>
+    <div class="a-nav"><span class="on">Hosts</span><span>Agents</span><span>Keys</span></div>
+  </div></div></div></figure></div></section>
+      <aside class="right"><div class="ptabs" role="tablist"><button role="tab" class="ptab" aria-selected="false">Chat</button><button role="tab" class="ptab on" aria-selected="true">References</button><button role="tab" class="ptab" aria-selected="false">Activity</button><button role="tab" class="ptab" aria-selected="false">Findings</button><button role="tab" class="ptab" aria-selected="false">History</button></div><div class="p-body"><div class="refs"><section class="rset" aria-label="Set"><div class="rset-h"><b>“settings screen with toggles”</b><time>10:48</time></div>
+    <ul class="rgrid"><li><button class="ritem" aria-label="Settings, Orbit"><div class="thumb"><div class="ph"><i class="h"></i><i class="b"></i><i class="b"></i><i class="s"></i><i class="sw"></i><i class="b"></i></div></div><span class="r-t">Settings</span><span class="r-a">Orbit · iOS</span></button></li><li><button class="ritem" aria-label="Preferences, Kite"><div class="thumb"><div class="ph"><i class="h"></i><i class="s"></i><i class="sw"></i><i class="s"></i><i class="sw"></i><i class="a"></i></div></div><span class="r-t">Preferences</span><span class="r-a">Kite · iOS</span></button></li><li><button class="ritem" aria-label="Notification settings, Paper"><div class="thumb"><div class="ph"><i class="a"></i><i class="s"></i><i class="s"></i><i class="b"></i><i class="b"></i><i class="sw"></i></div></div><span class="r-t">Notification settings</span><span class="r-a">Paper · Android</span></button></li><li><button class="ritem" aria-label="Account, Orbit"><div class="thumb"><div class="ph"><i class="b"></i><i class="h"></i><i class="s"></i><i class="b"></i><i class="a"></i><i class="s"></i></div></div><span class="r-t">Account</span><span class="r-a">Orbit · iOS</span></button></li></ul></section><section class="rset" aria-label="Set"><div class="rset-h"><b>“empty state with a clear action”</b><time>10:20</time></div>
+    <ul class="rgrid"><li><button class="ritem" aria-label="No messages, Kite"><div class="thumb"><div class="ph"><i class="b"></i><i class="h"></i><i class="s"></i><i class="b"></i><i class="a"></i><i class="s"></i></div></div><span class="r-t">No messages</span><span class="r-a">Kite · iOS</span></button></li><li><button class="ritem" aria-label="Nothing here yet, Paper"><div class="thumb"><div class="ph"><i class="a"></i><i class="s"></i><i class="s"></i><i class="b"></i><i class="b"></i><i class="sw"></i></div></div><span class="r-t">Nothing here yet</span><span class="r-a">Paper · Web</span></button></li><li><button class="ritem" aria-label="Start a project, Orbit"><div class="thumb"><div class="ph"><i class="h"></i><i class="s"></i><i class="sw"></i><i class="s"></i><i class="sw"></i><i class="a"></i></div></div><span class="r-t">Start a project</span><span class="r-a">Orbit · Android</span></button></li></ul></section></div></div></aside></div><div class="scrim"><div class="dialog rdlg" role="dialog" aria-modal="true" aria-labelledby="rd-t">
+    <div class="rdlg-b"><div class="rdlg-prev"><div class="ph big"><i class="h"></i><i class="b"></i><i class="b"></i><i class="s"></i><i class="sw"></i><i class="b"></i></div></div>
+      <div class="rdlg-info"><h2 id="rd-t">Settings</h2><span class="r-a">Orbit · iOS</span>
+        <a class="r-src" href="https://mobbin.com/screens/example-0" target="_blank" rel="noopener noreferrer">Source on mobbin.com ↗</a>
+        <label for="rd-c">Comment (optional)</label><textarea id="rd-c" placeholder="What to keep from this one"></textarea></div></div>
+    <div class="rdlg-f"><button class="btn secondary" data-goto="MCP-REFS">Close</button><button class="btn primary" data-goto="MCP-REF-SENT">Start from this one</button></div></div></div></div>
+    <script>
+    (function(){
+      function fit(){
+        document.querySelectorAll('.stage').forEach(function(st){
+          var fits=[].slice.call(st.querySelectorAll('.fit')); if(!fits.length) return;
+          var pad=24, gap=20, cap=34, n=fits.length, sw=0, mh=0;
+          fits.forEach(function(f){ sw+=+f.dataset.w; mh=Math.max(mh,+f.dataset.h); });
+          var wOnly=st.classList.contains('fitw');
+          var z=(st.clientWidth-2*pad-gap*(n-1))/sw;
+          if(!wOnly) z=Math.min(z,(st.clientHeight-2*pad-cap)/mh);
+          z=Math.max(0.1,Math.min(1,z));
+          fits.forEach(function(f){ f.style.zoom=z; f.style.setProperty('--z',z); });
+        });
+      }
+      addEventListener('load',fit); addEventListener('resize',fit); fit();
+    })();
+    </script>
+</template>
+
+<template data-state id="MCP-REF-GONE" data-screen="References" data-summary="Item no longer in the set" data-label="References — reference gone" data-route="127.0.0.1:4600/ · hosts-list#LOADED" data-rules="§1.3" data-kind="error">
+<div class="shell"><header class="top"><b class="brand">herdr-anywhere</b><span class="branch"><span class="k">branch</span> main</span><span class="chip ok"><span aria-hidden="true">●</span>Connected</span>
+    <span class="grow"></span>
+    <div class="seg-row sm" role="group" aria-label="Size class"><button class="seg on">Compact</button><button class="seg">Medium</button><button class="seg">Expanded</button><button class="seg">All</button></div>
+    <button class="menu" aria-haspopup="menu">Viewport <span aria-hidden="true">▾</span></button>
+    <div class="seg-row sm" role="group" aria-label="Theme"><button class="seg ts-light">Light</button><button class="seg ts-dark">Dark</button></div></header>
+    <div class="body"><nav class="left" aria-label="Design model"><div class="seg-row" role="tablist"><button role="tab" class="seg on" aria-selected="true">Pages</button><button role="tab" class="seg" aria-selected="false">Kit</button><button role="tab" class="seg" aria-selected="false">Layout</button></div><div class="tree-wrap"><ul class="tree" role="tree" aria-label="Pages">
+    <li class="t-group">hosts <span class="t-kind">feature</span>
+      <ul><li class="t-group">hosts-list <span class="t-kind">page</span>
+        <ul>
+          <li><button class="t-state SEL" aria-current="true"><code>LOADED</code><span>Hosts loaded</span></button></li>
+          <li><button class="t-state"><code>EMPTY</code><span>No hosts yet</span></button></li>
+          <li><button class="t-state"><code>LOADING</code><span>Loading hosts</span></button></li>
+          <li><button class="t-state"><code>ERROR</code><span>Hosts failed to load</span></button></li>
+        </ul></li></ul></li>
+    <li class="t-group">agents <span class="t-kind">feature</span>
+      <ul><li class="t-group">agent-feed <span class="t-kind">page</span>
+        <ul><li><button class="t-state"><code>LOADED</code><span>Feed loaded</span></button></li></ul></li></ul></li>
+  </ul></div></nav>
+      <section class="center" aria-label="Canvas"><div class="ctool"><div class="c-title"><b>hosts-list#LOADED</b><span>Hosts loaded · 375 × 812</span></div><span class="grow"></span>
+    <button class="btn secondary" aria-pressed="false">Annotate <kbd>A</kbd></button></div><div class="stage "><figure class="frame "><figcaption>Compact · 375</figcaption>
+    <div class="fit" data-w="375" data-h="812"><div class="device" style="width:375px;height:812px"><div class="screen" data-studio-page="hosts-list" data-studio-state="LOADED">
+    <div class="a-status-bar"><span>09:41</span><span aria-hidden="true">LTE ▮▮▮</span></div>
+    <div class="a-bar"><h1>Hosts</h1>
+      <span class="a-rel"><button class="a-icon " aria-label="Search" data-studio-node="bar.search" data-studio-component="IconButton" data-studio-variant="ghost">⌕</button>
+      </span></div>
+    <div class="a-body">
+      <div class="a-row" data-studio-node="list.0" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>build-01</b><span class="a-sub">ssh 10.0.4.12</span><span class="a-sub">3 agents</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.1" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>gpu-box</b><span class="a-sub">ssh gpu.lab.internal</span><span class="a-sub">1 agent</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.2" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>old-nas</b><span class="a-sub">ssh 192.168.1.40</span><span class="a-sub">no agent</span></div><span class="a-status off"><span aria-hidden="true">✕</span> Offline</span></div>
+      <div class="a-grow"></div>
+      <span class="a-rel"><button class="a-btn primary  " data-studio-node="actions.add-host" data-studio-component="Button" data-studio-variant="primary">Add host</button>
+        </span>
+    </div>
+    <div class="a-nav"><span class="on">Hosts</span><span>Agents</span><span>Keys</span></div>
+  </div></div></div></figure></div></section>
+      <aside class="right"><div class="ptabs" role="tablist"><button role="tab" class="ptab" aria-selected="false">Chat</button><button role="tab" class="ptab on" aria-selected="true">References</button><button role="tab" class="ptab" aria-selected="false">Activity</button><button role="tab" class="ptab" aria-selected="false">Findings</button><button role="tab" class="ptab" aria-selected="false">History</button></div><div class="p-body"><div class="refs"><section class="rset" aria-label="Set"><div class="rset-h"><b>“settings screen with toggles”</b><time>10:48</time></div>
+    <ul class="rgrid"><li><button class="ritem" aria-label="Settings, Orbit"><div class="thumb"><div class="ph"><i class="h"></i><i class="b"></i><i class="b"></i><i class="s"></i><i class="sw"></i><i class="b"></i></div></div><span class="r-t">Settings</span><span class="r-a">Orbit · iOS</span></button></li><li><button class="ritem" aria-label="Preferences, Kite"><div class="thumb"><div class="ph"><i class="h"></i><i class="s"></i><i class="sw"></i><i class="s"></i><i class="sw"></i><i class="a"></i></div></div><span class="r-t">Preferences</span><span class="r-a">Kite · iOS</span></button></li><li><button class="ritem" aria-label="Notification settings, Paper"><div class="thumb"><div class="ph"><i class="a"></i><i class="s"></i><i class="s"></i><i class="b"></i><i class="b"></i><i class="sw"></i></div></div><span class="r-t">Notification settings</span><span class="r-a">Paper · Android</span></button></li><li><button class="ritem" aria-label="Account, Orbit"><div class="thumb"><div class="ph"><i class="b"></i><i class="h"></i><i class="s"></i><i class="b"></i><i class="a"></i><i class="s"></i></div></div><span class="r-t">Account</span><span class="r-a">Orbit · iOS</span></button></li></ul></section><section class="rset" aria-label="Set"><div class="rset-h"><b>“empty state with a clear action”</b><time>10:20</time></div>
+    <ul class="rgrid"><li><button class="ritem" aria-label="No messages, Kite"><div class="thumb"><div class="ph"><i class="b"></i><i class="h"></i><i class="s"></i><i class="b"></i><i class="a"></i><i class="s"></i></div></div><span class="r-t">No messages</span><span class="r-a">Kite · iOS</span></button></li><li><button class="ritem" aria-label="Nothing here yet, Paper"><div class="thumb"><div class="ph"><i class="a"></i><i class="s"></i><i class="s"></i><i class="b"></i><i class="b"></i><i class="sw"></i></div></div><span class="r-t">Nothing here yet</span><span class="r-a">Paper · Web</span></button></li><li><button class="ritem" aria-label="Start a project, Orbit"><div class="thumb"><div class="ph"><i class="h"></i><i class="s"></i><i class="sw"></i><i class="s"></i><i class="sw"></i><i class="a"></i></div></div><span class="r-t">Start a project</span><span class="r-a">Orbit · Android</span></button></li></ul></section></div></div></aside></div><div class="scrim"><div class="dialog rdlg" role="dialog" aria-modal="true" aria-labelledby="rd-t">
+    <div class="rdlg-b"><div class="rdlg-prev"><div class="ph big"><i class="h"></i><i class="b"></i><i class="b"></i><i class="s"></i><i class="sw"></i><i class="b"></i></div></div>
+      <div class="rdlg-info"><h2 id="rd-t">Settings</h2><span class="r-a">Orbit · iOS</span>
+        <a class="r-src" href="https://mobbin.com/screens/example-0" target="_blank" rel="noopener noreferrer">Source on mobbin.com ↗</a>
+        <label for="rd-c">Comment (optional)</label><textarea id="rd-c" placeholder="What to keep from this one"></textarea></div></div>
+    <div class="rdlg-f"><span class="rdlg-err" role="alert">This reference no longer exists</span><button class="btn secondary">Close</button><button class="btn primary">Start from this one</button></div></div></div></div>
+    <script>
+    (function(){
+      function fit(){
+        document.querySelectorAll('.stage').forEach(function(st){
+          var fits=[].slice.call(st.querySelectorAll('.fit')); if(!fits.length) return;
+          var pad=24, gap=20, cap=34, n=fits.length, sw=0, mh=0;
+          fits.forEach(function(f){ sw+=+f.dataset.w; mh=Math.max(mh,+f.dataset.h); });
+          var wOnly=st.classList.contains('fitw');
+          var z=(st.clientWidth-2*pad-gap*(n-1))/sw;
+          if(!wOnly) z=Math.min(z,(st.clientHeight-2*pad-cap)/mh);
+          z=Math.max(0.1,Math.min(1,z));
+          fits.forEach(function(f){ f.style.zoom=z; f.style.setProperty('--z',z); });
+        });
+      }
+      addEventListener('load',fit); addEventListener('resize',fit); fit();
+    })();
+    </script>
+</template>
+
+<template data-state id="MCP-REF-SENT" data-screen="Chat" data-summary="Art director names archetype and patterns" data-label="Chat — after Start from this one" data-route="127.0.0.1:4600/ · hosts-list#LOADED" data-rules="§1.3" data-kind="happy">
+<div class="shell"><header class="top"><b class="brand">herdr-anywhere</b><span class="branch"><span class="k">branch</span> main</span><span class="chip ok"><span aria-hidden="true">●</span>Connected</span>
+    <span class="grow"></span>
+    <div class="seg-row sm" role="group" aria-label="Size class"><button class="seg on">Compact</button><button class="seg">Medium</button><button class="seg">Expanded</button><button class="seg">All</button></div>
+    <button class="menu" aria-haspopup="menu">Viewport <span aria-hidden="true">▾</span></button>
+    <div class="seg-row sm" role="group" aria-label="Theme"><button class="seg ts-light">Light</button><button class="seg ts-dark">Dark</button></div></header>
+    <div class="body"><nav class="left" aria-label="Design model"><div class="seg-row" role="tablist"><button role="tab" class="seg on" aria-selected="true">Pages</button><button role="tab" class="seg" aria-selected="false">Kit</button><button role="tab" class="seg" aria-selected="false">Layout</button></div><div class="tree-wrap"><ul class="tree" role="tree" aria-label="Pages">
+    <li class="t-group">hosts <span class="t-kind">feature</span>
+      <ul><li class="t-group">hosts-list <span class="t-kind">page</span>
+        <ul>
+          <li><button class="t-state SEL" aria-current="true"><code>LOADED</code><span>Hosts loaded</span></button></li>
+          <li><button class="t-state"><code>EMPTY</code><span>No hosts yet</span></button></li>
+          <li><button class="t-state"><code>LOADING</code><span>Loading hosts</span></button></li>
+          <li><button class="t-state"><code>ERROR</code><span>Hosts failed to load</span></button></li>
+        </ul></li></ul></li>
+    <li class="t-group">agents <span class="t-kind">feature</span>
+      <ul><li class="t-group">agent-feed <span class="t-kind">page</span>
+        <ul><li><button class="t-state"><code>LOADED</code><span>Feed loaded</span></button></li></ul></li></ul></li>
+  </ul></div></nav>
+      <section class="center" aria-label="Canvas"><div class="ctool"><div class="c-title"><b>hosts-list#LOADED</b><span>Hosts loaded · 375 × 812</span></div><span class="grow"></span>
+    <button class="btn secondary" aria-pressed="false">Annotate <kbd>A</kbd></button></div><div class="stage "><figure class="frame "><figcaption>Compact · 375</figcaption>
+    <div class="fit" data-w="375" data-h="812"><div class="device" style="width:375px;height:812px"><div class="screen" data-studio-page="hosts-list" data-studio-state="LOADED">
+    <div class="a-status-bar"><span>09:41</span><span aria-hidden="true">LTE ▮▮▮</span></div>
+    <div class="a-bar"><h1>Hosts</h1>
+      <span class="a-rel"><button class="a-icon " aria-label="Search" data-studio-node="bar.search" data-studio-component="IconButton" data-studio-variant="ghost">⌕</button>
+      </span></div>
+    <div class="a-body">
+      <div class="a-row" data-studio-node="list.0" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>build-01</b><span class="a-sub">ssh 10.0.4.12</span><span class="a-sub">3 agents</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.1" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>gpu-box</b><span class="a-sub">ssh gpu.lab.internal</span><span class="a-sub">1 agent</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.2" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>old-nas</b><span class="a-sub">ssh 192.168.1.40</span><span class="a-sub">no agent</span></div><span class="a-status off"><span aria-hidden="true">✕</span> Offline</span></div>
+      <div class="a-grow"></div>
+      <span class="a-rel"><button class="a-btn primary  " data-studio-node="actions.add-host" data-studio-component="Button" data-studio-variant="primary">Add host</button>
+        </span>
+    </div>
+    <div class="a-nav"><span class="on">Hosts</span><span>Agents</span><span>Keys</span></div>
+  </div></div></div></figure></div></section>
+      <aside class="right"><div class="ptabs" role="tablist"><button role="tab" class="ptab on" aria-selected="true">Chat</button><button role="tab" class="ptab" aria-selected="false" data-goto="MCP-REFS">References</button><button role="tab" class="ptab" aria-selected="false">Activity</button><button role="tab" class="ptab" aria-selected="false">Findings</button><button role="tab" class="ptab" aria-selected="false">History</button></div><div class="p-body"><div class="msg me"><div class="msg-h"><b>You</b><time>10:12</time></div><div class="msg-b">Show Online hosts with an icon, not only a color.</div></div><div class="msg"><div class="msg-h"><b>Art director</b><time>10:13</time></div><div class="msg-b">Done: <code>Status</code> now draws a check or a cross before its label. 1 commit, ready to undo from History.</div></div><div class="msg"><div class="msg-h"><b>Art director</b><time>10:52</time></div><div class="msg-b"><span class="ref-line">Reference · Settings, Orbit</span><p>It maps to the archetype <code>settings</code>. Patterns: a grouped list of rows, each with a trailing switch, and a section header above each group.</p><p>I plan the change from it now.</p></div></div></div><form class="composer" onsubmit="return false"><label class="sr">Message</label><textarea rows="2" placeholder="Message the art director"></textarea>
+    <button class="btn primary">Send</button></form></aside></div></div>
+    <script>
+    (function(){
+      function fit(){
+        document.querySelectorAll('.stage').forEach(function(st){
+          var fits=[].slice.call(st.querySelectorAll('.fit')); if(!fits.length) return;
+          var pad=24, gap=20, cap=34, n=fits.length, sw=0, mh=0;
+          fits.forEach(function(f){ sw+=+f.dataset.w; mh=Math.max(mh,+f.dataset.h); });
+          var wOnly=st.classList.contains('fitw');
+          var z=(st.clientWidth-2*pad-gap*(n-1))/sw;
+          if(!wOnly) z=Math.min(z,(st.clientHeight-2*pad-cap)/mh);
+          z=Math.max(0.1,Math.min(1,z));
+          fits.forEach(function(f){ f.style.zoom=z; f.style.setProperty('--z',z); });
+        });
+      }
+      addEventListener('load',fit); addEventListener('resize',fit); fit();
+    })();
+    </script>
+</template>
+
+<template data-state id="MCP-REF-QUEUED" data-screen="References" data-summary="Start from this one during an iteration" data-label="References — queued during an iteration" data-route="127.0.0.1:4600/ · hosts-list#LOADED" data-rules="§1.3" data-kind="edge">
+<div class="shell"><header class="top"><b class="brand">herdr-anywhere</b><span class="branch"><span class="k">branch</span> main</span><span class="chip ok"><span aria-hidden="true">●</span>Connected</span>
+    <span class="grow"></span>
+    <div class="seg-row sm" role="group" aria-label="Size class"><button class="seg on">Compact</button><button class="seg">Medium</button><button class="seg">Expanded</button><button class="seg">All</button></div>
+    <button class="menu" aria-haspopup="menu">Viewport <span aria-hidden="true">▾</span></button>
+    <div class="seg-row sm" role="group" aria-label="Theme"><button class="seg ts-light">Light</button><button class="seg ts-dark">Dark</button></div></header>
+    <div class="body"><nav class="left" aria-label="Design model"><div class="seg-row" role="tablist"><button role="tab" class="seg on" aria-selected="true">Pages</button><button role="tab" class="seg" aria-selected="false">Kit</button><button role="tab" class="seg" aria-selected="false">Layout</button></div><div class="tree-wrap"><ul class="tree" role="tree" aria-label="Pages">
+    <li class="t-group">hosts <span class="t-kind">feature</span>
+      <ul><li class="t-group">hosts-list <span class="t-kind">page</span>
+        <ul>
+          <li><button class="t-state SEL" aria-current="true"><code>LOADED</code><span>Hosts loaded</span></button></li>
+          <li><button class="t-state"><code>EMPTY</code><span>No hosts yet</span></button></li>
+          <li><button class="t-state"><code>LOADING</code><span>Loading hosts</span></button></li>
+          <li><button class="t-state"><code>ERROR</code><span>Hosts failed to load</span></button></li>
+        </ul></li></ul></li>
+    <li class="t-group">agents <span class="t-kind">feature</span>
+      <ul><li class="t-group">agent-feed <span class="t-kind">page</span>
+        <ul><li><button class="t-state"><code>LOADED</code><span>Feed loaded</span></button></li></ul></li></ul></li>
+  </ul></div></nav>
+      <section class="center" aria-label="Canvas"><div class="ctool"><div class="c-title"><b>hosts-list#LOADED</b><span>Hosts loaded · 375 × 812</span></div><span class="grow"></span><span class="chip run"><span aria-hidden="true">↻</span>Iteration 3 working</span>
+    <button class="btn secondary" aria-pressed="false">Annotate <kbd>A</kbd></button></div><div class="stage "><figure class="frame "><figcaption>Compact · 375</figcaption>
+    <div class="fit" data-w="375" data-h="812"><div class="device" style="width:375px;height:812px"><div class="screen" data-studio-page="hosts-list" data-studio-state="LOADED">
+    <div class="a-status-bar"><span>09:41</span><span aria-hidden="true">LTE ▮▮▮</span></div>
+    <div class="a-bar"><h1>Hosts</h1>
+      <span class="a-rel"><button class="a-icon " aria-label="Search" data-studio-node="bar.search" data-studio-component="IconButton" data-studio-variant="ghost">⌕</button>
+      </span></div>
+    <div class="a-body">
+      <div class="a-row" data-studio-node="list.0" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>build-01</b><span class="a-sub">ssh 10.0.4.12</span><span class="a-sub">3 agents</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.1" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>gpu-box</b><span class="a-sub">ssh gpu.lab.internal</span><span class="a-sub">1 agent</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.2" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>old-nas</b><span class="a-sub">ssh 192.168.1.40</span><span class="a-sub">no agent</span></div><span class="a-status off"><span aria-hidden="true">✕</span> Offline</span></div>
+      <div class="a-grow"></div>
+      <span class="a-rel"><button class="a-btn primary  " data-studio-node="actions.add-host" data-studio-component="Button" data-studio-variant="primary">Add host</button>
+        </span>
+    </div>
+    <div class="a-nav"><span class="on">Hosts</span><span>Agents</span><span>Keys</span></div>
+  </div></div></div></figure></div></section>
+      <aside class="right"><div class="ptabs" role="tablist"><button role="tab" class="ptab" aria-selected="false">Chat</button><button role="tab" class="ptab on" aria-selected="true">References</button><button role="tab" class="ptab" aria-selected="false">Activity</button><button role="tab" class="ptab" aria-selected="false">Findings</button><button role="tab" class="ptab" aria-selected="false">History</button></div><div class="p-body"><div class="refs"><section class="rset" aria-label="Set"><div class="rset-h"><b>“settings screen with toggles”</b><time>10:48</time></div>
+    <ul class="rgrid"><li><button class="ritem" aria-label="Settings, Orbit"><div class="thumb"><div class="ph"><i class="h"></i><i class="b"></i><i class="b"></i><i class="s"></i><i class="sw"></i><i class="b"></i></div></div><span class="r-t">Settings</span><span class="r-a">Orbit · iOS</span><span class="q-chip"><span class="chip run"><span aria-hidden="true">↻</span>Queued</span></span></button></li><li><button class="ritem" aria-label="Preferences, Kite"><div class="thumb"><div class="ph"><i class="h"></i><i class="s"></i><i class="sw"></i><i class="s"></i><i class="sw"></i><i class="a"></i></div></div><span class="r-t">Preferences</span><span class="r-a">Kite · iOS</span></button></li><li><button class="ritem" aria-label="Notification settings, Paper"><div class="thumb"><div class="ph"><i class="a"></i><i class="s"></i><i class="s"></i><i class="b"></i><i class="b"></i><i class="sw"></i></div></div><span class="r-t">Notification settings</span><span class="r-a">Paper · Android</span></button></li><li><button class="ritem" aria-label="Account, Orbit"><div class="thumb"><div class="ph"><i class="b"></i><i class="h"></i><i class="s"></i><i class="b"></i><i class="a"></i><i class="s"></i></div></div><span class="r-t">Account</span><span class="r-a">Orbit · iOS</span></button></li></ul></section><section class="rset" aria-label="Set"><div class="rset-h"><b>“empty state with a clear action”</b><time>10:20</time></div>
+    <ul class="rgrid"><li><button class="ritem" aria-label="No messages, Kite"><div class="thumb"><div class="ph"><i class="b"></i><i class="h"></i><i class="s"></i><i class="b"></i><i class="a"></i><i class="s"></i></div></div><span class="r-t">No messages</span><span class="r-a">Kite · iOS</span></button></li><li><button class="ritem" aria-label="Nothing here yet, Paper"><div class="thumb"><div class="ph"><i class="a"></i><i class="s"></i><i class="s"></i><i class="b"></i><i class="b"></i><i class="sw"></i></div></div><span class="r-t">Nothing here yet</span><span class="r-a">Paper · Web</span></button></li><li><button class="ritem" aria-label="Start a project, Orbit"><div class="thumb"><div class="ph"><i class="h"></i><i class="s"></i><i class="sw"></i><i class="s"></i><i class="sw"></i><i class="a"></i></div></div><span class="r-t">Start a project</span><span class="r-a">Orbit · Android</span></button></li></ul></section></div></div></aside></div></div>
+    <script>
+    (function(){
+      function fit(){
+        document.querySelectorAll('.stage').forEach(function(st){
+          var fits=[].slice.call(st.querySelectorAll('.fit')); if(!fits.length) return;
+          var pad=24, gap=20, cap=34, n=fits.length, sw=0, mh=0;
+          fits.forEach(function(f){ sw+=+f.dataset.w; mh=Math.max(mh,+f.dataset.h); });
+          var wOnly=st.classList.contains('fitw');
+          var z=(st.clientWidth-2*pad-gap*(n-1))/sw;
+          if(!wOnly) z=Math.min(z,(st.clientHeight-2*pad-cap)/mh);
+          z=Math.max(0.1,Math.min(1,z));
+          fits.forEach(function(f){ f.style.zoom=z; f.style.setProperty('--z',z); });
+        });
+      }
+      addEventListener('load',fit); addEventListener('resize',fit); fit();
+    })();
+    </script>
+</template>
+
+<template data-state id="MCP-MOBBIN-OFF" data-screen="Chat" data-summary="Mobbin unavailable, with its reason" data-label="Chat — Mobbin unavailable" data-route="127.0.0.1:4600/ · hosts-list#LOADED" data-rules="§1.1" data-kind="error">
+<div class="shell"><header class="top"><b class="brand">herdr-anywhere</b><span class="branch"><span class="k">branch</span> main</span><span class="chip ok"><span aria-hidden="true">●</span>Connected</span>
+    <span class="grow"></span>
+    <div class="seg-row sm" role="group" aria-label="Size class"><button class="seg on">Compact</button><button class="seg">Medium</button><button class="seg">Expanded</button><button class="seg">All</button></div>
+    <button class="menu" aria-haspopup="menu">Viewport <span aria-hidden="true">▾</span></button>
+    <div class="seg-row sm" role="group" aria-label="Theme"><button class="seg ts-light">Light</button><button class="seg ts-dark">Dark</button></div></header>
+    <div class="body"><nav class="left" aria-label="Design model"><div class="seg-row" role="tablist"><button role="tab" class="seg on" aria-selected="true">Pages</button><button role="tab" class="seg" aria-selected="false">Kit</button><button role="tab" class="seg" aria-selected="false">Layout</button></div><div class="tree-wrap"><ul class="tree" role="tree" aria-label="Pages">
+    <li class="t-group">hosts <span class="t-kind">feature</span>
+      <ul><li class="t-group">hosts-list <span class="t-kind">page</span>
+        <ul>
+          <li><button class="t-state SEL" aria-current="true"><code>LOADED</code><span>Hosts loaded</span></button></li>
+          <li><button class="t-state"><code>EMPTY</code><span>No hosts yet</span></button></li>
+          <li><button class="t-state"><code>LOADING</code><span>Loading hosts</span></button></li>
+          <li><button class="t-state"><code>ERROR</code><span>Hosts failed to load</span></button></li>
+        </ul></li></ul></li>
+    <li class="t-group">agents <span class="t-kind">feature</span>
+      <ul><li class="t-group">agent-feed <span class="t-kind">page</span>
+        <ul><li><button class="t-state"><code>LOADED</code><span>Feed loaded</span></button></li></ul></li></ul></li>
+  </ul></div></nav>
+      <section class="center" aria-label="Canvas"><div class="ctool"><div class="c-title"><b>hosts-list#LOADED</b><span>Hosts loaded · 375 × 812</span></div><span class="grow"></span>
+    <button class="btn secondary" aria-pressed="false">Annotate <kbd>A</kbd></button></div><div class="stage "><figure class="frame "><figcaption>Compact · 375</figcaption>
+    <div class="fit" data-w="375" data-h="812"><div class="device" style="width:375px;height:812px"><div class="screen" data-studio-page="hosts-list" data-studio-state="LOADED">
+    <div class="a-status-bar"><span>09:41</span><span aria-hidden="true">LTE ▮▮▮</span></div>
+    <div class="a-bar"><h1>Hosts</h1>
+      <span class="a-rel"><button class="a-icon " aria-label="Search" data-studio-node="bar.search" data-studio-component="IconButton" data-studio-variant="ghost">⌕</button>
+      </span></div>
+    <div class="a-body">
+      <div class="a-row" data-studio-node="list.0" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>build-01</b><span class="a-sub">ssh 10.0.4.12</span><span class="a-sub">3 agents</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.1" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>gpu-box</b><span class="a-sub">ssh gpu.lab.internal</span><span class="a-sub">1 agent</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.2" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>old-nas</b><span class="a-sub">ssh 192.168.1.40</span><span class="a-sub">no agent</span></div><span class="a-status off"><span aria-hidden="true">✕</span> Offline</span></div>
+      <div class="a-grow"></div>
+      <span class="a-rel"><button class="a-btn primary  " data-studio-node="actions.add-host" data-studio-component="Button" data-studio-variant="primary">Add host</button>
+        </span>
+    </div>
+    <div class="a-nav"><span class="on">Hosts</span><span>Agents</span><span>Keys</span></div>
+  </div></div></div></figure></div></section>
+      <aside class="right"><div class="ptabs" role="tablist"><button role="tab" class="ptab on" aria-selected="true">Chat</button><button role="tab" class="ptab" aria-selected="false" data-goto="MCP-REFS-EMPTY">References</button><button role="tab" class="ptab" aria-selected="false">Activity</button><button role="tab" class="ptab" aria-selected="false">Findings</button><button role="tab" class="ptab" aria-selected="false">History</button></div><div class="p-body"><div class="msg me"><div class="msg-h"><b>You</b><time>10:12</time></div><div class="msg-b">Show Online hosts with an icon, not only a color.</div></div><div class="msg"><div class="msg-h"><b>Art director</b><time>10:13</time></div><div class="msg-b">Done: <code>Status</code> now draws a check or a cross before its label. 1 commit, ready to undo from History.</div></div><div class="msg me"><div class="msg-h"><b>You</b><time>10:55</time></div><div class="msg-b">Find references for a settings screen.</div></div><div class="msg"><div class="msg-h"><b>Art director</b><time>10:55</time></div><div class="msg-b"><p>Mobbin is unavailable: its authentication expired. I go on without references.</p></div></div></div><form class="composer" onsubmit="return false"><label class="sr">Message</label><textarea rows="2" placeholder="Message the art director"></textarea>
+    <button class="btn primary">Send</button></form></aside></div></div>
+    <script>
+    (function(){
+      function fit(){
+        document.querySelectorAll('.stage').forEach(function(st){
+          var fits=[].slice.call(st.querySelectorAll('.fit')); if(!fits.length) return;
+          var pad=24, gap=20, cap=34, n=fits.length, sw=0, mh=0;
+          fits.forEach(function(f){ sw+=+f.dataset.w; mh=Math.max(mh,+f.dataset.h); });
+          var wOnly=st.classList.contains('fitw');
+          var z=(st.clientWidth-2*pad-gap*(n-1))/sw;
+          if(!wOnly) z=Math.min(z,(st.clientHeight-2*pad-cap)/mh);
+          z=Math.max(0.1,Math.min(1,z));
+          fits.forEach(function(f){ f.style.zoom=z; f.style.setProperty('--z',z); });
+        });
+      }
+      addEventListener('load',fit); addEventListener('resize',fit); fit();
+    })();
+    </script>
+</template>
+
+<template data-state id="MCP-NO-RESULTS" data-screen="Chat" data-summary="Empty search result" data-label="Chat — no references found" data-route="127.0.0.1:4600/ · hosts-list#LOADED" data-rules="§1.1" data-kind="edge">
+<div class="shell"><header class="top"><b class="brand">herdr-anywhere</b><span class="branch"><span class="k">branch</span> main</span><span class="chip ok"><span aria-hidden="true">●</span>Connected</span>
+    <span class="grow"></span>
+    <div class="seg-row sm" role="group" aria-label="Size class"><button class="seg on">Compact</button><button class="seg">Medium</button><button class="seg">Expanded</button><button class="seg">All</button></div>
+    <button class="menu" aria-haspopup="menu">Viewport <span aria-hidden="true">▾</span></button>
+    <div class="seg-row sm" role="group" aria-label="Theme"><button class="seg ts-light">Light</button><button class="seg ts-dark">Dark</button></div></header>
+    <div class="body"><nav class="left" aria-label="Design model"><div class="seg-row" role="tablist"><button role="tab" class="seg on" aria-selected="true">Pages</button><button role="tab" class="seg" aria-selected="false">Kit</button><button role="tab" class="seg" aria-selected="false">Layout</button></div><div class="tree-wrap"><ul class="tree" role="tree" aria-label="Pages">
+    <li class="t-group">hosts <span class="t-kind">feature</span>
+      <ul><li class="t-group">hosts-list <span class="t-kind">page</span>
+        <ul>
+          <li><button class="t-state SEL" aria-current="true"><code>LOADED</code><span>Hosts loaded</span></button></li>
+          <li><button class="t-state"><code>EMPTY</code><span>No hosts yet</span></button></li>
+          <li><button class="t-state"><code>LOADING</code><span>Loading hosts</span></button></li>
+          <li><button class="t-state"><code>ERROR</code><span>Hosts failed to load</span></button></li>
+        </ul></li></ul></li>
+    <li class="t-group">agents <span class="t-kind">feature</span>
+      <ul><li class="t-group">agent-feed <span class="t-kind">page</span>
+        <ul><li><button class="t-state"><code>LOADED</code><span>Feed loaded</span></button></li></ul></li></ul></li>
+  </ul></div></nav>
+      <section class="center" aria-label="Canvas"><div class="ctool"><div class="c-title"><b>hosts-list#LOADED</b><span>Hosts loaded · 375 × 812</span></div><span class="grow"></span>
+    <button class="btn secondary" aria-pressed="false">Annotate <kbd>A</kbd></button></div><div class="stage "><figure class="frame "><figcaption>Compact · 375</figcaption>
+    <div class="fit" data-w="375" data-h="812"><div class="device" style="width:375px;height:812px"><div class="screen" data-studio-page="hosts-list" data-studio-state="LOADED">
+    <div class="a-status-bar"><span>09:41</span><span aria-hidden="true">LTE ▮▮▮</span></div>
+    <div class="a-bar"><h1>Hosts</h1>
+      <span class="a-rel"><button class="a-icon " aria-label="Search" data-studio-node="bar.search" data-studio-component="IconButton" data-studio-variant="ghost">⌕</button>
+      </span></div>
+    <div class="a-body">
+      <div class="a-row" data-studio-node="list.0" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>build-01</b><span class="a-sub">ssh 10.0.4.12</span><span class="a-sub">3 agents</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.1" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>gpu-box</b><span class="a-sub">ssh gpu.lab.internal</span><span class="a-sub">1 agent</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.2" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>old-nas</b><span class="a-sub">ssh 192.168.1.40</span><span class="a-sub">no agent</span></div><span class="a-status off"><span aria-hidden="true">✕</span> Offline</span></div>
+      <div class="a-grow"></div>
+      <span class="a-rel"><button class="a-btn primary  " data-studio-node="actions.add-host" data-studio-component="Button" data-studio-variant="primary">Add host</button>
+        </span>
+    </div>
+    <div class="a-nav"><span class="on">Hosts</span><span>Agents</span><span>Keys</span></div>
+  </div></div></div></figure></div></section>
+      <aside class="right"><div class="ptabs" role="tablist"><button role="tab" class="ptab on" aria-selected="true">Chat</button><button role="tab" class="ptab" aria-selected="false" data-goto="MCP-REFS-EMPTY">References</button><button role="tab" class="ptab" aria-selected="false">Activity</button><button role="tab" class="ptab" aria-selected="false">Findings</button><button role="tab" class="ptab" aria-selected="false">History</button></div><div class="p-body"><div class="msg me"><div class="msg-h"><b>You</b><time>10:12</time></div><div class="msg-b">Show Online hosts with an icon, not only a color.</div></div><div class="msg"><div class="msg-h"><b>Art director</b><time>10:13</time></div><div class="msg-b">Done: <code>Status</code> now draws a check or a cross before its label. 1 commit, ready to undo from History.</div></div><div class="msg me"><div class="msg-h"><b>You</b><time>10:57</time></div><div class="msg-b">Find references for hosts with a status icon.</div></div><div class="msg"><div class="msg-h"><b>Art director</b><time>10:57</time></div><div class="msg-b"><p>No references found for <code>hosts with a status icon</code></p></div></div></div><form class="composer" onsubmit="return false"><label class="sr">Message</label><textarea rows="2" placeholder="Message the art director"></textarea>
+    <button class="btn primary">Send</button></form></aside></div></div>
+    <script>
+    (function(){
+      function fit(){
+        document.querySelectorAll('.stage').forEach(function(st){
+          var fits=[].slice.call(st.querySelectorAll('.fit')); if(!fits.length) return;
+          var pad=24, gap=20, cap=34, n=fits.length, sw=0, mh=0;
+          fits.forEach(function(f){ sw+=+f.dataset.w; mh=Math.max(mh,+f.dataset.h); });
+          var wOnly=st.classList.contains('fitw');
+          var z=(st.clientWidth-2*pad-gap*(n-1))/sw;
+          if(!wOnly) z=Math.min(z,(st.clientHeight-2*pad-cap)/mh);
+          z=Math.max(0.1,Math.min(1,z));
+          fits.forEach(function(f){ f.style.zoom=z; f.style.setProperty('--z',z); });
+        });
+      }
+      addEventListener('load',fit); addEventListener('resize',fit); fit();
+    })();
+    </script>
+</template>
+
+<template data-state id="MCP-OPEN-QUEUED" data-screen="Chat" data-summary="sdp opened a feature during an iteration" data-label="Chat — sdp open queued" data-route="127.0.0.1:4600/ · hosts-list#LOADED" data-rules="§3.1" data-kind="edge">
+<div class="shell"><header class="top"><b class="brand">herdr-anywhere</b><span class="branch"><span class="k">branch</span> main</span><span class="chip ok"><span aria-hidden="true">●</span>Connected</span>
+    <span class="grow"></span>
+    <div class="seg-row sm" role="group" aria-label="Size class"><button class="seg on">Compact</button><button class="seg">Medium</button><button class="seg">Expanded</button><button class="seg">All</button></div>
+    <button class="menu" aria-haspopup="menu">Viewport <span aria-hidden="true">▾</span></button>
+    <div class="seg-row sm" role="group" aria-label="Theme"><button class="seg ts-light">Light</button><button class="seg ts-dark">Dark</button></div></header>
+    <div class="body"><nav class="left" aria-label="Design model"><div class="seg-row" role="tablist"><button role="tab" class="seg on" aria-selected="true">Pages</button><button role="tab" class="seg" aria-selected="false">Kit</button><button role="tab" class="seg" aria-selected="false">Layout</button></div><div class="tree-wrap"><ul class="tree" role="tree" aria-label="Pages">
+    <li class="t-group">hosts <span class="t-kind">feature</span>
+      <ul><li class="t-group">hosts-list <span class="t-kind">page</span>
+        <ul>
+          <li><button class="t-state SEL" aria-current="true"><code>LOADED</code><span>Hosts loaded</span></button></li>
+          <li><button class="t-state"><code>EMPTY</code><span>No hosts yet</span></button></li>
+          <li><button class="t-state"><code>LOADING</code><span>Loading hosts</span></button></li>
+          <li><button class="t-state"><code>ERROR</code><span>Hosts failed to load</span></button></li>
+        </ul></li></ul></li>
+    <li class="t-group">agents <span class="t-kind">feature</span>
+      <ul><li class="t-group">agent-feed <span class="t-kind">page</span>
+        <ul><li><button class="t-state"><code>LOADED</code><span>Feed loaded</span></button></li></ul></li></ul></li>
+  </ul></div></nav>
+      <section class="center" aria-label="Canvas"><div class="ctool"><div class="c-title"><b>hosts-list#LOADED</b><span>Hosts loaded · 375 × 812</span></div><span class="grow"></span><span class="chip run"><span aria-hidden="true">↻</span>Iteration 3 working</span>
+    <button class="btn secondary" aria-pressed="false">Annotate <kbd>A</kbd></button></div><div class="stage "><figure class="frame "><figcaption>Compact · 375</figcaption>
+    <div class="fit" data-w="375" data-h="812"><div class="device" style="width:375px;height:812px"><div class="screen" data-studio-page="hosts-list" data-studio-state="LOADED">
+    <div class="a-status-bar"><span>09:41</span><span aria-hidden="true">LTE ▮▮▮</span></div>
+    <div class="a-bar"><h1>Hosts</h1>
+      <span class="a-rel"><button class="a-icon " aria-label="Search" data-studio-node="bar.search" data-studio-component="IconButton" data-studio-variant="ghost">⌕</button>
+      </span></div>
+    <div class="a-body">
+      <div class="a-row" data-studio-node="list.0" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>build-01</b><span class="a-sub">ssh 10.0.4.12</span><span class="a-sub">3 agents</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.1" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>gpu-box</b><span class="a-sub">ssh gpu.lab.internal</span><span class="a-sub">1 agent</span></div><span class="a-status on"><span aria-hidden="true">✓</span> Online</span></div><div class="a-row" data-studio-node="list.2" data-studio-component="ListItem" data-studio-entity="host">
+    <div class="a-row-main"><b>old-nas</b><span class="a-sub">ssh 192.168.1.40</span><span class="a-sub">no agent</span></div><span class="a-status off"><span aria-hidden="true">✕</span> Offline</span></div>
+      <div class="a-grow"></div>
+      <span class="a-rel"><button class="a-btn primary  " data-studio-node="actions.add-host" data-studio-component="Button" data-studio-variant="primary">Add host</button>
+        </span>
+    </div>
+    <div class="a-nav"><span class="on">Hosts</span><span>Agents</span><span>Keys</span></div>
+  </div></div></div></figure></div></section>
+      <aside class="right"><div class="ptabs" role="tablist"><button role="tab" class="ptab on" aria-selected="true">Chat</button><button role="tab" class="ptab" aria-selected="false">References</button><button role="tab" class="ptab" aria-selected="false">Activity</button><button role="tab" class="ptab" aria-selected="false">Findings</button><button role="tab" class="ptab" aria-selected="false">History</button></div><div class="p-body"><div class="msg me"><div class="msg-h"><b>You</b><time>10:12</time></div><div class="msg-b">Show Online hosts with an icon, not only a color.</div></div><div class="msg"><div class="msg-h"><b>Art director</b><time>10:13</time></div><div class="msg-b">Done: <code>Status</code> now draws a check or a cross before its label. 1 commit, ready to undo from History.</div></div><div class="msg"><div class="msg-h"><b>Art director</b><time>10:58</time></div><div class="msg-b"><p>sdp opened feature <code>agents</code>. I switch to it once iteration 3 ends, with your Accept or Refuse.</p></div></div></div><form class="composer" onsubmit="return false"><label class="sr">Message</label><textarea rows="2" placeholder="Message the art director"></textarea>
+    <button class="btn primary">Send</button></form></aside></div></div>
+    <script>
+    (function(){
+      function fit(){
+        document.querySelectorAll('.stage').forEach(function(st){
+          var fits=[].slice.call(st.querySelectorAll('.fit')); if(!fits.length) return;
+          var pad=24, gap=20, cap=34, n=fits.length, sw=0, mh=0;
+          fits.forEach(function(f){ sw+=+f.dataset.w; mh=Math.max(mh,+f.dataset.h); });
+          var wOnly=st.classList.contains('fitw');
+          var z=(st.clientWidth-2*pad-gap*(n-1))/sw;
+          if(!wOnly) z=Math.min(z,(st.clientHeight-2*pad-cap)/mh);
+          z=Math.max(0.1,Math.min(1,z));
+          fits.forEach(function(f){ f.style.zoom=z; f.style.setProperty('--z',z); });
+        });
+      }
+      addEventListener('load',fit); addEventListener('resize',fit); fit();
+    })();
+    </script>
+</template>
+
+<template data-state id="MCP-VISUAL-RULES" data-screen="Chat" data-summary="Visual rules left to design/" data-label="Chat — visual rules left to design/" data-route="127.0.0.1:4600/ · agent-feed#LOADED" data-rules="§3.1" data-kind="happy">
+<div class="shell"><header class="top"><b class="brand">herdr-anywhere</b><span class="branch"><span class="k">branch</span> main</span><span class="chip ok"><span aria-hidden="true">●</span>Connected</span>
+    <span class="grow"></span>
+    <div class="seg-row sm" role="group" aria-label="Size class"><button class="seg on">Compact</button><button class="seg">Medium</button><button class="seg">Expanded</button><button class="seg">All</button></div>
+    <button class="menu" aria-haspopup="menu">Viewport <span aria-hidden="true">▾</span></button>
+    <div class="seg-row sm" role="group" aria-label="Theme"><button class="seg ts-light">Light</button><button class="seg ts-dark">Dark</button></div></header>
+    <div class="body"><nav class="left" aria-label="Design model"><div class="seg-row" role="tablist"><button role="tab" class="seg on" aria-selected="true">Pages</button><button role="tab" class="seg" aria-selected="false">Kit</button><button role="tab" class="seg" aria-selected="false">Layout</button></div><div class="tree-wrap"><ul class="tree" role="tree" aria-label="Pages">
+    <li class="t-group">hosts <span class="t-kind">feature</span></li>
+    <li class="t-group">agents <span class="t-kind">feature</span>
+      <ul><li class="t-group">agent-feed <span class="t-kind">page</span>
+        <ul><li><button class="t-state SEL" aria-current="true"><code>LOADED</code><span>Feed loaded</span></button></li></ul></li></ul></li>
+  </ul></div></nav>
+      <section class="center" aria-label="Canvas"><div class="ctool"><div class="c-title"><b>agent-feed#LOADED</b><span>Feed loaded · 375 × 812</span></div><span class="grow"></span>
+    <button class="btn secondary" aria-pressed="false">Annotate <kbd>A</kbd></button></div><div class="stage "><figure class="frame "><figcaption>Compact · 375</figcaption>
+    <div class="fit" data-w="375" data-h="812"><div class="device" style="width:375px;height:812px"><div class="screen"><div class="a-status-bar"><span>09:41</span><span>LTE ▮▮▮</span></div>
+  <div class="a-bar"><h1>Agents</h1></div>
+  <div class="a-body"><div class="a-row"><div class="a-row-main"><b>build-agent</b><span class="a-sub">3 tasks today</span></div></div>
+  <div class="a-row"><div class="a-row-main"><b>gpu-agent</b><span class="a-sub">1 task today</span></div></div><div class="a-grow"></div></div>
+  <div class="a-nav"><span>Hosts</span><span class="on">Agents</span><span>Keys</span></div></div></div></div></figure></div></section>
+      <aside class="right"><div class="ptabs" role="tablist"><button role="tab" class="ptab on" aria-selected="true">Chat</button><button role="tab" class="ptab" aria-selected="false">References</button><button role="tab" class="ptab" aria-selected="false">Activity</button><button role="tab" class="ptab" aria-selected="false">Findings</button><button role="tab" class="ptab" aria-selected="false">History</button></div><div class="p-body"><div class="msg"><div class="msg-h"><b>Art director</b><time>11:02</time></div><div class="msg-b"><p>sdp opened feature <code>agents</code> from <code>docs/specs/AGT.md</code>: 1 page, 1 state.</p>
+      <p>Visual rules left to <code>design/</code>:</p><ul class="rules"><li>Primary button height 48 px</li><li>Accent color #0f766e</li><li>Body font size 16 px</li></ul></div></div></div><form class="composer" onsubmit="return false"><label class="sr">Message</label><textarea rows="2" placeholder="Message the art director"></textarea>
+    <button class="btn primary">Send</button></form></aside></div></div>
+    <script>
+    (function(){
+      function fit(){
+        document.querySelectorAll('.stage').forEach(function(st){
+          var fits=[].slice.call(st.querySelectorAll('.fit')); if(!fits.length) return;
+          var pad=24, gap=20, cap=34, n=fits.length, sw=0, mh=0;
+          fits.forEach(function(f){ sw+=+f.dataset.w; mh=Math.max(mh,+f.dataset.h); });
+          var wOnly=st.classList.contains('fitw');
+          var z=(st.clientWidth-2*pad-gap*(n-1))/sw;
+          if(!wOnly) z=Math.min(z,(st.clientHeight-2*pad-cap)/mh);
+          z=Math.max(0.1,Math.min(1,z));
+          fits.forEach(function(f){ f.style.zoom=z; f.style.setProperty('--z',z); });
+        });
+      }
+      addEventListener('load',fit); addEventListener('resize',fit); fit();
+    })();
+    </script>
+</template>
+
+<!-- Viewer: no need to edit below. -->
+<script>
+(() => {
+  const states = [...document.querySelectorAll('template[data-state]')];
+  const screens = [...new Set(states.map((s) => s.dataset.screen))];
+  const ordered = screens.flatMap((sc) => states.filter((s) => s.dataset.screen === sc));
+  const productCss = document.getElementById('product').textContent;
+  const code = document.title.split(' — ')[0];
+  const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  let theme = 'dark', flow = false;
+  const hashIndex = () => {
+    let id = location.hash.slice(3);
+    try { id = decodeURIComponent(id); } catch {}
+    return ordered.findIndex((s) => location.hash.startsWith('#/@') && s.id === id);
+  };
+  let index = Math.max(0, hashIndex());
+
+  document.body.className = 'viewer';
+  document.body.insertAdjacentHTML('beforeend', `
+    <aside><div class="head"><h1>${esc(code)} mockup</h1>
+      <p>${ordered.length} states · ← → to browse · click a highlighted element in Flow to follow it</p></div>
+      <nav></nav></aside>
+    <main><header>
+      <button data-act="prev">‹ Previous</button><button data-act="next">Next ›</button>
+      <span class="count"></span>
+      <div class="title"><b></b><span></span></div>
+      <span class="kind"></span>
+      <button data-act="flow" aria-pressed="false">Flow</button>
+      <button data-act="dark" aria-pressed="true">Dark</button><button data-act="light" aria-pressed="false">Light</button>
+    </header><iframe title="state"></iframe></main>`);
+  const nav = document.querySelector('nav'), frame = document.querySelector('iframe');
+
+  for (const sc of screens) {
+    nav.insertAdjacentHTML('beforeend', `<h2>${esc(sc)}</h2>`);
+    for (const s of ordered.filter((x) => x.dataset.screen === sc)) {
+      const i = ordered.indexOf(s);
+      nav.insertAdjacentHTML('beforeend', `<div class="item">
+        <button class="state" data-i="${i}"><span class="id">${esc(s.id)}</span><span class="sum">${esc(s.dataset.summary)}</span></button>
+        <button class="copy" title="Copy state id" data-copy="${esc(s.id)}">⧉</button></div>`);
+    }
+  }
+
+  function render() {
+    const s = ordered[index];
+    history.replaceState(null, '', '#/@' + encodeURIComponent(s.id));
+    nav.querySelectorAll('.state').forEach((b) => b.setAttribute('aria-current', String(+b.dataset.i === index)));
+    nav.querySelector(`[data-i="${index}"]`).scrollIntoView({ block: 'nearest' });
+    document.querySelector('.count').textContent = `${index + 1} / ${ordered.length}`;
+    document.querySelector('.title b').textContent = s.dataset.label || s.id;
+    document.querySelector('.title span').textContent =
+      [s.dataset.screen, s.dataset.route, s.dataset.rules && 'rules: ' + s.dataset.rules].filter(Boolean).join(' · ');
+    const kind = document.querySelector('.kind');
+    kind.textContent = s.dataset.kind || ''; kind.className = 'kind ' + (s.dataset.kind || '');
+    document.querySelector('[data-act=prev]').disabled = index === 0;
+    document.querySelector('[data-act=next]').disabled = index === ordered.length - 1;
+    for (const t of ['dark', 'light']) document.querySelector(`[data-act=${t}]`).setAttribute('aria-pressed', String(theme === t));
+    document.querySelector('[data-act=flow]').setAttribute('aria-pressed', String(flow));
+    frame.srcdoc = `<!DOCTYPE html><html data-theme="${theme}"><head><meta charset="utf-8"><style>${productCss}
+      ${flow ? '[data-goto]{outline:2px dashed #f59e0b;outline-offset:2px}' : ''}[data-goto]{cursor:pointer}</style></head>
+      <body>${s.innerHTML}<script>document.addEventListener('click',(e)=>{const t=e.target.closest('[data-goto]');
+      if(t){e.preventDefault();parent.postMessage({mockupGoto:t.dataset.goto},'*');}});
+      document.addEventListener('keydown',(e)=>{if(/^Arrow/.test(e.key)&&!e.target.closest('input,textarea,select,[contenteditable]')){
+      e.preventDefault();parent.postMessage({mockupKey:e.key},'*');}});<\/script></body></html>`;
+  }
+  const go = (i) => { index = Math.min(ordered.length - 1, Math.max(0, i)); render(); };
+
+  nav.addEventListener('click', (e) => {
+    const c = e.target.closest('[data-copy]');
+    if (c) return navigator.clipboard?.writeText(c.dataset.copy);
+    const b = e.target.closest('.state'); if (b) go(+b.dataset.i);
+  });
+  document.querySelector('header').addEventListener('click', (e) => {
+    const a = e.target.closest('[data-act]')?.dataset.act;
+    if (a === 'prev') go(index - 1); else if (a === 'next') go(index + 1);
+    else if (a === 'flow') { flow = !flow; render(); }
+    else if (a === 'dark' || a === 'light') { theme = a; render(); }
+  });
+  const step = (key) => {
+    if (key === 'ArrowRight' || key === 'ArrowDown') go(index + 1);
+    if (key === 'ArrowLeft' || key === 'ArrowUp') go(index - 1);
+  };
+  addEventListener('keydown', (e) => { if (/^Arrow/.test(e.key)) { e.preventDefault(); step(e.key); } });
+  addEventListener('message', (e) => {
+    if (e.source !== frame.contentWindow || !e.data) return;
+    if (e.data.mockupKey) return step(e.data.mockupKey);
+    const id = e.data.mockupGoto; if (!id) return;
+    const i = ordered.findIndex((s) => s.id === id);
+    if (i < 0) console.warn('mockup: no state', id); else go(i);
+  });
+  addEventListener('hashchange', () => {
+    const i = hashIndex(); if (i >= 0 && i !== index) go(i);
+  });
+  render();
+})();
+</script>
+</body>
+</html>

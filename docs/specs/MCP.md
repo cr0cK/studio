@@ -27,7 +27,7 @@ mockup is [`mockups/MCP.html`](mockups/MCP.html).
   on without.
 - It maps Mobbin's results to items: a screen gives one item; a flow gives one item, from its
   first screen that has an image; a section gives one item. An empty result gives no set: it says
-  "No references found for <query>" in chat.
+  "No references found for `<query>`" in chat.
 - It shows a set with the studio MCP tool `references(query, items)`: `query` is the text it
   searched, `items` 1 to 12 `{ title, app, platform?, imageUrl?, sourceUrl }`.
 
@@ -56,7 +56,12 @@ mockup is [`mockups/MCP.html`](mockups/MCP.html).
 - `Start from this one` posts the event `{ kind: "reference", set, item, comment? }`, after the
   server checks the set and item exist (otherwise the page says "This reference no longer
   exists"). During an iteration the event is queued like an annotation; during a checkpoint it is
-  delivered at once, for the art director to revise its checkpoint with it.
+  delivered at once, for the art director to revise its checkpoint with it. Either way the item
+  closes and the page shows `Chat`, where the answer arrives. A queued reference shows a `Queued`
+  chip on its thumbnail until it is delivered; it cannot be cancelled, like an annotation.
+- When the server says "This reference no longer exists", the item closes and the panel reloads
+  its sets.
+- The panel stays usable during an iteration.
 - On that event the art director answers in chat with the archetype and the patterns the
   reference maps to, then plans as for any request.
 - With no set, the panel says "No references yet. Ask the art director for some."
@@ -126,7 +131,8 @@ mockup is [`mockups/MCP.html`](mockups/MCP.html).
   feature, active, queuedBehind }`.
 - When the studio works on another feature with an iteration not ended, the switch is queued:
   `active` is false and `queuedBehind` names that iteration; the art director switches once it
-  ends, which needs the owner's decision in the page. A second `open` replaces a queued one; an
+  ends, which needs the owner's decision in the page: Accept or Refuse of that iteration. The
+  page says the switch is queued in chat, naming the feature. A second `open` replaces a queued one; an
   `open` of the active feature changes nothing.
 - The art director, on `open`, reads the spec and builds the feature from it: each screen the
   spec names becomes a page, each state its rules call for a state. A new state id starts with
