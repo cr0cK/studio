@@ -453,6 +453,46 @@ test('a missing item delivers no event, and a 404 closes the dialog and reloads 
   });
 });
 
+test('a late error after dismissing the dialog shows a banner in References', async () => {
+  const { url, agent } = await start(committedDemo());
+  await agent.references();
+  await withPage(url, async (page) => {
+    await page.goto(url);
+    await showReferences(page);
+    const dialog = await openItem(page);
+    const message = 'Studio could not start from this reference';
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(
+      '**/api/reference',
+      async (route) => {
+        await held;
+        await route.fulfill({ status: 500, json: { error: { message } } });
+      },
+      { times: 1 },
+    );
+    try {
+      await Promise.all([
+        page.waitForRequest(
+          (request) =>
+            request.method() === 'POST' && new URL(request.url()).pathname === '/api/reference',
+        ),
+        startButton(dialog).click(),
+      ]);
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+    } finally {
+      release();
+    }
+
+    const alert = references(page).getByRole('alert');
+    await expect.poll(() => alert.allTextContents()).toEqual([message]);
+    expect(await page.getByRole('dialog').count()).toBe(0);
+  });
+});
+
 test('drawing, browsing, enlarging and choosing a reference only request studio URLs', async () => {
   const { url, agent } = await start(committedDemo());
   await agent.references();
