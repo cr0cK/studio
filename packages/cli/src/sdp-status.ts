@@ -26,13 +26,17 @@ function offlineStatus(root: string, feature: string): z.infer<typeof liveStatus
   const dir = studioDirOf(root);
   const state = isDirectory(dir) ? readSdpState(dir) : { active: null, queued: null };
   const journal = isDirectory(dir) ? readJournalSummary(root, feature) : { open: null, last: null };
+  const { open } = journal;
+  const iteration =
+    open?.state === 'planned' || open?.state === 'working' ? { ...open, state: 'failed' } : open;
   return liveStatus.parse({
     agent: 'none',
+    starting: false,
     awaiting: null,
     findings: null,
     active: state.active,
     queued: state.queued?.feature ?? null,
-    iteration: journal.open,
+    iteration,
     last: journal.last,
   });
 }
@@ -44,7 +48,9 @@ export async function featureStatus(
 ) {
   const pages = featurePages(requireFeature(root, feature));
   const session = (await discoverStudio(root, io))?.session;
-  const status = session ? await fetchStatus(session, feature) : offlineStatus(root, feature);
+  const { starting: _starting, ...status } = session
+    ? await fetchStatus(session, feature)
+    : offlineStatus(root, feature);
   const { decisions } = readDecisions(root, { feature }, pages);
   return {
     ...status,

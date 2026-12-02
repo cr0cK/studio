@@ -1,5 +1,6 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { readSession, studioDirOf } from '@studio/server';
 import { afterEach, expect, test } from 'vitest';
 import {
@@ -29,6 +30,14 @@ const emptyStatus = {
   dirty: false,
   proposed: 0,
 };
+const opened = (feature: string) => ({
+  url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/$/),
+  feature,
+  active: true,
+  queuedBehind: null,
+});
+
+const sessionOf = (root: string) => readSession(studioDirOf(root));
 
 function rejectHooks(root: string) {
   for (const name of ['pre-commit', 'reference-transaction']) {
@@ -121,7 +130,7 @@ test('open initializes and commits design, starts a detached studio, and gives a
   expect(existsSync(join(root, 'design', 'pages', 'planning'))).toBe(true);
 });
 
-test('open commits only missing ignore lines on a detached HEAD and refuses a live no-agent studio', async () => {
+test('open commits only missing ignore lines when starting a studio on a detached HEAD', async () => {
   const root = project({ design: true });
   const ignore = join(root, 'design', '.gitignore');
   writeFileSync(ignore, '/.studio/\n');
@@ -132,8 +141,22 @@ test('open commits only missing ignore lines on a detached HEAD and refuses a li
   rejectHooks(root);
   writeFileSync(join(root, 'unrelated.txt'), 'staged\n');
   git(root, 'add', 'unrelated.txt');
+  const client = await connectSdp(root, fakeClaude(root));
+  await expectCall(client, 'open', { feature: 'orders', spec }, opened('orders'));
+  expect(git(root, 'show', '--name-only', '--format=%s', 'HEAD')).toBe(
+    'design: ignore studio files\n\ndesign/.gitignore',
+  );
+  expect(git(root, 'rev-parse', branch)).toBe(base);
+  expect(git(root, 'diff', '--cached', '--name-only')).toBe('unrelated.txt');
+  expect(git(root, 'status', '--porcelain', '--', 'design/')).toBe('');
+  expect(existsSync(join(root, '.git', 'hook-ran'))).toBe(false);
+});
+
+test('open refuses a live no-agent studio and leaves a trimmed ignore file alone', async () => {
+  const root = project({ design: true });
+  const base = git(root, 'rev-parse', 'HEAD');
+  const ignore = join(root, 'design', '.gitignore');
   await startWithoutAgent(root);
-  // Up repairs ignore lines on startup. Recreate an older ignore file while it is running.
   writeFileSync(ignore, '/.studio/\n');
   const client = await connectSdp(root);
   await expectCall(
@@ -145,13 +168,8 @@ test('open commits only missing ignore lines on a detached HEAD and refuses a li
       message: 'studio runs without an art director: stop it and call open again',
     },
   );
-  expect(git(root, 'show', '--name-only', '--format=%s', 'HEAD')).toBe(
-    'design: ignore studio files\n\ndesign/.gitignore',
-  );
-  expect(git(root, 'rev-parse', branch)).toBe(base);
-  expect(git(root, 'diff', '--cached', '--name-only')).toBe('unrelated.txt');
-  expect(git(root, 'status', '--porcelain', '--', 'design/')).toBe('');
-  expect(existsSync(join(root, '.git', 'hook-ran'))).toBe(false);
+  expect(git(root, 'rev-parse', 'HEAD')).toBe(base);
+  expect(readFileSync(ignore, 'utf8')).toBe('/.studio/\n');
   expect(existsSync(join(root, 'design', 'pages', 'orders'))).toBe(false);
   const session = readSession(studioDirOf(root));
   expect(session).toBeDefined();
@@ -161,4 +179,61 @@ test('open commits only missing ignore lines on a detached HEAD and refuses a li
     agent: 'none',
     url: `http://127.0.0.1:${session?.port}/`,
   });
+});
+
+test('open waits for a live starting studio to receive hello', async () => {
+  const root = project({ design: true });
+  const env = fakeClaude(root);
+  writeFileSync(env.FAKE_CLAUDE_CONTROL, '{"holdHello":true}');
+  const [starter, client] = await Promise.all([connectSdp(root, env), connectSdp(root, env)]);
+  const first = expectCall(starter, 'open', { feature: 'notes', spec }, opened('notes'));
+  // Keep the rejection observed while the test waits for the session file.
+  void first.catch(() => undefined);
+  try {
+    await expect.poll(() => sessionOf(root), { timeout: 10_000 }).toBeDefined();
+    const opening = expectCall(client, 'open', { feature: 'orders', spec }, opened('orders'));
+    try {
+      expect(await Promise.race([opening.then(() => 'finished'), delay(750, 'waiting')])).toBe(
+        'waiting',
+      );
+    } finally {
+      writeFileSync(env.FAKE_CLAUDE_CONTROL, '{}');
+    }
+    await opening;
+  } finally {
+    writeFileSync(env.FAKE_CLAUDE_CONTROL, '{}');
+    await first;
+  }
+});
+
+test('concurrent opens from two MCP clients succeed through one detached studio', async () => {
+  const root = project({ design: true });
+  const env = fakeClaude(root);
+  const claude = join(root, '.git', 'test-bin', 'claude');
+  renameSync(claude, `${claude}-real`);
+  // Hold both processes in runUp preflight until they have each discovered no live studio.
+  writeFileSync(
+    claude,
+    `#!/bin/sh
+if [ "$1" = plugin ]; then
+  printf '.\\n' >> .git/preflights
+  while [ "$(wc -l < .git/preflights)" -lt 2 ]; do sleep 0.02; done
+fi
+exec "$0-real" "$@"
+`,
+    { mode: 0o755 },
+  );
+  const [first, second] = await Promise.all([connectSdp(root, env), connectSdp(root, env)]);
+  const results = await Promise.all(
+    [first, second].map((client) =>
+      expectCall(client, 'open', { feature: 'orders', spec }, opened('orders')),
+    ),
+  );
+  expect(results[0]).toEqual(results[1]);
+  const session = sessionOf(root);
+  expect(session?.mode).toBe('detached');
+  expect(readFileSync(join(studioDirOf(root), 'lock'), 'utf8').trim()).toBe(String(session?.pid));
+  expect(readFileSync(env.FAKE_CLAUDE_LOG, 'utf8').match(/"type":"start"/g)).toHaveLength(1);
+  const journal = join(studioDirOf(root), 'events.jsonl');
+  expect(readFileSync(journal, 'utf8').match(/"kind":"open"/g)).toHaveLength(1);
 });

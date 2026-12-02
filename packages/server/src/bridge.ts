@@ -132,6 +132,7 @@ export class Bridge {
   private ownerQueueError: string | undefined;
   private referencesReadyError: string | undefined;
   private queuedOpenError: string | undefined;
+  private readonly openedFeatures = new Set<string>();
   private featureTask: Promise<unknown> = Promise.resolve();
   private planning = false;
   private dirtyPlan = false;
@@ -156,6 +157,9 @@ export class Bridge {
   ) {
     for (const e of store.pending()) {
       if (e.kind === 'ping' || e.kind === 'resume') store.ack(e.id);
+      if (e.kind === 'open' && typeof e.payload.feature === 'string') {
+        this.openedFeatures.add(e.payload.feature);
+      }
     }
     const studioDir = studioDirOf(options.root);
     this.annotations = new Annotations(studioDir);
@@ -452,18 +456,19 @@ export class Bridge {
       if (this.closed) throw new ApiError('closed', 'the bridge is closed', 503);
       const studioDir = studioDirOf(this.options.root);
       const { active, queued } = readSdpState(studioDir);
-      if (request.feature === active) return { active: true, queuedBehind: null };
+      if (request.feature === active) {
+        if (!this.openedFeatures.has(active)) this.deliverOpen(request);
+        return { active: true, queuedBehind: null };
+      }
       const current = this.iterations.current;
       if (!current) {
-        let pending = queued;
-        if (pending && this.queuedOpenError) {
+        if (queued && this.queuedOpenError) {
           // Finish the interrupted switch before appending another open to the journal.
           this.flushQueuedOpen();
           if (this.queuedOpenError) throw new ApiError('log', this.queuedOpenError, 500);
-          if (pending.feature === request.feature) return { active: true, queuedBehind: null };
-          pending = null;
+          if (queued.feature === request.feature) return { active: true, queuedBehind: null };
         }
-        this.activateFeature(request, pending?.feature === request.feature ? null : pending);
+        this.activateFeature(request);
         return { active: true, queuedBehind: null };
       }
       writeSdpState(studioDir, { active, queued: request });
@@ -477,7 +482,13 @@ export class Bridge {
     });
   }
 
-  private activateFeature(request: SdpOpen, queued: SdpOpen | null): void {
+  private deliverOpen(request: SdpOpen): void {
+    const event = this.store.addEvent('open', request);
+    this.openedFeatures.add(request.feature);
+    this.deliver(event);
+  }
+
+  private activateFeature(request: SdpOpen): void {
     const { feature, spec, code } = request;
     const last = this.store.events.findLast((event) => event.kind === 'open');
     // An event can outlive a failed state write. Finish that switch without delivering it again.
@@ -486,9 +497,9 @@ export class Bridge {
       last.payload.spec !== spec ||
       last.payload.code !== code
     ) {
-      this.deliver(this.store.addEvent('open', { feature, spec, code }));
+      this.deliverOpen(request);
     }
-    writeSdpState(studioDirOf(this.options.root), { active: feature, queued });
+    writeSdpState(studioDirOf(this.options.root), { active: feature, queued: null });
     this.queuedOpenError = undefined;
     this.changed();
   }
@@ -500,7 +511,7 @@ export class Bridge {
     const { queued } = readSdpState(studioDirOf(this.options.root));
     if (!queued) return;
     try {
-      this.activateFeature(queued, null);
+      this.activateFeature(queued);
     } catch (error) {
       this.queuedOpenError = `Cannot deliver queued open: ${String(error)}`;
       this.changed();
@@ -536,9 +547,10 @@ export class Bridge {
     ) {
       awaiting = 'owner';
     } else if (
-      state === 'planned' ||
-      state === 'working' ||
-      this.store.pending().some((event) => event.kind !== 'ping')
+      agent !== 'ended' &&
+      (state === 'planned' ||
+        state === 'working' ||
+        this.store.pending().some((event) => event.kind !== 'ping'))
     ) {
       awaiting = 'agent';
     }
@@ -559,6 +571,7 @@ export class Bridge {
     }
     return {
       agent,
+      starting: agentState === 'waiting',
       iteration: current
         ? { id: current.id, state: current.outcome, feature: current.feature }
         : null,

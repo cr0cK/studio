@@ -13,8 +13,7 @@ function inRoot(root: string, path: string): string {
 
 export function specPath(root: string, cwd: string, spec: string) {
   try {
-    if (spec.split(sep).includes('..')) throw new Error('the path contains ..');
-    const absolute = realpathSync(resolve(cwd, spec));
+    const absolute = realpathSync.native(isAbsolute(spec) ? spec : `${cwd}${sep}${spec}`);
     const name = inRoot(root, absolute);
     if (!statSync(absolute).isFile()) throw new Error('the spec is not a regular file');
     return { absolute, name };

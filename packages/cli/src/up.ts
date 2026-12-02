@@ -289,9 +289,16 @@ function detachedStatus(session: Session, timeoutMs: number): Promise<string | u
   });
 }
 
-async function startDetached(root: string, entry: string, io: Io, seams: UpSeams): Promise<number> {
+async function startDetached(
+  root: string,
+  entry: string,
+  io: Io,
+  seams: UpSeams,
+  abort?: AbortSignal,
+): Promise<number> {
   const dir = await prepareStudioDir(root);
   const running = await liveSession(dir, entry);
+  abort?.throwIfAborted();
   if (running) {
     return cannotRun(
       io,
@@ -334,6 +341,7 @@ async function startDetached(root: string, entry: string, io: Io, seams: UpSeams
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', interrupt);
   process.on('SIGHUP', interrupt);
+  abort?.addEventListener('abort', interrupt, { once: true });
   try {
     while (!exited && !interrupted && Date.now() < deadline) {
       const nextPoll = Date.now() + 100;
@@ -393,6 +401,7 @@ async function startDetached(root: string, entry: string, io: Io, seams: UpSeams
     process.off('SIGINT', interrupt);
     process.off('SIGTERM', interrupt);
     process.off('SIGHUP', interrupt);
+    abort?.removeEventListener('abort', interrupt);
   }
 }
 
@@ -432,7 +441,7 @@ export async function runUrl(args: string[], io: Io): Promise<number> {
 }
 
 /** `studio up [--no-agent] [--inbox] [--open] [--detach]` (LIV §1, MCP §2). */
-export async function runUp(args: string[], io: Io): Promise<number> {
+export async function runUp(args: string[], io: Io, abort?: AbortSignal): Promise<number> {
   let noAgent = false;
   let inbox = false;
   let open = false;
@@ -466,13 +475,14 @@ export async function runUp(args: string[], io: Io): Promise<number> {
     const missing = await preflight(seams);
     if (missing) return cannotRun(io, missing);
   }
+  abort?.throwIfAborted();
 
   // The ignore lines come before any file under `.studio/`, `.render/` or `.export/`.
   ensureGitignore(root);
   const entry = entryOf(seams);
   if (detach) {
     try {
-      return await startDetached(root, entry, io, seams);
+      return await startDetached(root, entry, io, seams, abort);
     } catch (error) {
       if (error instanceof StudioStartError) return cannotRun(io, error.message);
       throw error;

@@ -63,8 +63,8 @@ has `check`, `file` and `message` strings and `severity: 'error' | 'warning'`. O
 
 ### `open`
 
-Resolves `spec` from the process working directory to a regular file inside the repository.
-The path must have no `..` component.
+Resolves `spec` from the process working directory, following symlinks. The resolved path must
+be a regular file inside the repository.
 Uses the supplied `code`, the spec's front matter `code`, or its filename stem, in that order.
 It uppercases the code and drops characters outside `A–Z` and `0–9`. The result must start with
 a letter and have two to eight characters.

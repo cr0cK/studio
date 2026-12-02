@@ -13,10 +13,13 @@ test('resolves cwd-relative specs and root-relative exports through in-repo syml
     const outside = join(dir, 'product-sibling');
     mkdirSync(nested, { recursive: true });
     mkdirSync(outside);
+    mkdirSync(join(root, 'design'));
     symlinkSync(root, alias);
     symlinkSync(nested, join(root, 'linked'));
     writeFileSync(join(nested, 'spec.md'), 'inside');
     writeFileSync(join(outside, 'spec.md'), 'outside');
+    writeFileSync(join(dir, 'outside.md'), 'outside');
+    writeFileSync(join(root, 'X.md'), 'inside');
     symlinkSync(join(outside, 'spec.md'), join(nested, 'outside.md'));
     symlinkSync(join(outside, 'missing'), join(root, 'dangling'));
     expect(specPath(alias, join(alias, 'nested'), 'spec.md')).toEqual({
@@ -24,11 +27,18 @@ test('resolves cwd-relative specs and root-relative exports through in-repo syml
       name: join('nested', 'spec.md'),
     });
     expect(specPath(alias, alias, 'linked/spec.md')).toEqual(specPath(root, nested, 'spec.md'));
+    expect(specPath(root, root, 'design/../X.md')).toEqual({
+      absolute: join(root, 'X.md'),
+      name: 'X.md',
+    });
     expect(outputPath(alias, 'linked/new/bundle')).toEqual({
       absolute: join(nested, 'new', 'bundle'),
       name: join('nested', 'new', 'bundle'),
     });
-    for (const spec of ['outside.md', 'missing.md', '.', '../nested/spec.md']) {
+    expect(() => specPath(root, root, '../outside.md')).toThrow(
+      expect.objectContaining({ code: 'invalid-path' }),
+    );
+    for (const spec of ['outside.md', 'missing.md', '.']) {
       expect(() => specPath(root, nested, spec)).toThrow(
         expect.objectContaining({ code: 'invalid-path' }),
       );

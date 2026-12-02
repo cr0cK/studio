@@ -37,6 +37,7 @@ export const openOutput = z.strictObject({
 export const statusInput = z.strictObject({ feature });
 export const liveStatus = z.strictObject({
   agent: z.enum(['running', 'deaf', 'ended', 'none']),
+  starting: z.boolean(),
   awaiting: z.enum(['owner', 'agent']).nullable(),
   active: z.string().nullable(),
   queued: z.string().nullable(),
@@ -62,7 +63,7 @@ export const liveStatus = z.strictObject({
     })
     .nullable(),
 });
-export const statusOutput = liveStatus.extend({
+export const statusOutput = liveStatus.omit({ starting: true }).extend({
   running: z.boolean(),
   url: z.string().nullable(),
   stage: z.string().nullable(),

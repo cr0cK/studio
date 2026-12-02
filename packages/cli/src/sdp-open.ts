@@ -8,6 +8,7 @@ import {
   ensureGitignore,
   GITIGNORE_LINES,
   readDesignFiles,
+  type Session,
   serverUrl,
 } from '@studio/server';
 import type { z } from 'zod';
@@ -27,6 +28,7 @@ import { type openInput, openOutput } from './sdp-schemas.js';
 import { runUp } from './up.js';
 
 const NO_AGENT = 'studio runs without an art director: stop it and call open again';
+const HELLO_TIMEOUT = 120_000;
 
 function normalizeCode(raw: string): string {
   const code = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -80,17 +82,41 @@ async function prepareDesign(root: string, io: Io) {
   }
 }
 
-async function findStudio(root: string, io: Io) {
+async function findStudio(root: string, io: Io, signal: AbortSignal) {
   let studio = await discoverStudio(root, io);
   const deadline = Date.now() + 30_000;
   while (studio && !studio.session) {
     const remaining = deadline - Date.now();
     if (remaining <= 0)
       throw new SdpError('studio-failed', 'studio did not publish its session in 30 s');
-    await delay(Math.min(100, remaining));
+    await delay(Math.min(100, remaining), undefined, { signal });
     studio = await discoverStudio(root, io);
   }
   return studio?.session;
+}
+
+async function waitForAgent(session: Session, feature: string, signal: AbortSignal) {
+  const deadline = AbortSignal.timeout(HELLO_TIMEOUT);
+  const waiting = AbortSignal.any([signal, deadline]);
+  try {
+    for (;;) {
+      const status = await fetchStatus(
+        session,
+        feature,
+        AbortSignal.any([waiting, AbortSignal.timeout(10_000)]),
+      );
+      if (!status.starting) {
+        if (status.agent === 'none' || status.agent === 'ended')
+          throw new SdpError('studio-failed', NO_AGENT);
+        return;
+      }
+      await delay(250, undefined, { signal: waiting });
+    }
+  } catch (error) {
+    if (deadline.aborted)
+      throw new SdpError('studio-failed', 'the art director did not answer in 120 s');
+    throw error;
+  }
 }
 
 function makeFeature(root: string, feature: string): void {
@@ -102,38 +128,47 @@ function makeFeature(root: string, feature: string): void {
   }
 }
 
-export async function openFeature(root: string, input: z.infer<typeof openInput>, io: Io) {
+export async function openFeature(
+  root: string,
+  input: z.infer<typeof openInput>,
+  io: Io,
+  signal: AbortSignal,
+) {
   const { feature, spec } = input;
   const explicit = input.code === undefined ? undefined : normalizeCode(input.code);
   const path = specPath(root, io.cwd, spec);
   const code = explicit ?? codeFromSpec(path.absolute);
   if (!resolveCommit(root, 'HEAD')) throw new SdpError('no-commit', 'the repository has no commit');
-  await prepareDesign(root, io);
-
-  let session = await findStudio(root, io);
-  if (session) {
-    const { agent } = await fetchStatus(session, feature);
-    if (agent === 'none' || agent === 'ended') throw new SdpError('studio-failed', NO_AGENT);
-  }
-  makeFeature(root, feature);
+  let session = await findStudio(root, io, signal);
+  signal.throwIfAborted();
   if (!session) {
+    await prepareDesign(root, io);
+    signal.throwIfAborted();
+    makeFeature(root, feature);
     const captured = captureIo(io, root);
-    if ((await runUp(['--detach'], captured.io)) !== EXIT.ok) {
+    const failure = await runUp(['--detach'], captured.io, signal).then(
+      (exit) => (exit === EXIT.ok ? undefined : captured.stderr().trim()),
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+    signal.throwIfAborted();
+    session = await findStudio(root, io, signal);
+    if (!session) {
       // A concurrent startup can cause up's refusal to include the owner's URL.
-      const message = captured
-        .stderr()
-        .trim()
-        .replace(/\?t=[^\s&]+/g, '?t=[redacted]');
+      const message = (failure ?? 'the detached studio has no live session').replace(
+        /\?t=[^\s&]+/g,
+        '?t=[redacted]',
+      );
       throw new SdpError('studio-failed', message);
     }
-    session = (await discoverStudio(root, io))?.session;
-    if (!session) throw new SdpError('studio-failed', 'the detached studio has no live session');
   }
+  await waitForAgent(session, feature, signal);
+  signal.throwIfAborted();
+  makeFeature(root, feature);
   const reply = await callStudio(
     session,
     '/sdp/open',
     { feature, spec: path.name, code },
-    AbortSignal.timeout(10_000),
+    AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
   );
   if (!reply.ok) {
     throw new SdpError(

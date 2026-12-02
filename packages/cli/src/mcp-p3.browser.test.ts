@@ -10,6 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -197,6 +198,12 @@ function snapshotOutsideDesign(root: string) {
   return files;
 }
 
+function studioTempDirs() {
+  return readdirSync(tmpdir(), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && /^studio-(index|export)-/.test(entry.name))
+    .map((entry) => entry.name);
+}
+
 interface LogEntry {
   type: string;
   id?: number;
@@ -312,7 +319,10 @@ function committedDemo() {
 // iteration because busy takes precedence. sdp-open.test.ts covers the ignore-only commit and
 // studio-failed for a running studio started with --no-agent.
 
-test('opens, builds and accepts a feature, reads decisions, answers a question and exports HEAD', async () => {
+test('opens, builds and accepts a feature, reads decisions, answers a question and exports HEAD', {
+  timeout: 240_000,
+}, async () => {
+  const beforeTemp = new Set(studioTempDirs());
   const { root, client, errors, page, before, ia, buildDemo, events } = await openHome();
   expect(await refused(client, 'export', HOME, 'busy')).toMatchObject({
     message: `iteration ${ia.iteration.id} is open`,
@@ -386,10 +396,13 @@ test('opens, builds and accepts a feature, reads decisions, answers a question a
     references.count,
   );
   expect(snapshotOutsideDesign(root)).toEqual(before);
+  await expect.poll(() => studioTempDirs().filter((dir) => !beforeTemp.has(dir))).toEqual([]);
   expect(errors).toEqual([]);
 });
 
-test('delivers the queued feature once after Accept and keeps its IA proposal off the model', async () => {
+test('delivers the queued feature once after Accept and keeps its IA proposal off the model', {
+  timeout: 180_000,
+}, async () => {
   const { root, client, errors, page, result, buildDemo, checkpoint, events, before, control } =
     await openHome();
   const iteration = await buildDemo();
@@ -462,7 +475,9 @@ test('delivers the queued feature once after Accept and keeps its IA proposal of
   expect(errors).toEqual([]);
 });
 
-test('a real Chromium export sends increasing progress only before its result', async () => {
+test('a real Chromium export sends increasing progress only before its result', {
+  timeout: 180_000,
+}, async () => {
   const root = committedDemo();
   const output: string[] = [];
   const interval = 200;
@@ -499,7 +514,9 @@ test('a real Chromium export sends increasing progress only before its result', 
   }
 });
 
-test('refuses a committed model with a check error and returns its findings', async () => {
+test('refuses a committed model with a check error and returns its findings', {
+  timeout: 180_000,
+}, async () => {
   const root = committedDemo();
   const file = 'design/pages/home/overview.json';
   const page = join(root, file);
@@ -520,7 +537,9 @@ test('refuses a committed model with a check error and returns its findings', as
   expect(errors).toEqual([]);
 });
 
-test('raw stdout contains only JSON-RPC for initialize and invalid-input', async () => {
+test('raw stdout contains only JSON-RPC for initialize and invalid-input', {
+  timeout: 180_000,
+}, async () => {
   const root = project();
   const child = spawn(process.execPath, [BIN, 'mcp', '--sdp'], {
     cwd: root,

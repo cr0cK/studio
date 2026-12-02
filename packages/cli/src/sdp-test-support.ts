@@ -44,7 +44,7 @@ export function project({ design = false, committed = true } = {}): string {
   return root;
 }
 
-export function fakeClaude(root: string): Record<string, string> {
+export function fakeClaude(root: string) {
   const dir = join(root, '.git', 'test-bin');
   mkdirSync(dir);
   const claude = join(dir, 'claude');

@@ -32,7 +32,12 @@ function defineTool<I extends z.ZodType>(
   description: string,
   input: I,
   output: z.ZodType<Record<string, unknown>>,
-  handle: (root: string, input: z.output<I>, io: Io) => unknown | Promise<unknown>,
+  handle: (
+    root: string,
+    input: z.output<I>,
+    io: Io,
+    signal: AbortSignal,
+  ) => unknown | Promise<unknown>,
   progressMessage?: string,
 ) {
   const jsonSchema = (schema: z.ZodType) => z.toJSONSchema(schema, { target: 'draft-7' });
@@ -45,11 +50,12 @@ function defineTool<I extends z.ZodType>(
   return {
     tool,
     progressMessage,
-    async call(root: string | undefined, args: unknown, io: Io) {
+    async call(root: string | undefined, args: unknown, io: Io, signal: AbortSignal) {
       if (!root) throw new SdpError('studio-failed', 'not a git repository');
       const parsed = input.safeParse(args);
       if (!parsed.success) throw new SdpError('invalid-input', z.prettifyError(parsed.error));
-      return output.parse(await handle(root, parsed.data, io));
+      signal.throwIfAborted();
+      return output.parse(await handle(root, parsed.data, io, signal));
     },
   };
 }
@@ -120,7 +126,7 @@ export function createSdpMcp(io: Io, { progressIntervalMs = 5000 } = {}): Server
               .catch(() => undefined);
           }, progressIntervalMs).unref();
     try {
-      const call = () => selected.call(root, args ?? {}, io);
+      const call = () => selected.call(root, args ?? {}, io, extra.signal);
       const pending = message === undefined ? call() : mutations.then(call);
       if (message !== undefined)
         mutations = pending.then(
@@ -151,22 +157,24 @@ export function createSdpMcp(io: Io, { progressIntervalMs = 5000 } = {}): Server
 export async function runSdpMcp(io: Io): Promise<number> {
   const stdin = io.stdin ?? process.stdin;
   const server = createSdpMcp(io);
-  let pipeClosed: (() => void) | undefined;
+  let stop!: () => void;
   const closed = new Promise<void>((resolve) => {
-    pipeClosed = resolve;
-    stdin.once('end', resolve);
-    stdin.once('close', resolve);
-    server.onclose = resolve;
+    stop = resolve;
   });
+  stdin.once('end', stop);
+  stdin.once('close', stop);
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+  server.onclose = stop;
   try {
     await server.connect(new StdioServerTransport(stdin, io.stdoutStream ?? process.stdout));
     if (!stdin.readableEnded && !stdin.destroyed) await closed;
   } finally {
-    if (pipeClosed) {
-      stdin.off('end', pipeClosed);
-      stdin.off('close', pipeClosed);
-    }
     await server.close().catch(() => undefined);
+    stdin.off('end', stop);
+    stdin.off('close', stop);
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
   }
   return 0;
 }

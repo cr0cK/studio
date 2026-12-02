@@ -1,13 +1,21 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CallToolResultSchema, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
-import { studioDirOf, writeSdpState } from '@studio/server';
+import {
+  CallToolResultSchema,
+  ErrorCode,
+  LATEST_PROTOCOL_VERSION,
+} from '@modelcontextprotocol/sdk/types.js';
+import { readSession, studioDirOf, writeSdpState } from '@studio/server';
 import { afterEach, expect, test } from 'vitest';
+import { BIN } from './bridge-support.js';
 import {
   cleanupSdp,
   commit,
   connectSdp,
   expectCall,
+  fakeClaude,
   git,
   project,
   spec,
@@ -106,7 +114,7 @@ test('rejects missing specs, parent traversal and symlinks escaping the product 
   const outside = project();
   symlinkSync(outside, join(root, 'outside'));
   const client = await connectSdp(root);
-  for (const spec of ['missing.md', 'outside/ORD.md', 'design/../ORD.md', 'design']) {
+  for (const spec of ['missing.md', 'outside/ORD.md', '../ORD.md', 'design']) {
     await expectCall(client, 'open', { ...open, spec }, error('invalid-path'));
   }
   for (const out of ['outside/future/bundle', '..']) {
@@ -125,6 +133,44 @@ test('every tool reports a non-repository as a structured studio failure', async
     ['export', notes],
   ] as const) {
     await expectCall(client, tool, args, error('studio-failed', 'not a git repository'));
+  }
+});
+
+test('SIGTERM exits cleanly while open is waiting for a detached startup', async () => {
+  const root = project({ design: true });
+  const env = fakeClaude(root);
+  writeFileSync(env.FAKE_CLAUDE_CONTROL, '{"holdHello":true}');
+  const child = spawn(process.execPath, [BIN, 'mcp', '--sdp'], {
+    cwd: root,
+    env: { ...process.env, ...env },
+    stdio: ['pipe', 'ignore', 'ignore'],
+    timeout: 15_000,
+    killSignal: 'SIGKILL',
+  });
+  const closed = once(child, 'close');
+  const send = (message: Record<string, unknown>) =>
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+  try {
+    send({
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: LATEST_PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: { name: 'signal-test', version: '0.0.0' },
+      },
+    });
+    send({ method: 'notifications/initialized' });
+    send({ id: 2, method: 'tools/call', params: { name: 'open', arguments: open } });
+    await expect.poll(() => readSession(studioDirOf(root)), { timeout: 10_000 }).toBeDefined();
+    expect(child.kill('SIGTERM')).toBe(true);
+    // Keep stdin open so the signal, rather than EOF, must shut down the MCP server.
+    expect(await closed).toEqual([0, null]);
+    expect(readSession(studioDirOf(root))).toBeUndefined();
+  } finally {
+    child.stdin.destroy();
+    child.kill('SIGKILL');
+    await closed;
   }
 });
 
@@ -159,15 +205,11 @@ test('reports every offline status field using disk state, journal and page sche
     active: 'home',
     queued: { feature: 'notes', spec, code: 'ORD' },
   });
-  writeFileSync(
-    join(studioDirOf(root), 'iterations.jsonl'),
-    [
-      '{"id":1,"outcome":"accepted","feature":"notes"}',
-      '{"id":2,"outcome":"abandoned","feature":"home"}',
-      '{"id":3,"outcome":"ready","feature":"home"}',
-      '',
-    ].join('\n'),
-  );
+  const journal = join(studioDirOf(root), 'iterations.jsonl');
+  const history = [
+    '{"id":1,"outcome":"accepted","feature":"notes"}',
+    '{"id":2,"outcome":"abandoned","feature":"home"}',
+  ];
   writeFileSync(join(root, 'design', 'pages', 'notes', 'broken.json'), '{');
   const client = await connectSdp(root);
   const expected = {
@@ -181,7 +223,19 @@ test('reports every offline status field using disk state, journal and page sche
     pages: 3,
     states: 12,
   };
-  await expectCall(client, 'status', notes, expected);
+  for (const outcome of ['ready', 'planned', 'working']) {
+    const contents = `${history.join('\n')}\n${JSON.stringify({ id: 3, outcome, feature: 'home' })}\n`;
+    writeFileSync(journal, contents);
+    await expectCall(client, 'status', notes, {
+      ...expected,
+      iteration: { ...expected.iteration, state: outcome === 'ready' ? 'ready' : 'failed' },
+    });
+    expect(readFileSync(journal, 'utf8')).toBe(contents);
+  }
   writeFileSync(join(root, 'design', 'studio.json'), '{}');
-  await expectCall(client, 'status', notes, { ...expected, stage: null });
+  await expectCall(client, 'status', notes, {
+    ...expected,
+    stage: null,
+    iteration: { ...expected.iteration, state: 'failed' },
+  });
 });

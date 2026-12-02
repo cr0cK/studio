@@ -82,12 +82,16 @@ export async function discoverStudio(root: string, io: Io) {
   return { pid, session: session?.pid === pid ? session : undefined };
 }
 
-export async function fetchStatus(session: Session, feature: string) {
+export async function fetchStatus(
+  session: Session,
+  feature: string,
+  signal = AbortSignal.timeout(10_000),
+) {
   const result = await callStudio(
     session,
     `/sdp/status?feature=${encodeURIComponent(feature)}`,
     undefined,
-    AbortSignal.timeout(10_000),
+    signal,
   );
   if (!result.ok) throw new SdpError('studio-failed', result.error.message);
   return liveStatus.parse(result.value);

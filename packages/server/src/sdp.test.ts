@@ -68,10 +68,38 @@ test('activates a feature, delivers its event and treats concurrent opens of it 
   const file = join(studioDirOf(root), 'state.json');
   expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ active: 'orders', queued: null });
   expect(statSync(file).mode & 0o777).toBe(0o600);
+  await api(studio).worker('ack', { id: (event.data as StudioEvent).id });
   expect(await open({ ...orders, spec: 'different.md' })).toEqual(activated);
   expect(openEvents(studio)).toEqual([event.data]);
   expect(await state()).toMatchObject({ feature: 'orders' });
-  expect(await status()).toMatchObject({ active: 'orders', queued: null, awaiting: 'agent' });
+  expect(await status()).toMatchObject({ active: 'orders', queued: null, awaiting: null });
+});
+
+test('a fresh studio reuses a pending active open and reannounces an acknowledged one once', async () => {
+  const root = iterationRepo();
+  const first = await start(root);
+  await api(first).open(orders);
+  const pending = openEvents(first)[0];
+  if (!pending) throw new Error('Expected an open event');
+  await first.close();
+
+  const second = await start(root);
+  const secondApi = api(second);
+  await secondApi.worker('ack', { id: pending.id });
+  expect(await secondApi.open(orders)).toEqual(activated);
+  expect(openEvents(second)).toEqual([pending]);
+  await second.close();
+
+  const third = await start(root);
+  const dir = studioDirOf(root);
+  writeSdpState(dir, { active: 'orders', queued: customers });
+  const thirdApi = api(third);
+  expect(await Promise.all([thirdApi.open(orders), thirdApi.open(orders)])).toEqual([
+    activated,
+    activated,
+  ]);
+  expect(openEvents(third).map((event) => event.payload)).toEqual([orders, orders]);
+  expect(readSdpState(dir)).toEqual({ active: 'orders', queued: customers });
 });
 
 test('replaces a queued switch and delivers it once after the owner accepts the active iteration', async () => {
@@ -173,16 +201,15 @@ test('recovers a queued switch journaled before a state write failure without ad
   expect(openEvents(recovered)).toEqual(first);
 });
 
-test('preserves an unrelated queued switch on an idle open and clears a matching one', async () => {
+test('replaces an older queued switch on an idle open', async () => {
   const root = iterationRepo();
   const studio = await start(root);
   const dir = studioDirOf(root);
   writeSdpState(dir, { active: 'orders', queued: returns });
   const { open } = api(studio);
   expect(await open(customers)).toEqual(activated);
-  expect(readSdpState(dir)).toEqual({ active: 'customers', queued: returns });
-  expect(await open(returns)).toEqual(activated);
-  expect(readSdpState(dir)).toEqual({ active: 'returns', queued: null });
+  expect(readSdpState(dir)).toEqual({ active: 'customers', queued: null });
+  expect(openEvents(studio).map((event) => event.payload)).toEqual([customers]);
 });
 
 test('requires a bearer for SDP, enforces methods and leaves the idle clock alone', async () => {
@@ -215,6 +242,7 @@ test('rejects open without an agent before checking its fields', async () => {
   expect(JSON.parse(reply.body)).toMatchObject({ error: { code: 'no-agent' } });
   expect(await api(studio).status()).toEqual({
     agent: 'none',
+    starting: false,
     iteration: null,
     awaiting: null,
     active: null,
@@ -314,17 +342,19 @@ test.each(['commit', 'discard'])('a dirty plan waits for the owner until %s', as
 
 test('maps waiting, connected, failing ping delivery and ended to SDP agent states', async () => {
   const studio = await start(iterationRepo(), { pingDelayMs: 0, pingTimeoutMs: 150 });
-  const { status, worker } = api(studio);
-  expect((await status()).agent).toBe('none');
+  const { open, status, worker } = api(studio);
+  expect(await status()).toMatchObject({ agent: 'none', starting: true });
   const stream = await sse(studio.port, '/agent/stream', agent(studio));
-  expect((await status()).agent).toBe('running');
+  expect(await status()).toMatchObject({ agent: 'running', starting: false });
   await worker('hello');
   await stream.wait(
     ({ event, data }) => event === 'event' && (data as StudioEvent).kind === 'ping',
   );
   await expect.poll(() => status()).toMatchObject({ agent: 'deaf', awaiting: null });
+  await open(orders);
+  expect((await status()).awaiting).toBe('agent');
   studio.agentEnded();
-  expect((await status()).agent).toBe('ended');
+  expect(await status()).toMatchObject({ agent: 'ended', starting: false, awaiting: null });
 });
 
 test('counts findings once by feature directory or page id, using the existing findings snapshot', async () => {
