@@ -56,6 +56,7 @@ interface Decl {
   prop: string;
   value: string;
   line: number;
+  important?: boolean;
 }
 
 /** Walks a block, calling `onBlock` with the declarations each rule holds; nested rules recurse. */
@@ -76,10 +77,13 @@ function walk(
       const prop = body.slice(0, colon).trim();
       if (/^-{0,2}[a-zA-Z][\w-]*$/.test(prop)) {
         const lead = body.length - body.trimStart().length;
+        const value = body.slice(colon + 1).trim();
+        const important = /\s*!\s*important$/i.test(value);
         decls.push({
           prop: prop.startsWith('--') ? prop : prop.toLowerCase(),
-          value: body.slice(colon + 1).trim(),
+          value: important ? value.replace(/\s*!\s*important$/i, '') : value,
           line: lineAt(seg + lead),
+          important,
         });
       }
     }
@@ -316,9 +320,12 @@ export function scanCss(path: string, src: string, out: ItemCollector): void {
           for (const l of lengthsIn(value))
             add({ kind, raw: l.raw, value: l.value, unit: l.unit }, d.line);
       }
-      if (/^font-(?:size|weight|family)$|^line-height$|^letter-spacing$/.test(d.prop)) {
-        font.set(d.prop, d);
-      } else if (d.prop === 'font') for (const l of fontShorthand(d)) font.set(l.prop, l);
+      // An `!important` declaration is not replaced by one that is not.
+      const setFont = (l: Decl) => {
+        if (!font.get(l.prop)?.important || l.important) font.set(l.prop, l);
+      };
+      if (/^font-(?:size|weight|family)$|^line-height$|^letter-spacing$/.test(d.prop)) setFont(d);
+      else if (d.prop === 'font') for (const l of fontShorthand(d)) setFont(l);
     }
     const fontDecls = [...font.values()];
     if (fontDecls.some((d) => /^font-(?:size|weight|family)$/.test(d.prop)))
@@ -364,7 +371,13 @@ function textStyle(font: Decl[], add: (draft: ItemDraft, line: number) => void):
 /** The longhand declarations a `font` shorthand sets; none when it is not `[weight] size[/height] family`. */
 function fontShorthand(d: Decl): Decl[] {
   const value = textOnly(d.value);
-  if (/\b(?:var|calc|min|max|clamp)\(/i.test(value)) return [{ ...d, prop: 'font-size' }];
+  // A variable supplies the whole shorthand: nothing it sets is known.
+  if (/\b(?:var|calc|min|max|clamp)\(/i.test(value)) {
+    return ['font-size', 'font-weight', 'font-family', 'line-height'].map((prop) => ({
+      ...d,
+      prop,
+    }));
+  }
   const size = new RegExp(
     `(?<=^|\\s)(-?\\d*\\.?\\d+(?:${UNITS}))(?:\\s*/\\s*(\\S+))?(?=\\s)`,
     'i',

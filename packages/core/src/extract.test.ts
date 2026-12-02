@@ -480,6 +480,76 @@ describe('files that are cut short or odd', () => {
     expect(items.map((i) => i.value)).toEqual([null, '#ffffff80']);
   });
 
+  test('round 3: prefixed names, shadowing, qualified receivers, defaults, cuts', () => {
+    const only = (files: Record<string, string>, needle: string) =>
+      scan(files).items.filter((i) => i.raw.includes(needle) && i.name === undefined);
+    // A prefix whose file is not scanned does not fall back on another file's constant.
+    expect(
+      only(
+        {
+          'a.dart': 'abstract final class Scale {\n  static const double pad = 4;\n}\n',
+          'c.dart': "import 'b.dart' as b;\nfinal y = EdgeInsets.all(b.Scale.pad);\n",
+        },
+        'b.Scale.pad',
+      ).map((i) => i.value),
+    ).toEqual([null]);
+    // A local named like the prefixed constant does not stand for it.
+    expect(
+      only(
+        {
+          'a.dart': 'const pad = 4.0;\n',
+          'c.dart':
+            "import 'a.dart' as a;\ndouble f() {\n  final pad = 24.0;\n  return EdgeInsets.all(a.pad);\n}\n",
+        },
+        'a.pad',
+      ).map((i) => i.value),
+    ).toEqual([4]);
+    // A parameter named `key` shadows too.
+    expect(
+      scan({ 'a.dart': 'const key = Colors.white;\nColor f(Color key) => key.withOpacity(0.5);\n' })
+        .items.filter((i) => i.raw.includes('withOpacity'))
+        .map((i) => i.value),
+    ).toEqual([null]);
+    // `Type.name.copyWith` starts from the style `Type.name` holds.
+    expect(
+      scan({
+        'a.dart':
+          "abstract final class Type {\n  static const compact = TextStyle(fontSize: 13, fontFamily: 'Inter');\n}\nfinal x = Type.compact.copyWith(fontWeight: FontWeight.w700);\n",
+      }).items.find((i) => i.raw.startsWith('Type.compact.copyWith')),
+    ).toMatchObject({ value: 13, fontFamily: 'Inter', fontWeight: 700 });
+    // Defaults with a comparison or a deep generic do not swallow the next parameter.
+    expect(
+      scan({
+        'a.dart':
+          'class W extends StatelessWidget {\n  const W({bool a = 1 < 2, Object d = const <String, Map<String, List<int>>>{}, required this.title});\n}\n',
+      }).items[0]?.params,
+    ).toEqual(['a', 'd', 'title']);
+    // A declaration cut before its `;` is not read, even when a `}` ends the file.
+    const cut = scan({ 'a.dart': 'const c = Colors.white; const x = <String, int>{}' });
+    expect(cut.items).toEqual([]);
+    expect(cut.skipped).toHaveLength(1);
+  });
+
+  test('round 3: CSS !important and an unresolved shorthand', () => {
+    const style = (css: string) =>
+      scan({ 'a.css': css }).items.find((i) => i.kind === 'text-style');
+    expect(style('.x { font-weight: 900 !important; font: 14px / 1.2 Inter; }')).toMatchObject({
+      value: 14,
+      fontWeight: 900,
+    });
+    expect(style('.x { font: 14px Inter !important; font-size: 16px; }')).toMatchObject({
+      value: 14,
+      fontFamily: 'Inter',
+    });
+    expect(style('.x { font: 14px Inter; font: var(--app-font); }')).toMatchObject({
+      value: null,
+    });
+    expect(style('.x { font: 14px Inter; font: var(--app-font); }')?.fontFamily).toBeUndefined();
+    expect(style('.x { font: 14px Inter; font: var(--app-font); }')?.unresolved).toMatchObject({
+      fontFamily: 'var(--app-font)',
+    });
+  });
+
   test('a copyWith overrides what the style before it set', () => {
     const items = scan({
       'a.dart':

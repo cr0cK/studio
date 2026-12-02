@@ -412,8 +412,8 @@ export function readSources(
       }
     };
     if (stat.isFile()) {
-      if (!isScanned(basename(root), false)) {
-        const generated = /\.(g|freezed)\.dart$/.test(root);
+      if (!isScanned(basename(realRoot), false)) {
+        const generated = /\.(g|freezed)\.dart$/.test(realRoot);
         unread.push({
           file: display(root),
           reason: generated ? 'a generated file' : 'not a Dart or CSS file',
@@ -421,8 +421,9 @@ export function readSources(
       } else read(root);
       continue;
     }
-    // The directories the scanner ignores are ignored when named too; what lies above one is not judged.
-    if (ignored.has(basename(root))) {
+    // The directories the scanner ignores are ignored when named too; what lies above one is not
+    // judged. The name is the real one: a link called `src` to `build` is `build`.
+    if (ignored.has(basename(realRoot))) {
       unread.push({ file: display(root), reason: 'an ignored directory' });
       continue;
     }

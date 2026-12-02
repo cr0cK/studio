@@ -41,13 +41,14 @@ export function alphaBlend(fg: Rgba, bg: Rgba): Rgba {
   if (alpha === 0) return bg;
   const invAlpha = 1 - alpha;
   const backAlpha = bg.a / 255;
+  // Channels as Flutter holds them, 0 to 1, so the rounding falls where Flutter's does.
   if (backAlpha === 1) {
-    const mix = (f: number, b: number) => alpha * f + invAlpha * b;
+    const mix = (f: number, b: number) => (alpha * (f / 255) + invAlpha * (b / 255)) * 255;
     return { a: 255, r: mix(fg.r, bg.r), g: mix(fg.g, bg.g), b: mix(fg.b, bg.b) };
   }
   const back = backAlpha * invAlpha;
   const out = alpha + back;
-  const mix = (f: number, b: number) => (f * alpha + b * back) / out;
+  const mix = (f: number, b: number) => (((f / 255) * alpha + (b / 255) * back) / out) * 255;
   return { a: out * 255, r: mix(fg.r, bg.r), g: mix(fg.g, bg.g), b: mix(fg.b, bg.b) };
 }
 

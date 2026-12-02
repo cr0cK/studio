@@ -123,7 +123,7 @@ export class DartScanner {
       readImports(file);
       this.scanMembers(file, 0, tokens.length, undefined);
       for (const m of file.members) {
-        if (m.params) for (const name of this.paramNames(file, m.params)) m.shadow.add(name);
+        if (m.params) for (const name of this.paramNames(file, m.params, true)) m.shadow.add(name);
       }
       this.files.push(file);
     } catch (error) {
@@ -302,6 +302,9 @@ export class DartScanner {
       }
       if (tok.text === '=') {
         const end = untilSemicolon(j + 1);
+        if ((t[end] as Token | undefined)?.text !== ';') {
+          throw new DartSyntaxError(`ends in the middle of a declaration, at line ${tok.line}`);
+        }
         make({
           name: (prev as Token).text,
           kind: 'field',
@@ -334,12 +337,10 @@ export class DartScanner {
   private constEntry(f: SourceFile, key: string, only?: string[]): ConstEntry | undefined {
     let entries = this.consts.get(key);
     if (!entries) return undefined;
-    // Behind an import prefix, the files that prefix names.
+    // Behind an import prefix, only the files that prefix names.
     if (only) {
-      const named = entries.filter((e) =>
-        only.some((uri) => importMatches(f.path, uri, e.file.path)),
-      );
-      if (named.length > 0) entries = named;
+      entries = entries.filter((e) => only.some((uri) => importMatches(f.path, uri, e.file.path)));
+      if (entries.length === 0) return undefined;
     }
     return (
       entries.find((e) => e.file === f) ??
@@ -387,8 +388,9 @@ export class DartScanner {
     }
     if (names.length === 1) {
       const name = names[0] as string;
-      if (scope?.shadow.has(name) && !scope.locals.has(name)) return null;
-      const local = scope?.locals.get(name);
+      // A name behind an import prefix is no local, whatever the function declares.
+      if (!only && scope?.shadow.has(name) && !scope.locals.has(name)) return null;
+      const local = only ? undefined : scope?.locals.get(name);
       if (local) {
         // A local resolves within its own function, only once: no loop through itself.
         const key = `${f.path}#${scope?.start}#${name}`;
@@ -823,9 +825,20 @@ export class DartScanner {
     depth: number,
   ): FontArg[] {
     const out: FontArg[] = [];
-    const first = segs[0];
-    if (depth < 4 && first && !first.args && segs[1]?.name === 'copyWith') {
-      const init = this.findInit(f, first.name, scope);
+    // The style the chain starts from: a name (`label`, `Type.compact`) before `.copyWith(`.
+    const k = segs.findIndex((s, idx) => idx > 0 && s.name === 'copyWith' && s.args);
+    const receiver = k > 0 ? segs.slice(0, k) : [];
+    if (
+      depth < 4 &&
+      receiver.length > 0 &&
+      receiver.length <= 2 &&
+      receiver.every((s) => !s.args)
+    ) {
+      const init = this.findInit(
+        f,
+        receiver.map((s) => s.name),
+        scope,
+      );
       const chain = init && this.parseChain(init.f, init.range[0]);
       if (init && chain && chain.end === init.range[1]) {
         out.push(...this.fontArgs(init.f, chain.segs, init.scope, depth + 1));
@@ -846,12 +859,19 @@ export class DartScanner {
     return out;
   }
 
-  /** The initializer a plain name stands for: a local of the function, or a constant. */
+  /** The initializer a name stands for: a local of the function, or a constant. */
   private findInit(
     f: SourceFile,
-    name: string,
+    names: string[],
     scope: Member | undefined,
   ): { f: SourceFile; range: [number, number]; scope: Member | undefined } | undefined {
+    const name = names[0] as string;
+    if (names.length === 2) {
+      const entry = this.constEntry(f, names.join('.'));
+      const range = entry?.member.init;
+      return entry && range ? { f: entry.file, range, scope: entry.member } : undefined;
+    }
+    if (names.length !== 1) return undefined;
     const local = scope?.locals.get(name);
     if (local) return { f, range: local, scope };
     if (scope?.shadow.has(name)) return undefined;
@@ -893,7 +913,7 @@ export class DartScanner {
   }
 
   /** A constructor's parameter names, `key` left out. */
-  private paramNames(f: SourceFile, [start, end]: [number, number]): string[] {
+  private paramNames(f: SourceFile, [start, end]: [number, number], withKey = false): string[] {
     const { tokens: t, pair } = f;
     const names: string[] = [];
     let i = start;
@@ -922,7 +942,7 @@ export class DartScanner {
           if (tok.type === 'ident' && tok.text !== 'required') name = tok.text;
         }
       }
-      if (name && name !== 'key') names.push(name);
+      if (name && (withKey || name !== 'key')) names.push(name);
       chunk = [];
     };
     while (i < end) {
@@ -942,7 +962,8 @@ export class DartScanner {
         i++;
         continue;
       }
-      if (tok.text === '<') angle++;
+      // `<` opens a type's arguments after a name (or `const`), not in `1 < 2`.
+      if (tok.text === '<' && prev?.type === 'ident') angle++;
       else if (tok.text === '>' && angle > 0) angle--;
       if (['(', '[', '{'].includes(tok.text)) {
         // A nested bracket: its content is not a parameter name; keep the opener's neighbors only.
