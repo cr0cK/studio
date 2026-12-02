@@ -718,4 +718,25 @@ describe('the paths of a commit tree', () => {
     }
     expect(safeEntryPath(dest, 'design/pages/a.json')).toBe(join(dest, 'design/pages/a.json'));
   });
+
+  test('--commit exports a project that sits in a subdirectory of the repository', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'studio-xp-'));
+    made.push(repo);
+    mkdirSync(join(repo, 'app'));
+    cpSync(FIXTURE, join(repo, 'app', 'design'), { recursive: true });
+    git(repo, 'init', '-q');
+    git(repo, 'config', 'user.email', 'a@b.c');
+    git(repo, 'config', 'user.name', 'a');
+    commit(repo);
+    const { code } = await run(join(repo, 'app'), [
+      'export',
+      'notes',
+      '--commit',
+      'HEAD',
+      '--out',
+      'out',
+    ]);
+    expect(code).toBe(0);
+    expect(existsSync(join(repo, 'app', 'out', 'HANDOFF.md'))).toBe(true);
+  });
 });

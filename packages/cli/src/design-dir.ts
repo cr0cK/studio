@@ -225,7 +225,8 @@ export function readHeadFiles(root: string): Record<string, string> {
     .filter(Boolean);
   const files: Record<string, string> = {};
   for (const name of names) {
-    const path = name.startsWith(prefix) ? name.slice(prefix.length) : name;
+    // `ls-tree` names are relative to `root`, the directory that holds `design/`.
+    const path = name;
     if (!path.startsWith('design/')) throw new Error(`unexpected path ${JSON.stringify(name)}`);
     files[path] = TEXT.test(path) ? git(root, ['show', `HEAD:${prefix}${path}`]) : '';
   }
@@ -275,18 +276,14 @@ export function extractDesignAt(root: string, commit: string, dest: string): num
     .toString('utf8')
     .split('\0')
     .filter(Boolean);
-  const prefix = execFileSync('git', ['rev-parse', '--show-prefix'], {
-    cwd: root,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-  }).replace(/\n$/, '');
   let count = 0;
   for (const entry of entries) {
     const m = /^(\d+) (\w+) ([0-9a-f]+)\t([\s\S]*)$/.exec(entry);
     // A file only: a link or a submodule of `design/` is not read.
     if (m?.[2] !== 'blob' || m[1] === '120000') continue;
     const name = m[4] as string;
-    const path = name.startsWith(prefix) ? name.slice(prefix.length) : name;
+    // `ls-tree` names are relative to `root`, the directory that holds `design/`.
+    const path = name;
     if (!path.startsWith('design/')) throw new Error(`unexpected path ${JSON.stringify(name)}`);
     const content = execFileSync('git', ['cat-file', 'blob', m[3] as string], {
       cwd: root,
