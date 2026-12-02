@@ -1,5 +1,5 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { closeSync, constants, openSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -24,8 +24,8 @@ export interface UpSeams {
   pluginList?: () => Promise<string | undefined>;
   /** Runs `claude` in this terminal; the handle's `done` resolves with its exit code. */
   launch?: (args: string[], cwd: string) => { done: Promise<number>; stop: () => void };
-  /** Opens a URL in the default browser; false when it cannot. */
-  open?: (url: string) => Promise<boolean>;
+  /** Opens a local HTML file by absolute path in the default browser; false when it cannot. */
+  open?: (filePath: string) => Promise<boolean>;
   /** Ends the studio as Ctrl-C does, once the art director session is over. */
   stop?: AbortSignal;
   /** Studio's entry script; this process's by default. */
@@ -68,10 +68,10 @@ function defaultLaunch(args: string[], cwd: string) {
   };
 }
 
-async function defaultOpen(url: string): Promise<boolean> {
+async function defaultOpen(filePath: string): Promise<boolean> {
   const command = process.platform === 'darwin' ? 'open' : 'xdg-open';
   return new Promise((resolve) => {
-    const child = spawn(command, [url], { stdio: 'ignore', detached: true });
+    const child = spawn(command, [filePath], { stdio: 'ignore', detached: true });
     child.once('error', () => resolve(false));
     child.unref();
     child.once('exit', (code) => resolve(code === 0));
@@ -182,6 +182,7 @@ export async function runUp(args: string[], io: Io): Promise<number> {
   let agent: { done: Promise<number>; stop: () => void } | undefined;
   let agentRunning = false;
   let finished = false;
+  let openFile: string | undefined;
   // Ctrl-C belongs to the art director while its session runs; the studio then stops on SIGTERM only.
   const onSigint = () => {
     if (agentRunning) return;
@@ -203,15 +204,41 @@ export async function runUp(args: string[], io: Io): Promise<number> {
   seams.stop?.addEventListener('abort', onAbort);
   if (seams.stop?.aborted) onAbort();
 
-  io.stdout(`studio is at ${studio.url}\n`);
-  seams.ready?.(studio);
-  if (open && !(await (seams.open ?? defaultOpen)(studio.url))) {
-    io.stderr('studio: warning: could not open the browser; open the URL above\n');
-  }
-
   try {
+    io.stdout(`studio is at ${studio.url}\n`);
+    seams.ready?.(studio);
+    const studioDir = studioDirOf(root);
+    if (open) {
+      let opened: boolean;
+      try {
+        // Keep the session token in an owner-only file and out of the opener's command line.
+        const path = join(studioDir, 'open.html');
+        rmSync(path, { force: true });
+        const flags =
+          constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
+        const fd = openSync(path, flags, 0o600);
+        openFile = path;
+        try {
+          const url = studio.url
+            .replaceAll('&', '&amp;')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;')
+            .replaceAll('"', '&quot;');
+          writeFileSync(
+            fd,
+            `<!doctype html>\n<meta http-equiv="refresh" content="0;url=${url}">\n` +
+              `<a href="${url}">Open Studio</a>\n`,
+          );
+        } finally {
+          closeSync(fd);
+        }
+        opened = await (seams.open ?? defaultOpen)(path);
+      } catch {
+        opened = false;
+      }
+      if (!opened) io.stderr('studio: warning: could not open the browser; open the URL above\n');
+    }
     if (!noAgent && !finished) {
-      const studioDir = studioDirOf(root);
       writeFileReplacing(join(studioDir, 'mcp.json'), MCP_CONFIG);
       writeFileReplacing(join(studioDir, 'settings.json'), SETTINGS);
       const prompt = `Use the studio:direct skill: a studio up session${inbox ? ' in inbox mode' : ''}.`;
@@ -240,7 +267,11 @@ export async function runUp(args: string[], io: Io): Promise<number> {
     process.off('SIGINT', onSigint);
     process.off('SIGTERM', onSigterm);
     seams.stop?.removeEventListener('abort', onAbort);
-    await studio.close();
+    try {
+      if (openFile) rmSync(openFile, { force: true });
+    } finally {
+      await studio.close();
+    }
   }
 }
 

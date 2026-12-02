@@ -7,11 +7,12 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, test } from 'vitest';
 import { BIN, ports } from './bridge-support.js';
@@ -193,20 +194,57 @@ describe('studio up: the server and the session (LIV §1)', () => {
     blocker.close();
   });
 
-  test('--open opens the URL; when it cannot, it warns and goes on', async () => {
+  test('--open replaces an old redirect with a private file and removes it on stop', async () => {
     const root = project();
+    const path = join(studioDir(root), 'open.html');
+    const target = join(root, 'old-open.html');
+    mkdirSync(studioDir(root), { recursive: true });
+    writeFileSync(target, 'previous contents');
+    symlinkSync(target, path);
     const opened: string[] = [];
     const run = up(root, ['--no-agent', '--open'], {
-      open: async (url) => {
-        opened.push(url);
+      open: async (filePath) => {
+        opened.push(filePath);
         return false;
       },
     });
-    const url = await run.url();
-    run.stop();
-    await run.code;
-    expect(opened).toEqual([url]);
-    expect(run.err()).toContain('warning: could not open the browser');
+    try {
+      const url = await run.url();
+      const html = readFileSync(path, 'utf8');
+      expect(opened).toEqual([path]);
+      expect(opened.join(' ')).not.toContain(new URL(url).searchParams.get('t') ?? '');
+      expect(html).toContain(`<meta http-equiv="refresh" content="0;url=${url}">`);
+      expect(html).toContain(`<a href="${url}">`);
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+      expect(readFileSync(target, 'utf8')).toBe('previous contents');
+      expect(run.err()).toContain('warning: could not open the browser');
+    } finally {
+      run.stop();
+      expect(await run.code).toBe(0);
+    }
+    expect(existsSync(path)).toBe(false);
+  });
+
+  test('--open warns and keeps running when the redirect cannot be written', async () => {
+    const root = project();
+    const path = join(studioDir(root), 'open.html');
+    mkdirSync(path, { recursive: true });
+    let opened = false;
+    const run = up(root, ['--no-agent', '--open'], {
+      open: async () => {
+        opened = true;
+        return true;
+      },
+    });
+    try {
+      await run.url();
+      expect(run.err()).toContain('warning: could not open the browser');
+      expect(opened).toBe(false);
+    } finally {
+      run.stop();
+      expect(await run.code).toBe(0);
+    }
+    expect(statSync(path).isDirectory()).toBe(true);
   });
 
   test('a stale lock naming a live process that is not a studio is taken over', async () => {
@@ -370,12 +408,16 @@ describe('studio up: the art director session (LIV §1)', () => {
 });
 
 /** A real `studio up --no-agent` process. */
-function spawnUp(cwd: string): {
+function spawnUp(
+  cwd: string,
+  args: string[] = [],
+  env = process.env,
+): {
   child: ChildProcess;
   url: Promise<string>;
   exit: Promise<number | null>;
 } {
-  const child = spawn(process.execPath, [BIN, 'up', '--no-agent'], { cwd });
+  const child = spawn(process.execPath, [BIN, 'up', '--no-agent', ...args], { cwd, env });
   children.push(child);
   let out = '';
   const url = new Promise<string>((resolve, reject) => {
@@ -392,6 +434,35 @@ function spawnUp(cwd: string): {
 }
 
 describe('studio up as a process', () => {
+  test('--open keeps the session token out of the browser opener argv', async () => {
+    const root = project();
+    const bin = join(root, 'bin');
+    const captured = join(root, 'opener-args');
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, process.platform === 'darwin' ? 'open' : 'xdg-open'),
+      '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$STUDIO_TEST_OPENER_ARGS"\n',
+      { mode: 0o700 },
+    );
+    const { child, url, exit } = spawnUp(root, ['--open'], {
+      ...process.env,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
+      STUDIO_TEST_OPENER_ARGS: captured,
+    });
+    try {
+      const token = new URL(await url).searchParams.get('t') ?? '';
+      await expect
+        .poll(() => (existsSync(captured) ? readFileSync(captured, 'utf8') : ''), { timeout: 5000 })
+        .not.toBe('');
+      const argv = readFileSync(captured, 'utf8');
+      expect(argv).not.toContain(token);
+      expect(argv).toBe(`${join(studioDir(root), 'open.html')}\n`);
+    } finally {
+      child.kill('SIGTERM');
+      expect(await exit).toBe(0);
+    }
+  });
+
   test('SIGINT and SIGTERM stop it with an open event stream, remove the lock and session.json, exit 0', async () => {
     for (const signal of ['SIGINT', 'SIGTERM'] as const) {
       const root = project();

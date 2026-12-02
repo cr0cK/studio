@@ -42,6 +42,7 @@ The `studio` command.
   --dangerously-load-development-channels server:studio` (verified on Claude Code 2.1.334; with `--inbox` the channel flag
   is left out and the art director polls `studio inbox --wait`). It needs `claude` and the `studio` plugin
   (`--no-agent` runs the server alone). Ctrl-C or SIGTERM stops it; Ctrl-C belongs to `claude` while its session runs.
+  `--open` opens the default browser through `design/.studio/open.html`, a private redirect file removed on shutdown.
 - `studio mcp`: the MCP server `studio` on stdio, a Claude Code channel, started by `claude` from `design/.studio/mcp.json`.
 - `studio inbox [--wait]`: prints the first event not acknowledged as one JSON line (inbox mode).
 
