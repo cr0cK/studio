@@ -1,0 +1,47 @@
+{
+  "name": "Chip",
+  "description": "A compact label for a filter, a choice or an attribute.",
+  "variants": {},
+  "states": [
+    "default",
+    "selected",
+    "disabled"
+  ],
+  "slots": {},
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "icon": {
+      "type": "icon",
+      "required": false
+    },
+    "onPress": {
+      "type": "action",
+      "required": false
+    }
+  },
+  "tokens": [
+    "color.border",
+    "color.focus",
+    "color.on-primary",
+    "color.on-surface",
+    "color.primary",
+    "color.surface",
+    "radius.lg",
+    "size.border.thin",
+    "size.control.md",
+    "size.focus-ring",
+    "size.icon.md",
+    "space.16",
+    "space.8",
+    "type.label"
+  ],
+  "interactive": true,
+  "truncate": false,
+  "adapt": {},
+  "provenance": {
+    "source": "seed"
+  }
+}

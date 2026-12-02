@@ -1,0 +1,18 @@
+{
+  "zones": {
+    "main": [
+      {
+        "type": "Slot"
+      }
+    ]
+  },
+  "navigation": [],
+  "adapt": {
+    "compact": "bottom-bar",
+    "medium": "sidebar",
+    "expanded": "sidebar"
+  },
+  "provenance": {
+    "source": "seed"
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "name": "IconButton",
+  "description": "An action drawn as an icon alone; its label is its accessible name.",
+  "variants": {},
+  "states": [
+    "default",
+    "pressed",
+    "disabled"
+  ],
+  "slots": {},
+  "props": {
+    "icon": {
+      "type": "icon",
+      "required": true
+    },
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "onPress": {
+      "type": "action",
+      "required": false
+    }
+  },
+  "tokens": [
+    "color.focus",
+    "color.on-surface",
+    "color.surface",
+    "radius.md",
+    "size.control.md",
+    "size.focus-ring",
+    "size.icon.md"
+  ],
+  "interactive": true,
+  "truncate": false,
+  "adapt": {},
+  "provenance": {
+    "source": "seed"
+  }
+}

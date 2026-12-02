@@ -1,11 +1,17 @@
-import type { ReactNode } from 'react';
-import { fieldLabel } from './field-label';
+import type { KitProps } from './types';
 
-export default function TextField({ props, slots }: { props: Record<string, unknown>; slots: Record<string, ReactNode> }) {
+export default function TextField({ state, props, slots }: KitProps) {
   return (
-    <label className="text-field">
-      {fieldLabel(props.label)}
-      <input className="text-field__input" placeholder={String(props.placeholder ?? '')} />
+    <label className="text-field" data-state={state}>
+      <span className="text-field__label">{String(props.label)}</span>
+      <input
+        className="text-field__input"
+        type={String(props.type ?? 'text')}
+        defaultValue={props.value === undefined ? undefined : String(props.value)}
+        placeholder={props.placeholder === undefined ? undefined : String(props.placeholder)}
+        disabled={state === 'disabled'}
+      />
+      {props.helper ? <span className="text-field__helper">{String(props.helper)}</span> : null}
       {slots.error}
     </label>
   );

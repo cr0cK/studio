@@ -11,6 +11,10 @@
 
 .app-bar__title {
   flex: 1;
+  min-width: 0;
+  font-family: var(--type-title-font-family);
   font-size: var(--type-title-font-size);
   font-weight: var(--type-title-font-weight);
+  line-height: var(--type-title-line-height);
+  letter-spacing: var(--type-title-letter-spacing);
 }

@@ -1,0 +1,97 @@
+{
+  "id": "sign-in",
+  "archetype": "auth",
+  "title": "Sign in",
+  "route": "/sign-in",
+  "data": {},
+  "tree": {
+    "fields": [
+      {
+        "type": "TextField",
+        "props": {
+          "label": "Email",
+          "type": "email",
+          "placeholder": "you@example.com"
+        }
+      },
+      {
+        "type": "TextField",
+        "props": {
+          "label": "Password",
+          "type": "password"
+        },
+        "slots": {
+          "error": [
+            {
+              "type": "Status",
+              "when": {
+                "invalid": true
+              },
+              "variant": {
+                "kind": "danger"
+              },
+              "props": {
+                "label": "Email or password is wrong",
+                "icon": "error"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "actions": [
+      {
+        "type": "Button",
+        "variant": {
+          "kind": "primary"
+        },
+        "props": {
+          "label": "Sign in",
+          "onPress": {
+            "kind": "submit"
+          }
+        }
+      },
+      {
+        "type": "Button",
+        "variant": {
+          "kind": "ghost"
+        },
+        "props": {
+          "label": "Back to notes",
+          "onPress": {
+            "kind": "navigate",
+            "to": "NOTES-LIST"
+          }
+        }
+      }
+    ]
+  },
+  "states": [
+    {
+      "id": "SIGN-IN",
+      "label": "Sign in",
+      "data": {}
+    },
+    {
+      "id": "SIGN-IN-INVALID",
+      "label": "Wrong credentials",
+      "data": {},
+      "flags": {
+        "invalid": true
+      }
+    }
+  ],
+  "intent": {
+    "summary": "Identify the person using the notes.",
+    "patterns": [
+      {
+        "pattern": "text-field",
+        "why": "Email and password are short free values."
+      }
+    ]
+  },
+  "provenance": {
+    "source": "hand"
+  }
+}

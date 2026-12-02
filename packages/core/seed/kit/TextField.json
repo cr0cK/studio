@@ -1,0 +1,69 @@
+{
+  "name": "TextField",
+  "description": "A labeled single-line text input; an error is a Status in its error slot.",
+  "variants": {},
+  "states": [
+    "default",
+    "focused",
+    "disabled"
+  ],
+  "slots": {
+    "error": {
+      "accepts": [
+        "Status"
+      ],
+      "required": false,
+      "many": false
+    }
+  },
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "value": {
+      "type": "string",
+      "required": false
+    },
+    "placeholder": {
+      "type": "string",
+      "required": false
+    },
+    "helper": {
+      "type": "string",
+      "required": false
+    },
+    "type": {
+      "type": [
+        "text",
+        "email",
+        "password",
+        "number"
+      ],
+      "required": false
+    }
+  },
+  "tokens": [
+    "color.border",
+    "color.focus",
+    "color.on-surface",
+    "color.on-surface-muted",
+    "color.surface",
+    "radius.md",
+    "size.border.thin",
+    "size.control.md",
+    "size.focus-ring",
+    "space.12",
+    "space.4",
+    "space.8",
+    "type.body",
+    "type.caption",
+    "type.label"
+  ],
+  "interactive": true,
+  "truncate": false,
+  "adapt": {},
+  "provenance": {
+    "source": "seed"
+  }
+}

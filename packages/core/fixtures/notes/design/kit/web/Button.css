@@ -1,9 +1,14 @@
 .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-8);
+  min-width: var(--size-control-md);
   min-height: var(--size-control-md);
-  padding: var(--space-8) var(--space-16);
-  border-radius: var(--radius-md);
-  border: 0;
   margin: 0;
+  padding: var(--space-8) var(--space-16);
+  border: 0;
+  border-radius: var(--radius-md);
   font-family: var(--type-label-font-family);
   font-size: var(--type-label-font-size);
   font-weight: var(--type-label-font-weight);
@@ -11,13 +16,17 @@
   letter-spacing: var(--type-label-letter-spacing);
 }
 
+.button__icon {
+  width: var(--size-icon-md);
+  height: var(--size-icon-md);
+}
+
 .button--primary {
   background: var(--color-primary);
   color: var(--color-on-primary);
 }
 
-.button--secondary,
-.button--ghost {
+.button--secondary {
   background: var(--color-surface);
   color: var(--color-on-surface);
 }
@@ -30,6 +39,14 @@
 .button--destructive {
   background: var(--color-danger);
   color: var(--color-on-danger);
+}
+
+.button[data-state="pressed"] {
+  opacity: 0.85;
+}
+
+.button[data-state="disabled"] {
+  opacity: 0.5;
 }
 
 .button:focus-visible {

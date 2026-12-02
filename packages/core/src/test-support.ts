@@ -1,10 +1,23 @@
 import { checkModel, type Finding } from './index.js';
 
-const raw = import.meta.glob('../fixtures/notes/**/*.{json,md,tsx,css,svg}', {
+const raw = import.meta.glob('../fixtures/notes/**/*.{json,md,ts,tsx,css,svg}', {
   query: '?raw',
   import: 'default',
   eager: true,
 });
+
+const seedRaw = import.meta.glob('../seed/**/*.{json,md,tsx,ts,css,svg}', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+});
+
+/** The seed catalog, a map of paths relative to `design/` to contents. */
+export function seedCatalog(): Record<string, string> {
+  const files: Record<string, string> = {};
+  for (const [path, text] of Object.entries(seedRaw)) files[path.replace('../seed/', '')] = text;
+  return files;
+}
 
 /** The demo model, a map of `design/…` paths to contents. */
 export function notesModel(): Record<string, string> {

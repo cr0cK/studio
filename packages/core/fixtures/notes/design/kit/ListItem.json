@@ -1,11 +1,24 @@
 {
   "name": "ListItem",
-  "description": "A row of a list.",
+  "description": "One row of a list: a title, an optional subtitle and icon, and one trailing control.",
   "variants": {},
   "states": [
-    "default"
+    "default",
+    "pressed",
+    "disabled"
   ],
-  "slots": {},
+  "slots": {
+    "trailing": {
+      "accepts": [
+        "Chip",
+        "Status",
+        "Switch",
+        "IconButton"
+      ],
+      "required": false,
+      "many": false
+    }
+  },
   "props": {
     "title": {
       "type": "string",
@@ -28,16 +41,18 @@
     "color.on-surface",
     "color.on-surface-muted",
     "color.surface",
+    "color.surface-raised",
     "size.control.md",
+    "size.icon.md",
     "space.12",
     "space.16",
     "type.body",
     "type.caption"
   ],
   "interactive": true,
-  "truncate": false,
+  "truncate": true,
   "adapt": {},
   "provenance": {
-    "source": "hand"
+    "source": "seed"
   }
 }

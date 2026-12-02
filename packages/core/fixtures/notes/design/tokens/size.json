@@ -1,10 +1,24 @@
 {
   "size": {
+    "$extensions": {
+      "studio": {
+        "provenance": {
+          "source": "seed"
+        }
+      }
+    },
     "border": {
       "thin": {
         "$type": "dimension",
         "$value": {
           "value": 1,
+          "unit": "px"
+        }
+      },
+      "thick": {
+        "$type": "dimension",
+        "$value": {
+          "value": 4,
           "unit": "px"
         }
       }
@@ -39,6 +53,13 @@
         "$type": "dimension",
         "$value": {
           "value": 240,
+          "unit": "px"
+        }
+      },
+      "lg": {
+        "$type": "dimension",
+        "$value": {
+          "value": 480,
           "unit": "px"
         }
       }

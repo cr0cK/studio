@@ -13,7 +13,10 @@
       "!.claude",
       "!CHANGELOG.md",
       "!evals/*/input",
-      "!packages/*/fixtures"
+      "!packages/*/fixtures",
+      "!packages/core/seed/**/*.json",
+      "!packages/core/seed/**/*.svg",
+      "!packages/core/seed/**/*.md"
     ]
   },
   "formatter": {

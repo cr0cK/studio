@@ -59,6 +59,46 @@
           "label": "Notes could not load",
           "icon": "note"
         }
+      },
+      {
+        "type": "Inline",
+        "props": {
+          "gap": "space.8",
+          "wrap": true
+        },
+        "children": [
+          {
+            "type": "Chip",
+            "state": "selected",
+            "props": {
+              "label": "All",
+              "onPress": {
+                "kind": "custom"
+              }
+            }
+          },
+          {
+            "type": "Chip",
+            "props": {
+              "label": "Pinned",
+              "icon": "check",
+              "onPress": {
+                "kind": "custom"
+              }
+            }
+          },
+          {
+            "type": "IconButton",
+            "props": {
+              "icon": "filter",
+              "label": "Sort",
+              "onPress": {
+                "kind": "navigate",
+                "to": "NOTES-SORT"
+              }
+            }
+          }
+        ]
       }
     ],
     "detail": [
@@ -192,6 +232,57 @@
                 "label": "Delete",
                 "onPress": {
                   "kind": "destructive"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "NOTES-SORT",
+      "label": "Sort sheet",
+      "data": {
+        "notes": "typical",
+        "selected": "empty"
+      },
+      "overlay": {
+        "type": "Sheet",
+        "props": {
+          "title": "Sort notes"
+        },
+        "slots": {
+          "body": [
+            {
+              "type": "Text",
+              "props": {
+                "role": "body",
+                "text": "Choose how the notes are ordered."
+              }
+            }
+          ],
+          "actions": [
+            {
+              "type": "Button",
+              "variant": {
+                "kind": "primary"
+              },
+              "props": {
+                "label": "Apply",
+                "onPress": {
+                  "kind": "submit"
+                }
+              }
+            },
+            {
+              "type": "Button",
+              "variant": {
+                "kind": "ghost"
+              },
+              "props": {
+                "label": "Cancel",
+                "onPress": {
+                  "kind": "dismiss"
                 }
               }
             }

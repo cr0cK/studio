@@ -1,6 +1,6 @@
 {
   "name": "TextField",
-  "description": "A single-line text input.",
+  "description": "A labeled single-line text input; an error is a Status in its error slot.",
   "variants": {},
   "states": [
     "default",
@@ -28,23 +28,42 @@
     "placeholder": {
       "type": "string",
       "required": false
+    },
+    "helper": {
+      "type": "string",
+      "required": false
+    },
+    "type": {
+      "type": [
+        "text",
+        "email",
+        "password",
+        "number"
+      ],
+      "required": false
     }
   },
   "tokens": [
     "color.border",
+    "color.focus",
     "color.on-surface",
+    "color.on-surface-muted",
     "color.surface",
     "radius.md",
     "size.border.thin",
     "size.control.md",
+    "size.focus-ring",
     "space.12",
+    "space.4",
     "space.8",
-    "type.body"
+    "type.body",
+    "type.caption",
+    "type.label"
   ],
   "interactive": true,
   "truncate": false,
   "adapt": {},
   "provenance": {
-    "source": "hand"
+    "source": "seed"
   }
 }

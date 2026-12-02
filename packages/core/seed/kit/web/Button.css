@@ -1,0 +1,54 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-8);
+  min-width: var(--size-control-md);
+  min-height: var(--size-control-md);
+  margin: 0;
+  padding: var(--space-8) var(--space-16);
+  border: 0;
+  border-radius: var(--radius-md);
+  font-family: var(--type-label-font-family);
+  font-size: var(--type-label-font-size);
+  font-weight: var(--type-label-font-weight);
+  line-height: var(--type-label-line-height);
+  letter-spacing: var(--type-label-letter-spacing);
+}
+
+.button__icon {
+  width: var(--size-icon-md);
+  height: var(--size-icon-md);
+}
+
+.button--primary {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.button--secondary {
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+}
+
+.button--ghost {
+  background: transparent;
+  color: var(--color-primary);
+}
+
+.button--destructive {
+  background: var(--color-danger);
+  color: var(--color-on-danger);
+}
+
+.button[data-state="pressed"] {
+  opacity: 0.85;
+}
+
+.button[data-state="disabled"] {
+  opacity: 0.5;
+}
+
+.button:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus);
+}

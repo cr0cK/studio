@@ -1,5 +1,12 @@
 {
   "elevation": {
+    "$extensions": {
+      "studio": {
+        "provenance": {
+          "source": "seed"
+        }
+      }
+    },
     "sm": {
       "$type": "shadow",
       "$value": {

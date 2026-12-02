@@ -1,0 +1,240 @@
+{
+  "id": "overview",
+  "archetype": "dashboard",
+  "title": "Overview",
+  "route": "/",
+  "data": {
+    "folders": {
+      "entity": "folder",
+      "cardinality": "many"
+    },
+    "pinned": {
+      "entity": "note",
+      "cardinality": "many"
+    }
+  },
+  "tree": {
+    "summary": [
+      {
+        "type": "Banner",
+        "when": {
+          "offline": true
+        },
+        "variant": {
+          "kind": "warning"
+        },
+        "props": {
+          "label": "You are offline",
+          "icon": "warning"
+        },
+        "slots": {
+          "actions": [
+            {
+              "type": "Button",
+              "variant": {
+                "kind": "secondary"
+              },
+              "props": {
+                "label": "Retry",
+                "onPress": {
+                  "kind": "custom"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "type": "Card",
+        "variant": {
+          "kind": "raised"
+        },
+        "props": {
+          "title": "Sync"
+        },
+        "slots": {
+          "content": [
+            {
+              "type": "Progress",
+              "props": {
+                "label": "Storage used",
+                "value": 62
+              }
+            },
+            {
+              "type": "Chip",
+              "state": "selected",
+              "props": {
+                "label": "Synced",
+                "icon": "check"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "sections": [
+      {
+        "type": "Section",
+        "props": {
+          "title": "Folders"
+        },
+        "children": [
+          {
+            "type": "Collection",
+            "props": {
+              "bind": "folders",
+              "view": "row"
+            }
+          },
+          {
+            "type": "Status",
+            "when": {
+              "@folders": "empty"
+            },
+            "variant": {
+              "kind": "info"
+            },
+            "props": {
+              "label": "No folders yet",
+              "icon": "info"
+            }
+          },
+          {
+            "type": "Progress",
+            "when": {
+              "@folders": "loading"
+            },
+            "props": {
+              "label": "Loading folders"
+            }
+          },
+          {
+            "type": "Status",
+            "when": {
+              "@folders": "error"
+            },
+            "variant": {
+              "kind": "danger"
+            },
+            "props": {
+              "label": "Folders could not load",
+              "icon": "error"
+            }
+          }
+        ]
+      },
+      {
+        "type": "Section",
+        "props": {
+          "title": "Pinned notes"
+        },
+        "children": [
+          {
+            "type": "Collection",
+            "props": {
+              "bind": "pinned",
+              "view": "row"
+            }
+          },
+          {
+            "type": "Status",
+            "when": {
+              "@pinned": "empty"
+            },
+            "variant": {
+              "kind": "info"
+            },
+            "props": {
+              "label": "Nothing pinned",
+              "icon": "info"
+            }
+          },
+          {
+            "type": "Progress",
+            "when": {
+              "@pinned": "loading"
+            },
+            "props": {
+              "label": "Loading notes"
+            }
+          },
+          {
+            "type": "Status",
+            "when": {
+              "@pinned": "error"
+            },
+            "variant": {
+              "kind": "danger"
+            },
+            "props": {
+              "label": "Notes could not load",
+              "icon": "error"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "states": [
+    {
+      "id": "OVERVIEW",
+      "label": "Overview",
+      "data": {
+        "folders": "typical",
+        "pinned": "typical"
+      }
+    },
+    {
+      "id": "OVERVIEW-OFFLINE",
+      "label": "Offline",
+      "data": {
+        "folders": "typical",
+        "pinned": "typical"
+      },
+      "flags": {
+        "offline": true
+      }
+    },
+    {
+      "id": "OVERVIEW-EMPTY",
+      "label": "Nothing yet",
+      "data": {
+        "folders": "empty",
+        "pinned": "empty"
+      }
+    },
+    {
+      "id": "OVERVIEW-LOADING",
+      "label": "Loading",
+      "data": {
+        "folders": "loading",
+        "pinned": "loading"
+      }
+    },
+    {
+      "id": "OVERVIEW-ERROR",
+      "label": "Error",
+      "data": {
+        "folders": "error",
+        "pinned": "error"
+      }
+    }
+  ],
+  "intent": {
+    "summary": "See the state of the notes at a glance.",
+    "patterns": [
+      {
+        "pattern": "card",
+        "why": "The sync summary is one group of related blocks."
+      },
+      {
+        "pattern": "banner",
+        "why": "Being offline stays on the page until it ends."
+      }
+    ]
+  },
+  "provenance": {
+    "source": "hand"
+  }
+}

@@ -47,6 +47,33 @@
         "props": {
           "label": "Body"
         }
+      },
+      {
+        "type": "Inline",
+        "props": {
+          "gap": "space.8",
+          "align": "center"
+        },
+        "children": [
+          {
+            "type": "Entity",
+            "props": {
+              "bind": "note",
+              "view": "ref"
+            }
+          },
+          {
+            "type": "IconButton",
+            "props": {
+              "icon": "more",
+              "label": "Note actions",
+              "onPress": {
+                "kind": "navigate",
+                "to": "NOTE-EDIT-MENU"
+              }
+            }
+          }
+        ]
       }
     ],
     "actions": [
@@ -107,6 +134,41 @@
       "label": "Error",
       "data": {
         "note": "error"
+      }
+    },
+    {
+      "id": "NOTE-EDIT-MENU",
+      "label": "Note actions",
+      "data": {
+        "note": "typical/note-1"
+      },
+      "overlay": {
+        "type": "Menu",
+        "slots": {
+          "items": [
+            {
+              "type": "ListItem",
+              "props": {
+                "title": "Duplicate",
+                "icon": "copy",
+                "onPress": {
+                  "kind": "custom"
+                }
+              }
+            },
+            {
+              "type": "ListItem",
+              "props": {
+                "title": "Delete",
+                "icon": "delete",
+                "onPress": {
+                  "kind": "destructive",
+                  "confirm": "NOTES-DELETE-CONFIRM"
+                }
+              }
+            }
+          ]
+        }
       }
     }
   ],

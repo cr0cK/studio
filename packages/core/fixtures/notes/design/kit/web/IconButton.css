@@ -1,11 +1,28 @@
 .icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: var(--size-control-md);
   min-height: var(--size-control-md);
-  border-radius: var(--radius-md);
-  border: 0;
   margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-on-surface);
+}
+
+.icon-button__icon {
+  width: var(--size-icon-md);
+  height: var(--size-icon-md);
+}
+
+.icon-button[data-state="pressed"] {
+  background: var(--color-surface);
+}
+
+.icon-button[data-state="disabled"] {
+  opacity: 0.5;
 }
 
 .icon-button:focus-visible {

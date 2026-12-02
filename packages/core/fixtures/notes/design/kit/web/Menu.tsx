@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
+import type { KitProps } from './types';
 
-export default function Menu({ slots }: { slots: Record<string, ReactNode> }) {
+export default function Menu({ slots }: KitProps) {
   return <div className="menu">{slots.items}</div>;
 }

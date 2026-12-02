@@ -1,6 +1,6 @@
 {
   "name": "IconButton",
-  "description": "An action drawn as an icon.",
+  "description": "An action drawn as an icon alone; its label is its accessible name.",
   "variants": {},
   "states": [
     "default",
@@ -25,14 +25,16 @@
   "tokens": [
     "color.focus",
     "color.on-surface",
+    "color.surface",
     "radius.md",
     "size.control.md",
-    "size.focus-ring"
+    "size.focus-ring",
+    "size.icon.md"
   ],
   "interactive": true,
   "truncate": false,
   "adapt": {},
   "provenance": {
-    "source": "hand"
+    "source": "seed"
   }
 }

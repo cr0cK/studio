@@ -1,0 +1,34 @@
+{
+  "name": "Progress",
+  "description": "How far a task is: a bar filled to its value, or an empty bar when the value is unknown.",
+  "variants": {},
+  "states": [
+    "default"
+  ],
+  "slots": {},
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "value": {
+      "type": "number",
+      "required": false
+    }
+  },
+  "tokens": [
+    "color.on-surface",
+    "color.primary",
+    "color.surface",
+    "radius.sm",
+    "size.border.thick",
+    "space.4",
+    "type.caption"
+  ],
+  "interactive": false,
+  "truncate": false,
+  "adapt": {},
+  "provenance": {
+    "source": "seed"
+  }
+}

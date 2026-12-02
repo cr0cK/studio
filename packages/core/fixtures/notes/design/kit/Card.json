@@ -1,0 +1,66 @@
+{
+  "name": "Card",
+  "description": "A surface that groups related content, optionally titled and pressable as a whole.",
+  "variants": {
+    "kind": [
+      "flat",
+      "raised"
+    ]
+  },
+  "states": [
+    "default",
+    "pressed"
+  ],
+  "slots": {
+    "content": {
+      "accepts": [
+        "Text",
+        "Stack",
+        "Inline",
+        "Entity",
+        "Collection",
+        "Section",
+        "Grid",
+        "Icon",
+        "Button",
+        "IconButton",
+        "ListItem",
+        "Chip",
+        "Status",
+        "Progress",
+        "Switch",
+        "TextField",
+        "Card"
+      ],
+      "required": true,
+      "many": true
+    }
+  },
+  "props": {
+    "title": {
+      "type": "string",
+      "required": false
+    },
+    "onPress": {
+      "type": "action",
+      "required": false
+    }
+  },
+  "tokens": [
+    "color.on-surface",
+    "color.on-surface-raised",
+    "color.surface",
+    "color.surface-raised",
+    "elevation.sm",
+    "radius.md",
+    "space.12",
+    "space.16",
+    "type.heading"
+  ],
+  "interactive": false,
+  "truncate": false,
+  "adapt": {},
+  "provenance": {
+    "source": "seed"
+  }
+}

@@ -1,28 +1,55 @@
 import { execFileSync } from 'node:child_process';
 import {
   closeSync,
-  existsSync,
   fchmodSync,
   lstatSync,
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const TEXT = /\.(json|md|tsx?|css|svg)$/;
 const SKIPPED_DIRS = new Set(['.render', '.export', 'extract', 'node_modules']);
 
-/** The directory holding `design/`: the given one or its nearest parent. */
+function isRealDirectory(path: string): boolean {
+  try {
+    return lstatSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** The top of the git work tree holding `dir`, or undefined outside one. */
+function workTreeTop(dir: string): string | undefined {
+  try {
+    const top = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      cwd: dir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).replace(/\n$/, ''); // git ends the path with one newline; the path itself may end in a space
+    return top === '' ? undefined : top;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The directory holding `design/`: the given one or its nearest parent in the same git work tree,
+ * never one of an enclosing repository.
+ */
 export function findDesignRoot(cwd: string): string | undefined {
   let dir = resolve(cwd);
+  const top = workTreeTop(dir);
   for (;;) {
-    const candidate = join(dir, 'design');
-    if (existsSync(candidate) && statSync(candidate).isDirectory()) return dir;
+    // `lstat`: a link named design is never followed, so a write never leaves the project.
+    if (isRealDirectory(join(dir, 'design'))) return dir;
+    if (top !== undefined && realpathSync(dir) === realpathSync(top)) return undefined;
     const parent = dirname(dir);
     if (parent === dir) return undefined;
     dir = parent;
@@ -31,11 +58,13 @@ export function findDesignRoot(cwd: string): string | undefined {
 
 export function inGitRepository(dir: string): boolean {
   try {
-    execFileSync('git', ['rev-parse', '--is-inside-work-tree'], {
+    const out = execFileSync('git', ['rev-parse', '--is-inside-work-tree'], {
       cwd: dir,
+      encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     });
-    return true;
+    // Inside `.git` the command succeeds and prints `false`.
+    return out.trim() === 'true';
   } catch {
     return false;
   }
@@ -90,4 +119,23 @@ export function writeFileReplacing(path: string, content: string): void {
     rmSync(temp, { force: true });
     throw error;
   }
+}
+
+/** The seed catalog: `packages/core/seed/`, next to `src/` and `dist/` of this package. */
+const SEED_DIR = fileURLToPath(new URL('../../core/seed', import.meta.url));
+
+/** The seed catalog as a map of paths relative to `design/` to contents. */
+export function readSeedFiles(dir: string = SEED_DIR): Record<string, string> {
+  const files: Record<string, string> = {};
+  const walk = (current: string) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) {
+        files[relative(dir, full).split(sep).join('/')] = readFileSync(full, 'utf8');
+      }
+    }
+  };
+  walk(dir);
+  return files;
 }

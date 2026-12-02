@@ -27,7 +27,7 @@ export function headerRefs(model: Model): Finding[] {
       ref(FILES.entities, pointerOf([name, 'hue']), `${entity.hue} is not a color role`);
     }
     for (const [field, def] of Object.entries(entity.fields)) {
-      if (def.ref && !(def.ref in entities)) {
+      if (def.ref && !Object.hasOwn(entities, def.ref)) {
         ref(
           FILES.entities,
           pointerOf([name, 'fields', field, 'ref']),
@@ -171,7 +171,7 @@ export function layoutRefs(model: Model): Finding[] {
       ...nodeFindings(model, listRoots(nodes, `/zones/${escapePointer(zone)}`), {
         file: FILES.layout,
         layout: true,
-        targets: true,
+        targets,
       }),
     );
   }
