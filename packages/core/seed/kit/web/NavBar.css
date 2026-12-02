@@ -1,0 +1,12 @@
+.nav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: var(--space-8);
+  min-height: var(--size-control-md);
+  margin: 0;
+  padding: var(--space-8) var(--space-16);
+  border-top: var(--size-border-thin) solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+}

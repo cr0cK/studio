@@ -1,0 +1,55 @@
+{
+  "name": "Banner",
+  "description": "A message that stays in the flow of the page, with its actions.",
+  "variants": {
+    "kind": [
+      "info",
+      "success",
+      "warning",
+      "danger"
+    ]
+  },
+  "states": [
+    "default"
+  ],
+  "slots": {
+    "actions": {
+      "accepts": [
+        "Button"
+      ],
+      "required": false,
+      "many": true
+    }
+  },
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "icon": {
+      "type": "icon",
+      "required": true
+    }
+  },
+  "tokens": [
+    "color.danger",
+    "color.info",
+    "color.on-danger",
+    "color.on-info",
+    "color.on-success",
+    "color.on-warning",
+    "color.success",
+    "color.warning",
+    "radius.md",
+    "size.icon.md",
+    "space.12",
+    "space.16",
+    "type.body"
+  ],
+  "interactive": false,
+  "truncate": false,
+  "adapt": {},
+  "provenance": {
+    "source": "seed"
+  }
+}

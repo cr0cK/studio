@@ -226,8 +226,8 @@ describe('composition', () => {
   test('when, entity views and component adaptation', () => {
     const empty = composeState(model, list, 2, 'expanded');
     const root = empty.base.find((n) => n.type === '@page');
-    // Only the Collection (drawing nothing) and the Status shown by `when` remain in the list.
-    expect(types(root?.slots.list ?? [])).toEqual(['Collection', 'Status']);
+    // The Collection (drawing nothing), the Status shown by `when`, and the filter row remain.
+    expect(types(root?.slots.list ?? [])).toEqual(['Collection', 'Status', 'Inline']);
     const typical = composeState(model, list, 0, 'expanded').base.find((n) => n.type === '@page');
     expect(types((typical?.slots.list?.[0]?.children ?? []) as never)).toEqual(['ListItem']);
     // Dialog is drawn as a Sheet at compact, on the drawer layer, and stays a Dialog by its written type.

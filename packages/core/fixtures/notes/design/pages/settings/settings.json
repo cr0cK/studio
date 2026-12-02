@@ -1,0 +1,117 @@
+{
+  "id": "settings",
+  "archetype": "settings",
+  "title": "Settings",
+  "route": "/settings",
+  "data": {},
+  "tree": {
+    "groups": [
+      {
+        "type": "Section",
+        "props": {
+          "title": "Notifications"
+        },
+        "children": [
+          {
+            "type": "Switch",
+            "props": {
+              "label": "Reminders",
+              "value": true,
+              "onChange": {
+                "kind": "custom"
+              }
+            }
+          },
+          {
+            "type": "Switch",
+            "props": {
+              "label": "Weekly summary",
+              "value": false,
+              "onChange": {
+                "kind": "custom"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "type": "Section",
+        "props": {
+          "title": "Account"
+        },
+        "children": [
+          {
+            "type": "ListItem",
+            "props": {
+              "title": "Profile",
+              "subtitle": "Name and email",
+              "icon": "user",
+              "onPress": {
+                "kind": "custom"
+              }
+            },
+            "slots": {
+              "trailing": [
+                {
+                  "type": "IconButton",
+                  "props": {
+                    "icon": "chevron-right",
+                    "label": "Open profile",
+                    "onPress": {
+                      "kind": "custom"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "type": "ListItem",
+            "props": {
+              "title": "Sign out",
+              "icon": "lock",
+              "onPress": {
+                "kind": "navigate",
+                "to": "SIGN-IN"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "states": [
+    {
+      "id": "SETTINGS",
+      "label": "Settings",
+      "data": {}
+    },
+    {
+      "id": "SETTINGS-SAVED",
+      "label": "Saved",
+      "data": {},
+      "overlay": {
+        "type": "Toast",
+        "variant": {
+          "kind": "success"
+        },
+        "props": {
+          "label": "Settings saved",
+          "icon": "success"
+        }
+      }
+    }
+  ],
+  "intent": {
+    "summary": "Change how the app behaves.",
+    "patterns": [
+      {
+        "pattern": "switch",
+        "why": "Each setting is on or off and applies at once."
+      }
+    ]
+  },
+  "provenance": {
+    "source": "hand"
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "name": "Dialog",
+  "description": "A question or a short task that blocks the page; at compact it becomes a Sheet.",
+  "variants": {},
+  "states": [
+    "default"
+  ],
+  "slots": {
+    "body": {
+      "accepts": [
+        "Text",
+        "Stack",
+        "Inline",
+        "Section",
+        "Entity",
+        "TextField",
+        "Switch",
+        "Status"
+      ],
+      "required": true,
+      "many": true
+    },
+    "actions": {
+      "accepts": [
+        "Button"
+      ],
+      "required": true,
+      "many": true
+    }
+  },
+  "props": {
+    "title": {
+      "type": "string",
+      "required": true
+    }
+  },
+  "tokens": [
+    "color.on-surface-raised",
+    "color.surface-raised",
+    "elevation.lg",
+    "radius.lg",
+    "size.column.lg",
+    "space.12",
+    "space.16",
+    "space.24",
+    "space.8",
+    "type.heading"
+  ],
+  "interactive": false,
+  "truncate": false,
+  "adapt": {
+    "compact": {
+      "as": "Sheet"
+    }
+  },
+  "layer": "modal",
+  "provenance": {
+    "source": "seed"
+  }
+}

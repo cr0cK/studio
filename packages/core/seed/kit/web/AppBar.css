@@ -1,0 +1,20 @@
+.app-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--size-control-md);
+  margin: 0;
+  padding: var(--space-8) var(--space-16);
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+}
+
+.app-bar__title {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--type-title-font-family);
+  font-size: var(--type-title-font-size);
+  font-weight: var(--type-title-font-weight);
+  line-height: var(--type-title-line-height);
+  letter-spacing: var(--type-title-letter-spacing);
+}

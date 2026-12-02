@@ -13,6 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const TEXT = /\.(json|md|tsx?|css|svg)$/;
 const SKIPPED_DIRS = new Set(['.render', '.export', 'extract', 'node_modules']);
@@ -90,4 +91,23 @@ export function writeFileReplacing(path: string, content: string): void {
     rmSync(temp, { force: true });
     throw error;
   }
+}
+
+/** The seed catalog: `packages/core/seed/`, next to `src/` and `dist/` of this package. */
+const SEED_DIR = fileURLToPath(new URL('../../core/seed', import.meta.url));
+
+/** The seed catalog as a map of paths relative to `design/` to contents. */
+export function readSeedFiles(dir = SEED_DIR): Record<string, string> {
+  const files: Record<string, string> = {};
+  const walk = (current: string) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) {
+        files[relative(dir, full).split(sep).join('/')] = readFileSync(full, 'utf8');
+      }
+    }
+  };
+  walk(dir);
+  return files;
 }

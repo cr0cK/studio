@@ -6,5 +6,11 @@ The design model: zod schemas for every file of `design/`, the token resolver, t
 - `checkModel(files, { pages? })`: the checks that need no rendering, gated by the model's stage.
 - `loadModel(files)`: parses and validates every file; a file that fails is reported once, as a `schema` finding.
 - `renderIA(model)`: the text of `design/IA.md`.
+- `deriveFixtureSets(entity, typical)`, `renderFixtureFile(entity, sets)`: the derived fixture sets of FND §2.4.
+- `initFiles(seed, product)`: the files `studio init` writes, from the seed catalog.
+
+`seed/` is the seed catalog (16 kit components, icons, 5 archetypes, patterns, layers, a layout, placeholder
+tokens) that `studio init` copies into `design/`. Its JSON, SVG and Markdown are written as `studio` writes them,
+so Biome skips them; the demo model carries identical copies, which a test keeps in step.
 
 `fixtures/notes/` is the demo model the tests run on. It is deliberately not formatted by Biome.

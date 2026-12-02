@@ -1,5 +1,29 @@
 {
+  "home": {
+    "source": "seed"
+  },
+  "menu": {
+    "source": "seed"
+  },
+  "back": {
+    "source": "seed"
+  },
+  "close": {
+    "source": "seed"
+  },
+  "chevron-right": {
+    "source": "seed"
+  },
+  "chevron-down": {
+    "source": "seed"
+  },
+  "search": {
+    "source": "seed"
+  },
   "add": {
+    "source": "seed"
+  },
+  "edit": {
     "source": "seed"
   },
   "delete": {
@@ -8,13 +32,49 @@
   "more": {
     "source": "seed"
   },
-  "note": {
+  "share": {
     "source": "seed"
+  },
+  "filter": {
+    "source": "seed"
+  },
+  "refresh": {
+    "source": "seed"
+  },
+  "settings": {
+    "source": "seed"
+  },
+  "check": {
+    "source": "seed"
+  },
+  "copy": {
+    "source": "seed"
+  },
+  "user": {
+    "source": "seed"
+  },
+  "lock": {
+    "source": "seed"
+  },
+  "info": {
+    "source": "seed"
+  },
+  "success": {
+    "source": "seed"
+  },
+  "warning": {
+    "source": "seed"
+  },
+  "error": {
+    "source": "seed"
+  },
+  "notifications": {
+    "source": "seed"
+  },
+  "note": {
+    "source": "hand"
   },
   "folder": {
-    "source": "seed"
-  },
-  "search": {
-    "source": "seed"
+    "source": "hand"
   }
 }

@@ -36,6 +36,38 @@
       {
         "type": "Slot"
       }
+    ],
+    "footer": [
+      {
+        "type": "NavBar",
+        "props": {
+          "label": "Main"
+        },
+        "slots": {
+          "items": [
+            {
+              "type": "IconButton",
+              "props": {
+                "icon": "note",
+                "label": "Notes",
+                "onPress": {
+                  "kind": "custom"
+                }
+              }
+            },
+            {
+              "type": "IconButton",
+              "props": {
+                "icon": "add",
+                "label": "New note",
+                "onPress": {
+                  "kind": "custom"
+                }
+              }
+            }
+          ]
+        }
+      }
     ]
   },
   "navigation": [
@@ -56,6 +88,6 @@
     "expanded": "sidebar"
   },
   "provenance": {
-    "source": "seed"
+    "source": "hand"
   }
 }

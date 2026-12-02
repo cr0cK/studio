@@ -1,0 +1,49 @@
+{
+  "name": "Switch",
+  "description": "A labeled on/off setting.",
+  "variants": {},
+  "states": [
+    "default",
+    "focused",
+    "disabled"
+  ],
+  "slots": {},
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "value": {
+      "type": "boolean",
+      "required": false
+    },
+    "onChange": {
+      "type": "action",
+      "required": false
+    }
+  },
+  "tokens": [
+    "color.border",
+    "color.focus",
+    "color.on-primary",
+    "color.on-surface",
+    "color.on-surface-muted",
+    "color.primary",
+    "color.surface",
+    "radius.lg",
+    "size.border.thin",
+    "size.control.md",
+    "size.focus-ring",
+    "size.icon.md",
+    "space.12",
+    "space.16",
+    "space.4",
+    "type.body"
+  ],
+  "interactive": true,
+  "truncate": false,
+  "adapt": {},
+  "provenance": {
+    "source": "seed"
+  }
+}

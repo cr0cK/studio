@@ -1,9 +1,19 @@
-import { join } from 'node:path';
-import { checkModel, type Finding, hasErrors, loadModel, renderIA } from '@studio/core';
+import { lstatSync, mkdirSync, rmSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
+import {
+  checkModel,
+  type Finding,
+  hasErrors,
+  initFiles,
+  loadModel,
+  renderFixtureFile,
+  renderIA,
+} from '@studio/core';
 import {
   findDesignRoot,
   inGitRepository,
   readDesignFiles,
+  readSeedFiles,
   writeFileReplacing,
 } from './design-dir.js';
 
@@ -84,5 +94,86 @@ export function runIa(args: string[], io: Io): number {
   }
   writeFileReplacing(join(where.root, 'design', 'IA.md'), renderIA(model));
   io.stdout('wrote design/IA.md\n');
+  return EXIT.ok;
+}
+
+/** `studio init`: writes `design/` from the seed catalog, at `stage: ia`. */
+export function runInit(args: string[], io: Io): number {
+  const [arg] = args;
+  if (arg !== undefined) {
+    if (arg === '--extract' || arg.startsWith('--extract=')) {
+      return cannotRun(
+        io,
+        'init --extract arrives with the extraction plan; run studio init alone',
+      );
+    }
+    return cannotRun(
+      io,
+      arg.startsWith('-') ? `unknown option ${arg}` : `unexpected argument ${arg}`,
+    );
+  }
+  const dir = resolve(io.cwd);
+  if (!inGitRepository(dir)) return cannotRun(io, 'not a git repository');
+  const target = join(dir, 'design');
+  const exists = () => cannotRun(io, 'design/ already exists; init never overwrites it');
+  try {
+    lstatSync(target);
+    return exists();
+  } catch {
+    // nothing at design/, not even a dangling link: init goes on
+  }
+  try {
+    mkdirSync(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return exists();
+    throw error;
+  }
+  const files = initFiles(readSeedFiles(), basename(dir) || 'Product');
+  try {
+    for (const path of Object.keys(files).sort()) {
+      const full = join(dir, path);
+      // Everything init writes is inside design/.
+      if (relative(target, full).startsWith('..')) throw new Error(`${path} is outside design/`);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileReplacing(full, files[path] as string);
+    }
+  } catch (error) {
+    rmSync(target, { recursive: true, force: true });
+    throw error;
+  }
+  io.stdout(`wrote design/ (${Object.keys(files).length} files, stage ia)\n`);
+  return EXIT.ok;
+}
+
+/** `studio fixtures`: rewrites the derived fixture sets of every entity (FND §2.4). */
+export function runFixtures(args: string[], io: Io): number {
+  if (args.length > 0) return cannotRun(io, `fixtures takes no argument, got ${args[0]}`);
+  const where = locate(io);
+  if ('error' in where) return cannotRun(io, where.error);
+  const { model, findings, fatal } = loadModel(readDesignFiles(where.root));
+  if (fatal) return cannotRun(io, fatal.message);
+  if (hasErrors(findings) || !model.entities) {
+    for (const f of findings) io.stdout(`${formatFinding(f)}\n`);
+    io.stderr('studio: the model does not load; fix it before deriving fixtures\n');
+    return EXIT.errors;
+  }
+  const writes: { path: string; text: string }[] = [];
+  const problems: string[] = [];
+  for (const [name, entity] of Object.entries(model.entities)) {
+    const data = Object.hasOwn(model.data, name) ? model.data[name] : undefined;
+    if (!data) {
+      problems.push(`design/data/${name}.json is missing: write its typical set first`);
+      continue;
+    }
+    const out = renderFixtureFile(entity, data.sets);
+    if (out.ok) writes.push({ path: data.file, text: out.text });
+    else problems.push(`${data.file} ${out.message}`);
+  }
+  if (problems.length > 0) {
+    for (const problem of problems) io.stderr(`studio: ${problem}\n`);
+    return EXIT.errors;
+  }
+  for (const { path, text } of writes) writeFileReplacing(join(where.root, path), text);
+  io.stdout(`rewrote ${writes.length} fixture file${writes.length === 1 ? '' : 's'}\n`);
   return EXIT.ok;
 }

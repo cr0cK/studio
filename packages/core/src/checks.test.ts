@@ -363,7 +363,7 @@ describe('kit source checks', () => {
   });
   test('kit-import: react and a sibling file are allowed', () => {
     const files = editText(base, tsx, (t) =>
-      withLine(t, "import { fieldLabel } from './field-label';"),
+      withLine(t, "import type { KitProps as Props } from './types';"),
     );
     expect(run(files)).toEqual([]);
   });
@@ -378,9 +378,7 @@ describe('kit source checks', () => {
     }
   });
   test('kit-inline-style: a JSX style attribute, with its line', () => {
-    const files = editText(base, tsx, (t) =>
-      t.replace('<button type="button"', '<button style={{ margin: 0 }} type="button"'),
-    );
+    const files = editText(base, tsx, (t) => t.replace('<button', '<button style={{ margin: 0 }}'));
     at(only(files, 'kit-inline-style'), tsx, { line: lineOf(files[tsx] as string, 'style=') });
   });
   test('kit-literal: colors, lengths, durations, z-index, fallbacks, media, motion', () => {
@@ -504,7 +502,7 @@ describe('page checks', () => {
           j.tree.list.push({ type: 'Nope' });
         }),
         P,
-        '/tree/list/4/type',
+        '/tree/list/5/type',
       ],
       [
         'icon prop',
@@ -520,7 +518,7 @@ describe('page checks', () => {
           j.tree.list.push({ type: 'Icon', props: { name: 'nope' } });
         }),
         P,
-        '/tree/list/4/props/name',
+        '/tree/list/5/props/name',
       ],
       [
         'nav target',
@@ -704,7 +702,7 @@ describe('page checks', () => {
     const files = editJson(base, P, (j) => {
       j.tree.list.push({ type: 'Text', props: { role: 'body', text: 'Groceries' } });
     });
-    at(only(files, 'entity-text', 1), P, { pointer: '/tree/list/4/props/text' });
+    at(only(files, 'entity-text', 1), P, { pointer: '/tree/list/5/props/text' });
     const overlay = editJson(base, P, (j) => {
       j.states[5].overlay.slots.body[0].props.text = 'Sprint review';
     });
@@ -831,7 +829,7 @@ describe('review regressions', () => {
       j.tree.list.push({ type: 'constructor' }, { type: 'toString' });
     });
     const found = only(files, 'unknown-ref');
-    at(found, P, { pointer: '/tree/list/4/type' });
+    at(found, P, { pointer: '/tree/list/5/type' });
   });
 
   test('a Slot nested in a layout zone still stands for the page', () => {

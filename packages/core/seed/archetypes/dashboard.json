@@ -1,0 +1,30 @@
+{
+  "name": "dashboard",
+  "slots": {
+    "summary": {
+      "required": false,
+      "many": true
+    },
+    "sections": {
+      "required": true,
+      "many": true
+    }
+  },
+  "rules": {
+    "primaryAction": "at-most-one"
+  },
+  "adapt": {
+    "compact": {
+      "panes": 1
+    },
+    "medium": {
+      "panes": 1
+    },
+    "expanded": {
+      "panes": 1
+    }
+  },
+  "provenance": {
+    "source": "seed"
+  }
+}

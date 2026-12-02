@@ -2,9 +2,11 @@ import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   cpSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -12,10 +14,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findingSchema } from '@studio/core';
 import { afterEach, describe, expect, test } from 'vitest';
+import { readSeedFiles } from './design-dir.js';
 import { HELP, main } from './index.js';
 
 const FIXTURE = fileURLToPath(new URL('../../core/fixtures/notes/design', import.meta.url));
@@ -28,6 +31,29 @@ function project(git = true): string {
   cpSync(FIXTURE, join(dir, 'design'), { recursive: true });
   if (git) execFileSync('git', ['init', '-q'], { cwd: dir });
   return dir;
+}
+
+/** An empty git repository, in a directory named `name`. */
+function emptyRepo(name = 'acme', git = true): string {
+  const dir = join(mkdtempSync(join(tmpdir(), 'studio-cli-')), name);
+  made.push(dir.slice(0, dir.length - name.length - 1));
+  mkdirSync(dir);
+  if (git) execFileSync('git', ['init', '-q'], { cwd: dir });
+  return dir;
+}
+
+/** Every file under a directory, as a map of relative paths to contents. */
+function tree(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (current: string) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else out[relative(dir, full)] = readFileSync(full, 'utf8');
+    }
+  };
+  walk(dir);
+  return out;
 }
 
 afterEach(() => {
@@ -237,8 +263,238 @@ describe('studio ia', () => {
   });
 });
 
+describe('studio init', () => {
+  test('in an empty git repository writes a model that passes studio check at stage ia', () => {
+    const dir = emptyRepo();
+    const result = run(dir, 'init');
+    expect(result.code).toBe(0);
+    expect(result.out).toMatch(/^wrote design\/ \(\d+ files, stage ia\)\n$/);
+    const studio = JSON.parse(readFileSync(join(dir, 'design/studio.json'), 'utf8'));
+    expect(studio).toEqual({
+      model: 1,
+      product: 'acme',
+      locale: 'en',
+      stage: 'ia',
+      minTarget: 44,
+      viewports: {},
+      copy: { more: 'More' },
+      provenance: { source: 'seed' },
+    });
+    expect(readFileSync(join(dir, 'design/.gitignore'), 'utf8')).toBe('/.render/\n/.export/\n');
+    expect(readFileSync(join(dir, 'design/DESIGN.md'), 'utf8')).toBe(
+      '# acme design\n\n## Intent\n\n## Decisions\n',
+    );
+    const check = run(dir, 'check');
+    expect(check.out).toBe('no findings\n');
+    expect(check.code).toBe(0);
+    expect(JSON.parse(run(dir, 'check', '--json').out)).toEqual([]);
+  });
+
+  test('writes the seed catalog as it is, and nothing outside design/', () => {
+    const dir = emptyRepo();
+    expect(run(dir, 'init').code).toBe(0);
+    expect(readdirSync(dir).sort()).toEqual(['.git', 'design']);
+    const written = tree(join(dir, 'design'));
+    const seed = readSeedFiles();
+    for (const [path, text] of Object.entries(seed)) expect(written[path], path).toBe(text);
+    const own = ['studio.json', '.gitignore', 'DESIGN.md', 'entities.json'];
+    expect(Object.keys(written).sort()).toEqual([...Object.keys(seed), ...own].sort());
+    const kit = Object.keys(written).filter((p) => /^kit\/[A-Z][A-Za-z]*\.json$/.test(p));
+    expect(kit).toHaveLength(16);
+  });
+
+  test('a model at stage ia can move up to the kit stage with the seed kit clean', () => {
+    const dir = emptyRepo();
+    expect(run(dir, 'init').code).toBe(0);
+    edit(dir, 'design/studio.json', (j) => {
+      j.stage = 'kit';
+    });
+    const found = JSON.parse(run(dir, 'check', '--json').out) as { check: string }[];
+    // No page, so no sample page: the only finding of a seed model at that stage.
+    expect(found.map((f) => f.check)).toEqual(['sample']);
+  });
+
+  test('is the same bytes twice, and in two repositories of the same name', () => {
+    const a = emptyRepo();
+    const b = emptyRepo();
+    expect(run(a, 'init').code).toBe(0);
+    expect(run(b, 'init').code).toBe(0);
+    expect(tree(join(a, 'design'))).toEqual(tree(join(b, 'design')));
+  });
+
+  test('refuses an existing design/ and leaves it as it is', () => {
+    const dir = project();
+    const before = tree(join(dir, 'design'));
+    const result = run(dir, 'init');
+    expect(result.code).toBe(2);
+    expect(result.err).toContain('design/ already exists');
+    expect(tree(join(dir, 'design'))).toEqual(before);
+  });
+
+  test('refuses an empty design/, a file or a link named design, and never writes through a link', () => {
+    const empty = emptyRepo();
+    mkdirSync(join(empty, 'design'));
+    expect(run(empty, 'init').code).toBe(2);
+    expect(readdirSync(join(empty, 'design'))).toEqual([]);
+
+    const file = emptyRepo();
+    writeFileSync(join(file, 'design'), 'x');
+    expect(run(file, 'init').code).toBe(2);
+    expect(readFileSync(join(file, 'design'), 'utf8')).toBe('x');
+
+    const link = emptyRepo();
+    const outside = join(link, 'outside');
+    mkdirSync(outside);
+    symlinkSync(outside, join(link, 'design'));
+    expect(run(link, 'init').code).toBe(2);
+    expect(readdirSync(outside)).toEqual([]);
+
+    const dangling = emptyRepo();
+    symlinkSync(join(dangling, 'nowhere'), join(dangling, 'design'));
+    expect(run(dangling, 'init').code).toBe(2);
+    expect(existsSync(join(dangling, 'nowhere'))).toBe(false);
+  });
+
+  test('exits 2 outside a git repository, and writes nothing', () => {
+    const dir = emptyRepo('acme', false);
+    const result = run(dir, 'init');
+    expect(result.code).toBe(2);
+    expect(result.err).toContain('not a git repository');
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  test('exits 2 on --extract, which arrives later, and on any other argument', () => {
+    const dir = emptyRepo();
+    const extract = run(dir, 'init', '--extract', 'src');
+    expect(extract.code).toBe(2);
+    expect(extract.err).toContain('--extract');
+    expect(run(dir, 'init', '--nope').code).toBe(2);
+    expect(run(dir, 'init', 'extra').code).toBe(2);
+    expect(readdirSync(dir)).toEqual(['.git']);
+  });
+
+  test('puts design/ in the working directory, even when a parent has one', () => {
+    const dir = project();
+    const child = join(dir, 'app');
+    mkdirSync(child);
+    expect(run(child, 'init').code).toBe(0);
+    expect(existsSync(join(child, 'design/studio.json'))).toBe(true);
+    expect(JSON.parse(readFileSync(join(child, 'design/studio.json'), 'utf8')).product).toBe('app');
+  });
+});
+
+describe('studio fixtures', () => {
+  const notes = (dir: string) => join(dir, 'design/data/note.json');
+
+  test('rewrites the derived sets byte for byte the same, twice, and touches no other file', () => {
+    const dir = project();
+    const before = tree(join(dir, 'design'));
+    const first = run(dir, 'fixtures');
+    expect(first.code).toBe(0);
+    expect(first.out).toBe('rewrote 2 fixture files\n');
+    const afterOnce = tree(join(dir, 'design'));
+    expect(run(dir, 'fixtures').code).toBe(0);
+    expect(tree(join(dir, 'design'))).toEqual(afterOnce);
+    // The demo model ships its derived sets, so a run changes nothing.
+    expect(afterOnce).toEqual(before);
+  });
+
+  test('rebuilds the derived sets from typical, and the model still checks clean', () => {
+    const dir = project();
+    edit(dir, 'design/data/note.json', (j) => {
+      j.typical[0].title = 'Groceries and more';
+      delete j.many;
+      j.empty = [j.typical[0]];
+    });
+    expect(run(dir, 'fixtures').code).toBe(0);
+    const file = JSON.parse(readFileSync(notes(dir), 'utf8'));
+    expect(Object.keys(file)).toEqual(['typical', 'empty', 'long', 'many', 'sparse', 'i18n']);
+    expect(file.empty).toEqual([]);
+    expect(file.many).toHaveLength(500);
+    expect(file.many[0].title).toBe('Groceries and more');
+    expect(file.i18n[0].title).toBe('Groceries and more àéîõü');
+    const check = run(dir, 'check');
+    expect([check.code, check.out]).toEqual([0, 'no findings\n']);
+  });
+
+  test('keeps a set it does not derive, after the derived ones', () => {
+    const dir = project();
+    edit(dir, 'design/data/folder.json', (j) => {
+      j.mine = [j.typical[0]];
+    });
+    expect(run(dir, 'fixtures').code).toBe(0);
+    const file = JSON.parse(readFileSync(join(dir, 'design/data/folder.json'), 'utf8'));
+    expect(Object.keys(file)).toEqual([
+      'typical',
+      'empty',
+      'long',
+      'many',
+      'sparse',
+      'i18n',
+      'mine',
+    ]);
+    expect(file.mine).toEqual([file.typical[0]]);
+  });
+
+  test('never writes through a symbolic link: a linked data file is not read, so it is refused', () => {
+    const dir = project();
+    const outside = join(dir, 'outside.json');
+    writeFileSync(outside, readFileSync(notes(dir), 'utf8'));
+    rmSync(notes(dir));
+    symlinkSync(outside, notes(dir));
+    const before = readFileSync(outside, 'utf8');
+    const result = run(dir, 'fixtures');
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('design/data/note.json is missing');
+    expect(readFileSync(outside, 'utf8')).toBe(before);
+    expect(lstatSync(notes(dir)).isSymbolicLink()).toBe(true);
+  });
+
+  test('writes nothing when an entity has no typical set or no data file', () => {
+    const noTypical = project();
+    edit(noTypical, 'design/data/folder.json', (j) => {
+      delete j.typical;
+    });
+    edit(noTypical, 'design/data/note.json', (j) => {
+      j.typical[0].title = 'Changed';
+    });
+    const before = readFileSync(notes(noTypical), 'utf8');
+    const a = run(noTypical, 'fixtures');
+    expect(a.code).toBe(1);
+    expect(a.err).toContain('design/data/folder.json has no `typical` set');
+    expect(readFileSync(notes(noTypical), 'utf8')).toBe(before);
+
+    const noFile = project();
+    rmSync(join(noFile, 'design/data/folder.json'));
+    const b = run(noFile, 'fixtures');
+    expect(b.code).toBe(1);
+    expect(b.err).toContain('design/data/folder.json is missing');
+  });
+
+  test('exits 1 when the model does not load, 2 when it cannot run', () => {
+    const dir = project();
+    writeFileSync(join(dir, 'design/entities.json'), '{');
+    expect(run(dir, 'fixtures').code).toBe(1);
+    expect(run(project(false), 'fixtures').code).toBe(2);
+    expect(run(project(), 'fixtures', 'now').code).toBe(2);
+    const noDesign = mkdtempSync(join(tmpdir(), 'studio-cli-'));
+    made.push(noDesign);
+    expect(run(noDesign, 'fixtures').code).toBe(2);
+  });
+
+  test('has nothing to derive in a fresh model', () => {
+    const dir = emptyRepo();
+    expect(run(dir, 'init').code).toBe(0);
+    const result = run(dir, 'fixtures');
+    expect(result.code).toBe(0);
+    expect(result.out).toBe('rewrote 0 fixture files\n');
+  });
+});
+
 test('help lists the commands; an unknown command exits 2', () => {
   expect(HELP).toContain('check');
+  expect(HELP).toContain('init');
+  expect(HELP).toContain('fixtures');
   expect(HELP).toContain('ia');
   expect(run(tmpdir(), 'nope').code).toBe(2);
   expect(run(tmpdir()).code).toBe(0);

@@ -1,0 +1,14 @@
+.menu {
+  position: absolute;
+  top: var(--size-control-md);
+  right: var(--space-16);
+  display: flex;
+  flex-direction: column;
+  min-width: var(--size-column-md);
+  margin: 0;
+  padding: var(--space-8);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface-raised);
+  box-shadow: var(--elevation-md);
+}

@@ -1,0 +1,38 @@
+{
+  "name": "NavBar",
+  "description": "The primary navigation: a few top-level destinations, one IconButton each.",
+  "variants": {},
+  "states": [
+    "default"
+  ],
+  "slots": {
+    "items": {
+      "accepts": [
+        "IconButton"
+      ],
+      "required": true,
+      "many": true
+    }
+  },
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    }
+  },
+  "tokens": [
+    "color.border",
+    "color.on-surface",
+    "color.surface",
+    "size.border.thin",
+    "size.control.md",
+    "space.16",
+    "space.8"
+  ],
+  "interactive": false,
+  "truncate": false,
+  "adapt": {},
+  "provenance": {
+    "source": "seed"
+  }
+}

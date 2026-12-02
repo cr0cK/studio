@@ -1,0 +1,37 @@
+{
+  "name": "Menu",
+  "description": "A short list of actions opened from a control, drawn over the page.",
+  "variants": {},
+  "states": [
+    "default"
+  ],
+  "slots": {
+    "items": {
+      "accepts": [
+        "ListItem",
+        "IconButton",
+        "Button"
+      ],
+      "required": false,
+      "many": true
+    }
+  },
+  "props": {},
+  "tokens": [
+    "color.on-surface-raised",
+    "color.surface-raised",
+    "elevation.md",
+    "radius.md",
+    "size.column.md",
+    "size.control.md",
+    "space.16",
+    "space.8"
+  ],
+  "interactive": false,
+  "truncate": false,
+  "adapt": {},
+  "layer": "popover",
+  "provenance": {
+    "source": "seed"
+  }
+}

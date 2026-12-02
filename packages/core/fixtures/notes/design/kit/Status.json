@@ -1,6 +1,6 @@
 {
   "name": "Status",
-  "description": "A status, always with a label and an icon.",
+  "description": "A short status: its label and icon carry it, the color only reinforces it.",
   "variants": {
     "kind": [
       "info",
@@ -33,14 +33,15 @@
     "color.success",
     "color.warning",
     "radius.sm",
+    "size.icon.md",
     "space.12",
-    "space.8",
+    "space.4",
     "type.label"
   ],
   "interactive": false,
   "truncate": false,
   "adapt": {},
   "provenance": {
-    "source": "hand"
+    "source": "seed"
   }
 }

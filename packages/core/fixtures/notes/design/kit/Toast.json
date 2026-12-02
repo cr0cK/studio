@@ -1,0 +1,57 @@
+{
+  "name": "Toast",
+  "description": "A brief message over the page, with an optional action; it never holds the only copy of important information.",
+  "variants": {
+    "kind": [
+      "info",
+      "success",
+      "warning",
+      "danger"
+    ]
+  },
+  "states": [
+    "default"
+  ],
+  "slots": {
+    "action": {
+      "accepts": [
+        "Button"
+      ],
+      "required": false,
+      "many": false
+    }
+  },
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "icon": {
+      "type": "icon",
+      "required": true
+    }
+  },
+  "tokens": [
+    "color.danger",
+    "color.info",
+    "color.on-danger",
+    "color.on-info",
+    "color.on-success",
+    "color.on-warning",
+    "color.success",
+    "color.warning",
+    "elevation.md",
+    "radius.md",
+    "size.icon.md",
+    "space.12",
+    "space.16",
+    "type.body"
+  ],
+  "interactive": false,
+  "truncate": false,
+  "adapt": {},
+  "layer": "toast",
+  "provenance": {
+    "source": "seed"
+  }
+}

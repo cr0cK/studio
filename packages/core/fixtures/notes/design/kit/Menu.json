@@ -1,6 +1,6 @@
 {
   "name": "Menu",
-  "description": "A menu of actions, drawn over the page.",
+  "description": "A short list of actions opened from a control, drawn over the page.",
   "variants": {},
   "states": [
     "default"
@@ -22,13 +22,16 @@
     "color.surface-raised",
     "elevation.md",
     "radius.md",
+    "size.column.md",
+    "size.control.md",
+    "space.16",
     "space.8"
   ],
   "interactive": false,
   "truncate": false,
   "adapt": {},
+  "layer": "popover",
   "provenance": {
-    "source": "hand"
-  },
-  "layer": "popover"
+    "source": "seed"
+  }
 }
