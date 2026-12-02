@@ -5,6 +5,13 @@ export { runInbox } from './inbox.js';
 export { acquireLock, isStudioProcess, type LockHandle, type LockResult } from './lock.js';
 export { runMcp } from './mcp.js';
 export {
+  readJournalSummary,
+  readSdpState,
+  type SdpOpen,
+  type SdpState,
+  writeSdpState,
+} from './sdp.js';
+export {
   PORT_FIRST,
   PORT_LAST,
   readSession,

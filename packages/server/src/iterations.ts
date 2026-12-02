@@ -1,4 +1,3 @@
-import { closeSync, constants, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Checkpoint, CheckpointAnswer } from './checkpoints.js';
 import { undoCommit } from './history-git.js';
@@ -19,7 +18,9 @@ import {
   resetDesignCommand,
   resetDesignIndex,
 } from './iteration-git.js';
-import { appendLine, openLog, readLines, type Store, type StudioEvent } from './store.js';
+import { isOpenIteration, readIterationJournal, readSdpState } from './sdp.js';
+import { studioDirOf } from './session.js';
+import { appendLine, readLines, type Store, type StudioEvent } from './store.js';
 
 export type IterationState =
   | 'planned'
@@ -81,10 +82,6 @@ export type IterationError = {
 type Failure = { ok: false; error: IterationError };
 export type IterationResult<T> = { ok: true; value: T } | Failure;
 type Decision = { applied: boolean };
-type JournalRecord = Omit<IterationRecord, 'outcome' | 'feature'> & {
-  outcome?: IterationState;
-  feature?: string | null;
-};
 
 type OperationRecord =
   | { type: 'accept'; id: number; revision: number; intent: AcceptIntent }
@@ -104,10 +101,7 @@ export interface IterationOptions {
   onChange?: (event?: StudioEvent) => void;
 }
 
-const openStates = ['planned', 'working', 'ready', 'failed', 'accepting', 'refusing'];
-const states = [...openStates, 'accepted', 'refused', 'abandoned'];
 const canAbandon = ['planned', 'working', 'ready', 'failed'];
-const isOpen = (record: IterationRecord) => openStates.includes(record.outcome);
 const applied: IterationResult<Decision> = { ok: true, value: { applied: true } };
 const ignored: IterationResult<Decision> = { ok: true, value: { applied: false } };
 const success = { ok: true, value: undefined } as const;
@@ -117,21 +111,6 @@ const fail = (code: IterationError['code'], message: string): Failure => ({
 });
 const busy = () => fail('busy', 'an iteration is already open');
 const uncertainIndex = `Accept was interrupted. Run \`${resetDesignCommand}\` if the design index needs updating.`;
-
-function activeFeature(dir: string): string | null {
-  try {
-    const fd = openLog(join(dir, 'state.json'), constants.O_RDONLY);
-    try {
-      const state = JSON.parse(readFileSync(fd, 'utf8'));
-      const active = state?.active;
-      return typeof active === 'string' && active.length > 0 ? active : null;
-    } finally {
-      closeSync(fd);
-    }
-  } catch {
-    return null;
-  }
-}
 
 function interrupted(record: IterationRecord | null): boolean {
   return record?.outcome === 'planned' || record?.outcome === 'working';
@@ -147,7 +126,7 @@ function eventFor(
   transition: number,
 ): PendingEvent | undefined {
   const { id: iteration, outcome, commit } = record;
-  if (!isOpen(record)) {
+  if (!isOpenIteration(record)) {
     return {
       iteration,
       kind: 'iteration',
@@ -235,7 +214,7 @@ export class Iterations {
     private readonly store: Store,
     private readonly options: IterationOptions = {},
   ) {
-    const dir = join(root, 'design', '.studio');
+    const dir = studioDirOf(root);
     this.file = join(dir, 'iterations.jsonl');
     this.operations = join(dir, 'iteration-operations.jsonl');
     const delivered = new Set(
@@ -243,15 +222,8 @@ export class Iterations {
         (event) => `${event.kind}:${event.iteration}:${String(event.payload.transition)}`,
       ),
     );
-    for (const record of readLines<JournalRecord | null>(this.file)) {
-      if (!record || !Number.isSafeInteger(record.id)) continue;
-      const { outcome, feature, ...fields } = record;
-      for (const event of this.remember({
-        ...fields,
-        feature: feature ?? null,
-        // Treat legacy and unknown states as unfinished work, without replaying a terminal event.
-        outcome: outcome && states.includes(outcome) ? outcome : 'planned',
-      })) {
+    for (const record of readIterationJournal(this.file)) {
+      for (const event of this.remember(record)) {
         const key = `${event.iteration}:${event.payload.transition}`;
         // Runs of the earlier engine delivered Retry as a message with the same transition.
         if (
@@ -334,7 +306,7 @@ export class Iterations {
     const revision = (this.revisions.get(record.id) ?? 0) + 1;
     this.revisions.set(record.id, revision);
     this.records.set(record.id, record);
-    this.currentRecord = isOpen(record) ? record : null;
+    this.currentRecord = isOpenIteration(record) ? record : null;
     if (record.checkpoint && record.outcome !== 'accepting') {
       this.checkpoints.set(record.checkpoint.id, { iteration: record.id, card: record.checkpoint });
     }
@@ -373,7 +345,7 @@ export class Iterations {
     // Abandon remains available through startup recovery until a new transition is saved.
     if (!recovery) this.startupRecord = null;
     this.events.push(...this.remember(record));
-    if (!isOpen(record)) {
+    if (!isOpenIteration(record)) {
       this.intents.delete(record.id);
       this.protectedPaths.delete(record.id);
     }
@@ -503,7 +475,7 @@ export class Iterations {
         annotations: [...(input.annotations ?? [])],
         branch: head.value.branch,
         baseline: head.value.head,
-        feature: activeFeature(join(this.root, 'design', '.studio')),
+        feature: readSdpState(studioDirOf(this.root)).active,
         started: this.now(),
         ready: null,
         summary: null,

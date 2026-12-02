@@ -20,6 +20,7 @@ export interface StudioEvent {
     | 'checkpoint'
     | 'ping'
     | 'resume'
+    | 'open'
     | 'iteration'
     | 'references-ready'
     | 'reference';
@@ -86,7 +87,7 @@ export function appendLine(file: string, text: string): void {
   }
 }
 
-export function readLines<T>(file: string): T[] {
+export function readLines<T>(file: string, options?: { repairTail: boolean }): T[] {
   let text: string;
   try {
     const fd = openLog(file, constants.O_RDONLY);
@@ -101,7 +102,7 @@ export function readLines<T>(file: string): T[] {
     throw error;
   }
   // A record cut short by a crash is ended, so the next one starts on its own line.
-  if (text !== '' && !text.endsWith('\n')) appendLine(file, '\n');
+  if (options?.repairTail !== false && text !== '' && !text.endsWith('\n')) appendLine(file, '\n');
   const out: T[] = [];
   for (const line of text.split('\n')) {
     if (line === '') continue;
