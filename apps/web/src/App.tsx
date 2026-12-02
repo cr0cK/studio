@@ -1,10 +1,13 @@
-import { useState } from 'react';
-import type { ModelSnapshot, Snapshot } from './api';
-import { Chat } from './Chat';
+import { useCallback, useState } from 'react';
+import { AnnotateButton } from './AnnotationOverlay';
+import { pinItem } from './annotations';
+import type { Annotation, ModelSnapshot, Snapshot } from './api';
+import { Chat, useAnswers } from './Chat';
 import { Drawing, SIZES, type Size, type Theme } from './Drawing';
 import { useStudio } from './design';
 
 export const TABS = ['Pages', 'Kit', 'Layout'] as const;
+const NO_PINS: readonly Annotation[] = [];
 export type Tab = (typeof TABS)[number];
 
 /** The banners of LIV §1, §3.8 and §4, from what the server and the stream say. */
@@ -126,6 +129,33 @@ export function App() {
   const revision = selected && design ? Math.max(design.all, design.items.get(selected) ?? 0) : 0;
   const agent = snapshot?.agent.state;
   const chatOff = !connected || agent === 'none' || agent === 'ended' || agent === undefined;
+  const answers = useAnswers(chatOff);
+  const [unattached, setUnattached] = useState<ReadonlySet<number>>(new Set());
+  const reportPins = useCallback((resolved: readonly number[], orphaned: readonly number[]) => {
+    setUnattached((current) => {
+      if (resolved.every((id) => !current.has(id)) && orphaned.every((id) => current.has(id))) {
+        return current;
+      }
+      const next = new Set(current);
+      for (const id of resolved) next.delete(id);
+      for (const id of orphaned) next.add(id);
+      return next;
+    });
+  }, []);
+  const pins = snapshot?.annotations ?? NO_PINS;
+  const drawable = new Set([
+    ...states.map(({ id }) => `state:${id}`),
+    ...(tree?.hasLayout ? ['layout'] : []),
+    ...(tree?.kit.map(({ name }) => `kit:${name}`) ?? []),
+    ...(tree?.entities.map(({ name }) => `entity:${name}`) ?? []),
+  ]);
+  const orphaned = pins.filter((pin) => {
+    if (pin.iteration !== null) return false;
+    const item = pinItem(pin);
+    return (
+      unattached.has(pin.id) || (!!tree && errors.length === 0 && !!item && !drawable.has(item))
+    );
+  });
 
   function choose(item: string) {
     setChoice(item);
@@ -223,6 +253,14 @@ export function App() {
               theme={theme}
               revision={revision}
               valid={errors.length === 0}
+              annotations={{
+                enabled: !chatOff && snapshot?.revision != null,
+                revision: snapshot?.revision,
+                pins,
+                asks: snapshot?.annotationAsks,
+                answers,
+                reportPins,
+              }}
               navigate={(id) => {
                 if (!states.some((state) => state.id === id)) return;
                 setTab('Pages');
@@ -230,10 +268,13 @@ export function App() {
               }}
             />
           ) : (
-            model && errors.length === 0 && <p className="empty-drawing">Nothing to draw yet</p>
+            <>
+              <AnnotateButton disabled />
+              {model && errors.length === 0 && <p className="empty-drawing">Nothing to draw yet</p>}
+            </>
           )}
         </section>
-        <Chat items={snapshot?.chat ?? []} disabled={chatOff} />
+        <Chat items={snapshot?.chat ?? []} disabled={chatOff} {...{ answers, orphaned }} />
       </main>
     </div>
   );

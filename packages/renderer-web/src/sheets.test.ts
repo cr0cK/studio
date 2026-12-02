@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { loadModel } from '@studio/core';
 import { expect, test } from 'vitest';
+import { renderDocument } from './document.js';
 import { entityPage, entitySheetModel, kitSheetPage } from './sheets.js';
 
 function fixture(...names: string[]) {
@@ -103,4 +104,31 @@ test('entity sheets bind three typical records and one long record for each view
   });
   expect(missingLong.data.note?.sets.long).toBeUndefined();
   expect(entityPage(model, 'missing')).toBeUndefined();
+});
+
+test('entity sheets mark the records and fixture sets used by annotation pins', () => {
+  const { model } = loadModel(fixture('entities.json', 'data/note.json', 'kit/ListItem.json'));
+  const page = entityPage(model, 'note');
+  if (!page) throw new Error('missing entity sheet');
+  const { html } = renderDocument({
+    model: entitySheetModel(model, 'note'),
+    page,
+    stateIndex: 0,
+    viewport: { id: '375', width: 375, height: 812 },
+    theme: 'light',
+    kit: {},
+    withLayout: false,
+  });
+  const rows = [...html.matchAll(/<div class="studio-entity"[^>]+>/g)].map(([tag]) => tag);
+  expect(rows).toHaveLength(16);
+  for (const [index, record, fixtureSet] of [
+    [4, 'note-1', 'typical'],
+    [5, 'note-2', 'typical'],
+    [7, 'note-1', 'long'],
+  ] as const) {
+    expect(rows[index]).toContain('data-studio-node="@entity:note/');
+    expect(rows[index]).toContain('data-studio-type="Entity"');
+    expect(rows[index]).toContain(`data-studio-record="${record}"`);
+    expect(rows[index]).toContain(`data-studio-fixture="${fixtureSet}"`);
+  }
 });

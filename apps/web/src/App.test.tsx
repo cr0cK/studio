@@ -16,6 +16,9 @@ const snapshot = (over: Partial<Snapshot> = {}): Snapshot => ({
   agent: { state: 'connected', mode: 'channel' },
   delivery: 'ok',
   chat: [],
+  annotations: [],
+  annotationAsks: {},
+  revision: null,
   ...over,
 });
 
@@ -36,6 +39,7 @@ test('banners: reconnecting, no session, ended session, undelivered events, warn
 });
 
 test('the chat shows messages in order, a question with its options, and is disabled with no session', () => {
+  const answers = { pending: new Set<number>(), failed: new Set<number>(), send: () => {} };
   const chat: Snapshot['chat'] = [
     { n: 1, at: '2026-12-02T10:00:00Z', from: 'owner', kind: 'message', text: 'Bigger buttons' },
     { n: 2, at: '2026-12-02T10:00:05Z', from: 'agent', kind: 'reply', text: 'On it.' },
@@ -49,11 +53,13 @@ test('the chat shows messages in order, a question with its options, and is disa
       answer: { text: 'Large', at: '2026-12-02T10:00:09Z' },
     },
   ];
-  const html = renderToString(<Chat items={chat} disabled={false} />);
+  const html = renderToString(
+    <Chat items={chat} disabled={false} answers={answers} orphaned={[]} />,
+  );
   expect(html.indexOf('Bigger buttons')).toBeLessThan(html.indexOf('On it.'));
   expect(html.indexOf('On it.')).toBeLessThan(html.indexOf('Which size?'));
   expect(html).toContain('Large');
   expect(html).toContain('Answered: ');
-  const disabled = renderToString(<Chat items={[]} disabled />);
+  const disabled = renderToString(<Chat items={[]} disabled answers={answers} orphaned={[]} />);
   expect(disabled).toMatch(/<input[^>]*disabled/);
 });

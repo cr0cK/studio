@@ -152,10 +152,16 @@ select {
   font-weight: 600;
 }
 .drawing-viewport {
-  overflow: hidden;
+  position: relative;
   background: Canvas;
   border-radius: 0.35rem;
   box-shadow: 0 0 0 1px #8884;
+}
+.drawing-frame {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
 }
 .drawing-viewport iframe {
   display: block;
@@ -210,6 +216,149 @@ select {
   display: flex;
   gap: 0.25rem;
 }
+.question input,
 .chat form input {
   flex: 1;
+  min-width: 0;
+}
+.annotation-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.45rem 1rem;
+  border-bottom: 1px solid #8884;
+}
+.annotation-toolbar > button[type="button"],
+.annotation-popover button[type],
+.question button[type] {
+  padding: 0.3rem 0.5rem;
+  border: 1px solid #8887;
+  border-radius: 0.35rem;
+  background: Canvas;
+  font-size: 0.8rem;
+}
+.annotation-toolbar button[aria-pressed="true"],
+.question button[aria-pressed="true"] {
+  border-color: #2563eb;
+  background: #2563eb22;
+}
+.annotation-toolbar kbd {
+  padding: 0 0.2rem;
+  border: 1px solid #8886;
+  border-radius: 0.2rem;
+}
+.annotation-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.annotation-outline {
+  position: absolute;
+  box-sizing: border-box;
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+  background: #2563eb14;
+}
+.annotation-outline span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: min(20rem, 45vw);
+  padding: 0.15rem 0.35rem;
+  border-radius: 0.25rem;
+  background: #1d4ed8;
+  color: #fff;
+  font:
+    0.75rem ui-monospace,
+    monospace;
+  overflow-wrap: anywhere;
+}
+.annotation-pin {
+  position: absolute;
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  translate: calc(-100% + 24px) 0;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.pin-number {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  box-sizing: border-box;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #2563eb;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.pin-queued {
+  display: inline-block;
+  margin-inline: 0.2rem;
+  padding: 0.12rem 0.35rem;
+  border-radius: 1rem;
+  border: 1px solid #8a4b00;
+  background: #fff1d6;
+  color: #8a4b00;
+  font-size: 0.7rem;
+}
+.annotation-popover {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 0.65rem;
+  border: 1px solid #8887;
+  border-radius: 0.5rem;
+  background: Canvas;
+  color: CanvasText;
+  box-shadow: 0 5px 16px #0003;
+  font-size: 0.83rem;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+.annotation-popover-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+.annotation-popover button.popover-close {
+  padding: 0 0.35rem;
+}
+.annotation-popover p {
+  margin: 0.4rem 0;
+  white-space: pre-wrap;
+}
+.annotation-popover textarea {
+  display: block;
+  width: 100%;
+  min-height: 4rem;
+  box-sizing: border-box;
+  margin-bottom: 0.4rem;
+  font: inherit;
+  resize: vertical;
+}
+.annotation-popover .annotation-send {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #fff;
+}
+.annotation-popover .annotation-send:disabled {
+  opacity: 0.55;
+}
+.annotation-popover .question + .question {
+  margin-top: 0.65rem;
+}
+.question form {
+  display: flex;
+  gap: 0.25rem;
 }

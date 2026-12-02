@@ -10,6 +10,31 @@ export interface ChatItem {
   answer?: { text: string; at: string };
 }
 
+export type Revision = { head: string | null; dirty: boolean };
+
+export interface AnnotationTarget {
+  page: string | null;
+  state: string | null;
+  layout?: true;
+  node: string;
+  type: string;
+  component?: string;
+  variant?: Record<string, string>;
+  entity?: string;
+  record?: string;
+  fixture?: 'typical' | 'long';
+  width: number;
+  theme: 'light' | 'dark';
+}
+
+export interface Annotation extends AnnotationTarget {
+  id: number;
+  revision: Revision;
+  comment: string;
+  queued: boolean;
+  iteration: number | null;
+}
+
 export interface Snapshot {
   product: string;
   branch: string | null;
@@ -17,6 +42,9 @@ export interface Snapshot {
   agent: { state: 'none' | 'waiting' | 'connected' | 'ended'; mode: 'channel' | 'inbox' };
   delivery: 'ok' | 'failing';
   chat: ChatItem[];
+  annotations: Annotation[];
+  annotationAsks: Record<number, ChatItem[]>;
+  revision: Revision | null;
 }
 
 export interface DesignEvent {

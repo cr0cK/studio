@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnnotateButton, type AnnotationControls, AnnotationOverlay } from './AnnotationOverlay';
+import { annotationKey, type DrawingContext, isLiveDrawing, sizeClassOf } from './annotations';
 import type { ModelSnapshot } from './api';
 
 export const SIZES = [
@@ -25,6 +27,7 @@ interface DrawingProps {
   revision: number;
   valid: boolean;
   navigate: (id: string) => void;
+  annotations: AnnotationControls;
 }
 
 function pathFor(item: string): string {
@@ -34,7 +37,7 @@ function pathFor(item: string): string {
 }
 
 function dimensions(viewport: Viewport) {
-  const frame = viewport.width < 600 ? 72 : 0;
+  const frame = sizeClassOf(viewport.width) === 'compact' ? 72 : 0;
   return { width: viewport.width + frame, height: viewport.height + frame };
 }
 
@@ -49,9 +52,16 @@ export function Drawing({
   revision,
   valid,
   navigate,
+  annotations,
 }: DrawingProps) {
   const region = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+  const [annotating, setAnnotating] = useState(false);
+  const path = pathFor(item);
+  const enabled = annotations.enabled && isLiveDrawing(path);
+  const mode = enabled && annotating;
+  const toggle = useCallback(() => setAnnotating((active) => !active), []);
+  const close = useCallback(() => setAnnotating(false), []);
   const compared = size === 'all' && extra === '';
   const extraSize = viewports[extra];
   const frames = extraSize
@@ -69,29 +79,69 @@ export function Drawing({
     return () => observer.disconnect();
   }, [compared]);
 
+  useEffect(() => {
+    if (!enabled) {
+      setAnnotating(false);
+      return;
+    }
+    return listenForAnnotationKeys(document, toggle, close);
+  }, [enabled, toggle, close]);
+
   const total = frames.reduce((sum, viewport) => sum + dimensions(viewport).width, 0);
   const scale = compared && width > 0 ? Math.min(1, Math.max(1, width - GAP * 2) / total) : 1;
   return (
-    <div className="drawing-region" ref={region}>
-      <div className="drawings" style={{ gap: GAP }}>
-        {frames.map((viewport) => {
-          const url = `${pathFor(item)}?viewport=${encodeURIComponent(viewport.id)}&theme=${theme}`;
-          const { width, height } = dimensions(viewport);
-          return (
-            <div className="drawing" key={url} style={{ width: width * scale }}>
-              {compared && <span className="drawing-label">{viewport.label}</span>}
-              <div className="drawing-viewport" style={{ height: height * scale }}>
+    <>
+      <AnnotateButton active={mode} disabled={!enabled} toggle={toggle} />
+      <div className="drawing-region" ref={region}>
+        <div className="drawings" style={{ gap: GAP }}>
+          {frames.map((viewport) => {
+            const url = `${path}?viewport=${encodeURIComponent(viewport.id)}&theme=${theme}`;
+            const { width, height } = dimensions(viewport);
+            return (
+              <div className="drawing" key={url} style={{ width: width * scale }}>
+                {compared && <span className="drawing-label">{viewport.label}</span>}
                 <Frame
-                  {...{ url, width, height, scale, revision, valid, navigate }}
+                  {...{
+                    url,
+                    width,
+                    height,
+                    scale,
+                    revision,
+                    valid,
+                    navigate,
+                    annotations,
+                    mode,
+                    enabled,
+                    toggle,
+                    close,
+                  }}
+                  {...{ item, theme }}
+                  viewportWidth={viewport.width}
+                  all={compared}
                   title={viewport.label}
                 />
               </div>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
-    </div>
+    </>
   );
+}
+
+export function listenForAnnotationKeys(
+  doc: Pick<Document, 'addEventListener' | 'removeEventListener'>,
+  toggle: () => void,
+  close: () => void,
+  enabled = () => true,
+  other?: (event: KeyboardEvent) => void,
+): () => void {
+  const keydown = (event: KeyboardEvent) => {
+    if (!annotationKey(event, toggle, close, enabled())) other?.(event);
+  };
+  const options = { capture: true };
+  doc.addEventListener('keydown', keydown, options);
+  return () => doc.removeEventListener('keydown', keydown, options);
 }
 
 interface FrameProps {
@@ -103,74 +153,140 @@ interface FrameProps {
   revision: number;
   valid: boolean;
   navigate: (id: string) => void;
+  item: string;
+  theme: Theme;
+  viewportWidth: number;
+  all: boolean;
+  annotations: AnnotationControls;
+  mode: boolean;
+  enabled: boolean;
+  toggle: () => void;
+  close: () => void;
 }
 
-function Frame({ url, width, height, scale, title, revision, valid, navigate }: FrameProps) {
+function Frame({
+  url,
+  width,
+  height,
+  scale,
+  title,
+  revision,
+  valid,
+  navigate,
+  item,
+  theme,
+  viewportWidth,
+  all,
+  annotations,
+  mode,
+  enabled,
+  toggle,
+  close,
+}: FrameProps) {
   const iframe = useRef<HTMLIFrameElement>(null);
-  const attached = useRef(new WeakSet<Document>());
-  const [document, setDocument] = useState<Document>();
+  const frame = useRef<HTMLDivElement>(null);
+  const [loaded, setLoaded] = useState<{ doc: Document }>();
   const drawn = useRef(revision);
-  const navigateTo = useRef(navigate);
-  navigateTo.current = navigate;
+  const [, redraw] = useState(0);
+  const latest = useRef({ navigate, mode, enabled, toggle, close });
+  latest.current = { navigate, mode, enabled, toggle, close };
+  const context = useMemo<DrawingContext>(
+    () => ({ item, theme, width: viewportWidth, all }),
+    [item, theme, viewportWidth, all],
+  );
 
-  function loaded() {
+  function load() {
     const doc = iframe.current?.contentDocument;
-    if (!doc || doc.URL === 'about:blank') return;
-    setDocument(doc);
-    if (attached.current.has(doc)) return;
-    attached.current.add(doc);
+    setLoaded(doc && doc.URL !== 'about:blank' ? { doc } : undefined);
+  }
+
+  useEffect(() => {
+    if (!loaded) return;
+    const { doc } = loaded;
+    const win = doc.defaultView;
+    const live = isLiveDrawing(new URL(doc.URL).pathname);
     const follow = (event: Event) => {
       const element = (event.target as Element | null)?.closest?.('[data-studio-to], a[href]');
       if (!element) return;
       event.preventDefault();
       const state = element.getAttribute('data-studio-to');
-      if (state && event.type !== 'auxclick') navigateTo.current(state);
+      if (state && event.type !== 'auxclick' && !(live && latest.current.mode)) {
+        latest.current.navigate(state);
+      }
     };
     doc.addEventListener('click', follow, true);
     doc.addEventListener('auxclick', follow, true);
-    doc.addEventListener(
-      'keydown',
+    const removeKeys = listenForAnnotationKeys(
+      doc,
+      () => latest.current.toggle(),
+      () => latest.current.close(),
+      () => live && latest.current.enabled && !!doc.querySelector('.studio-screen'),
       (event) => {
         if (event.key === 'Enter') follow(event);
       },
-      true,
     );
-  }
+    function detach() {
+      removeKeys();
+      doc.removeEventListener('click', follow, true);
+      doc.removeEventListener('auxclick', follow, true);
+      win?.removeEventListener('pagehide', unload);
+    }
+    function unload() {
+      detach();
+      setLoaded((current) => (current === loaded ? undefined : current));
+    }
+    win?.addEventListener('pagehide', unload);
+    return detach;
+  }, [loaded]);
 
   useEffect(() => {
-    if (!document || !valid || revision <= drawn.current) return;
+    if (!loaded || !valid || revision <= drawn.current) return;
+    const { doc } = loaded;
     const controller = new AbortController();
     void (async () => {
       try {
         const res = await fetch(url, { signal: controller.signal });
         if (!res.ok) return;
         const next = new DOMParser().parseFromString(await res.text(), 'text/html');
-        if (controller.signal.aborted || iframe.current?.contentDocument !== document) return;
-        const win = document.defaultView;
+        if (controller.signal.aborted || iframe.current?.contentDocument !== doc) return;
+        const win = doc.defaultView;
         const x = win?.scrollX ?? 0;
         const y = win?.scrollY ?? 0;
-        for (const style of document.head.querySelectorAll('style')) style.remove();
-        document.head.append(...next.head.querySelectorAll('style'));
-        document.documentElement.lang = next.documentElement.lang;
-        document.title = next.title;
-        document.body.replaceChildren(...next.body.childNodes);
+        for (const style of doc.head.querySelectorAll('style')) style.remove();
+        doc.head.append(...next.head.querySelectorAll('style'));
+        doc.documentElement.lang = next.documentElement.lang;
+        doc.title = next.title;
+        doc.body.replaceChildren(...next.body.childNodes);
         win?.scrollTo(x, y);
         drawn.current = revision;
+        redraw((n) => n + 1);
       } catch {
         // A failed refresh leaves the previous drawing in place.
       }
     })();
     return () => controller.abort();
-  }, [document, revision, url, valid]);
+  }, [loaded, revision, url, valid]);
 
+  const doc = loaded?.doc;
+  const root =
+    doc && isLiveDrawing(new URL(doc.URL).pathname)
+      ? doc.querySelector('.studio-screen')
+      : undefined;
   return (
-    <iframe
-      ref={iframe}
-      title={`${title} drawing`}
-      sandbox="allow-same-origin"
-      src={url}
-      onLoad={loaded}
-      style={{ width, height, transform: `scale(${scale})` }}
-    />
+    <div className="drawing-viewport" ref={frame} style={{ height: height * scale }}>
+      <div className="drawing-frame">
+        <iframe
+          ref={iframe}
+          title={`${title} drawing`}
+          sandbox="allow-same-origin"
+          src={url}
+          onLoad={load}
+          style={{ width, height, transform: `scale(${scale})` }}
+        />
+      </div>
+      {doc && root && (
+        <AnnotationOverlay controls={annotations} {...{ doc, root, context, mode, scale, frame }} />
+      )}
+    </div>
   );
 }
