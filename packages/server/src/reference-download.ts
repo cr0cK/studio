@@ -165,6 +165,7 @@ async function requestImage(
   signal: AbortSignal,
 ): Promise<DownloadHop> {
   if (url.protocol !== 'https:') throw new DownloadError('not https');
+  if (url.username || url.password) throw new DownloadError('credentials not allowed');
   // URL normalizes an explicit default port to the empty string.
   if (url.port) throw new DownloadError('port not allowed');
 

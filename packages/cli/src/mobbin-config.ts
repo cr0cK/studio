@@ -20,7 +20,7 @@ function mobbin(config: unknown): Record<string, unknown> | undefined {
   return undefined;
 }
 
-/** Claude's local, project and user scopes, in that order. Preserve the selected entry as is. */
+/** Use Claude's local then user scope. Repository MCP files require Claude's project approval. */
 export function readMobbinConfig(
   root: string,
   { home, configDir }: ClaudeConfigPaths,
@@ -34,9 +34,5 @@ export function readMobbinConfig(
     }
   };
   const global = readConfig(join(configDir ?? home, '.claude.json'));
-  return (
-    mobbin(record(global?.projects)?.[root]) ??
-    mobbin(readConfig(join(root, '.mcp.json'))) ??
-    mobbin(global)
-  );
+  return mobbin(record(global?.projects)?.[root]) ?? mobbin(global);
 }

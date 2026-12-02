@@ -192,6 +192,12 @@ export class Store {
     return this.publishedReferences.has(n);
   }
 
+  get maxReferenceNumber(): number {
+    let max = 0;
+    for (const n of this.publishedReferences) max = Math.max(max, n);
+    return max;
+  }
+
   has(id: number): boolean {
     return this.events.some((e) => e.id === id);
   }

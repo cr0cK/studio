@@ -18,16 +18,18 @@ type ReferenceRecord = QueuedReference | { type: 'delivered'; n: number; at: str
 export class ReferenceQueue {
   readonly pending = new Map<number, QueuedReference>();
   private readonly file: string;
-  private lastNumber = 0;
+  private lastNumber: number;
 
-  constructor(dir: string) {
+  constructor(dir: string, lastPublished: number) {
     this.file = join(dir, 'references.jsonl');
+    this.lastNumber = lastPublished;
     for (const record of readLines<ReferenceRecord>(this.file)) {
       if (record.type === 'queued') {
         this.pending.set(record.n, record);
         this.lastNumber = Math.max(this.lastNumber, record.n);
       } else if (record.type === 'delivered') {
         this.pending.delete(record.n);
+        this.lastNumber = Math.max(this.lastNumber, record.n);
       }
     }
   }

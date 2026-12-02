@@ -273,13 +273,26 @@ export class References {
       id = `s${++this.highest}`;
     } while (this.occupied.has(id));
 
+    const dir = join(this.dir, id);
+    try {
+      if (!hasDirectory(this.studioDir))
+        mkdirSync(this.studioDir, { recursive: true, mode: 0o700 });
+      if (!hasDirectory(this.dir)) mkdirSync(this.dir, { mode: 0o700 });
+      // Startup sees this reservation even if the process exits before the downloads start.
+      mkdirSync(dir, { mode: 0o700 });
+    } catch (error) {
+      throw new ApiError('log', `cannot reserve reference set: ${String(error)}`, 500);
+    }
+
     const at = new Date().toISOString();
     this.pending.add(id);
     // One queue per store shares the download limit across overlapping create calls.
     this.work = this.work
-      .then(() => this.save(id, validatedQuery, at, validatedItems))
-      .catch(() => {
-        // A storage failure can leave an interrupted set for startup cleanup.
+      .then(async () => {
+        const ok = await this.save(dir, id, validatedQuery, at, validatedItems).catch(() => 0);
+        if (!this.stop.signal.aborted) {
+          this.options.onReady?.({ set: id, ok, failed: validatedItems.length - ok });
+        }
       })
       .finally(() => {
         this.pending.delete(id);
@@ -288,31 +301,27 @@ export class References {
   }
 
   private async save(
+    dir: string,
     id: string,
     query: string,
     at: string,
     inputs: ReferenceInput[],
-  ): Promise<void> {
-    if (!hasDirectory(this.studioDir)) mkdirSync(this.studioDir, { recursive: true, mode: 0o700 });
-    if (!hasDirectory(this.dir)) mkdirSync(this.dir, { mode: 0o700 });
-    const dir = join(this.dir, id);
-    mkdirSync(dir, { mode: 0o700 });
-
+  ): Promise<number> {
     const signal = this.stop.signal;
-    if (signal.aborted) return;
+    if (signal.aborted) return 0;
     const items = await mapLimit(inputs, this.concurrency, async ({ imageUrl, ...item }, index) => {
       const id = `i${index + 1}`;
+      let bytes: Buffer;
+      let image: string;
       try {
         signal.throwIfAborted();
         if (imageUrl === undefined) return { ...item, id, image: null, error: 'no image' };
         const result = await this.download(imageUrl, { signal });
         signal.throwIfAborted();
         if (!result.ok) return { ...item, id, image: null, error: result.error };
-        if (result.bytes.length > MAX_IMAGE_BYTES) throw new Error('too large');
-        const image = `${id}.${extension[imageType(result.bytes)]}`;
-        this.assertSetDirectory(dir);
-        writeNewFile(join(dir, image), result.bytes);
-        return { ...item, id, image, error: null };
+        bytes = result.bytes;
+        if (bytes.length > MAX_IMAGE_BYTES) throw new Error('too large');
+        image = `${id}.${extension[imageType(bytes)]}`;
       } catch (error) {
         return {
           ...item,
@@ -321,16 +330,23 @@ export class References {
           error: error instanceof Error ? error.message : String(error),
         };
       }
+      try {
+        this.assertSetDirectory(dir);
+        writeNewFile(join(dir, image), bytes);
+        return { ...item, id, image, error: null };
+      } catch {
+        // Let the other downloads settle before reporting a failed set.
+        return undefined;
+      }
     });
-    if (signal.aborted) return;
+    if (signal.aborted || !items.every((item) => item !== undefined)) return 0;
     this.assertSetDirectory(dir);
     const set = { id, query, at, items };
     const temp = join(dir, 'set.json.tmp');
     writeNewFile(temp, `${JSON.stringify(set)}\n`);
     renameSync(temp, join(dir, 'set.json'));
     this.sets.set(id, set);
-    const ok = items.filter((item) => item.image !== null).length;
-    this.options.onReady?.({ set: id, ok, failed: items.length - ok });
+    return items.filter((item) => item.image !== null).length;
   }
 
   private assertSetDirectory(dir: string): void {

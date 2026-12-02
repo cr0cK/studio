@@ -100,6 +100,7 @@ through the MCP server `studio` (tools `mcp__studio__*`), not in this terminal.
 Search Mobbin when choosing archetypes for IA and whenever the owner asks for references. Use
 `mcp__mobbin__search_screens`, `mcp__mobbin__search_flows` or `mcp__mobbin__search_sections`.
 Describe the kind of screen, flow or section in plain words. Omit the product name and owner data.
+Studio loads Mobbin from Claude Code's local or user configuration, in that order.
 If the session has no Mobbin tools or a search fails, `reply` once with the reason (such as expired
 authentication) and continue without references.
 

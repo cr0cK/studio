@@ -53,9 +53,10 @@ const SELECTION = {
 const MISSING = {
   error: { code: 'unknown-reference', message: 'This reference no longer exists' },
 };
+const IMAGE_WIDTH = 240;
 
 function png(color: readonly number[]) {
-  const image = new PNG({ width: 12, height: 15 });
+  const image = new PNG({ width: IMAGE_WIDTH, height: 300 });
   image.data.fill(Buffer.from(color));
   return PNG.sync.write(image);
 }
@@ -223,7 +224,7 @@ async function expectImage(image: ReturnType<Page['locator']>) {
   await image.waitFor();
   await expect
     .poll(() => image.evaluate((img) => img instanceof HTMLImageElement && img.naturalWidth))
-    .toBe(12);
+    .toBe(IMAGE_WIDTH);
 }
 
 async function screenshot(page: Page, name: string) {
@@ -317,6 +318,7 @@ test('Start from this one delivers the selected reference and comment, then retu
   await agent.references();
   await withPage(url, async (page) => {
     await page.goto(url);
+    await chooseOverview(page);
     await showReferences(page);
     const dialog = await openItem(page);
     await expectImage(dialog.locator('img'));
@@ -325,6 +327,7 @@ test('Start from this one delivers the selected reference and comment, then retu
     expect(await source.getAttribute('href')).toBe(ITEM.sourceUrl);
     const comment = 'Keep the notebook navigation in view';
     await dialog.getByRole('textbox', { name: 'Comment (optional)' }).fill(comment);
+    await screenshot(page, 'dialog.png');
     await chooseItem(dialog);
     expect(await agent.next('reference')).toStrictEqual({ ...SELECTION, comment });
     expect(readFileSync(join(root, IMAGE))).toEqual(images.get(ITEM.imageUrl));
@@ -392,6 +395,7 @@ test('choosing a reference while working queues it until the owner accepts the i
       .getByRole('button', { name: `${ITEM.title}, ${ITEM.app}`, exact: true })
       .getByText('Queued', { exact: true });
     await queued.waitFor();
+    await screenshot(page, 'queued.png');
     await agent.call('ready', { iteration, summary: 'Rename the notes section' });
     await card.getByText('ready', { exact: true }).waitFor();
     await card.getByRole('button', { name: 'Accept', exact: true }).click();
@@ -445,6 +449,7 @@ test('a missing item delivers no event, and a 404 closes the dialog and reloads 
       ),
     ).toBe('reference-s1');
     await referenceSet(page, QUERY).waitFor();
+    await screenshot(page, 'gone.png');
   });
 });
 

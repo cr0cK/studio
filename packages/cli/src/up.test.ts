@@ -126,17 +126,10 @@ describe('Claude Mobbin config', () => {
   const user = { type: 'sse', url: 'https://user.example' };
 
   test.each([
-    { scope: 'local', local, projectEntry, user, selected: local },
-    { scope: 'project', local: undefined, projectEntry, user, selected: projectEntry },
-    { scope: 'user', local: undefined, projectEntry: undefined, user, selected: user },
-    {
-      scope: 'none',
-      local: undefined,
-      projectEntry: undefined,
-      user: undefined,
-      selected: undefined,
-    },
-  ])('selects $scope in local, project, user order', ({ local, projectEntry, user, selected }) => {
+    { scope: 'local', local, user, selected: local },
+    { scope: 'user', local: undefined, user, selected: user },
+    { scope: 'none', local: undefined, user: undefined, selected: undefined },
+  ])('selects $scope while ignoring the repository .mcp.json', ({ local, user, selected }) => {
     const files = {
       [globalPath]: {
         projects: { [root]: { mcpServers: { mobbin: local } } },
@@ -146,7 +139,7 @@ describe('Claude Mobbin config', () => {
     };
     const readFile = vi.fn((path: string) => JSON.stringify(files[path]));
     expect(readMobbinConfig(root, { home }, readFile)).toEqual(selected);
-    if (local) expect(readFile.mock.calls).toEqual([[globalPath]]);
+    expect(readFile.mock.calls).toEqual([[globalPath]]);
   });
 
   test.each([
@@ -169,19 +162,11 @@ describe('Claude Mobbin config', () => {
   });
 
   test('ignores unreadable config and invalid JSON', () => {
-    const readFile = (path: string) => {
-      if (path === globalPath)
-        throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
-      return '{ invalid';
+    const readFile = () => {
+      throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
     };
     expect(readMobbinConfig(root, { home }, readFile)).toBeUndefined();
-    expect(
-      readMobbinConfig(root, { home }, (path) =>
-        path === globalPath
-          ? readFile(path)
-          : JSON.stringify({ mcpServers: { mobbin: projectEntry } }),
-      ),
-    ).toEqual(projectEntry);
+    expect(readMobbinConfig(root, { home }, () => '{ invalid')).toBeUndefined();
   });
 });
 
@@ -426,7 +411,12 @@ describe('studio up: the art director session (LIV §1)', () => {
         expect(statSync(mcpPath).mode & 0o777).toBe(0o600);
         expect(JSON.parse(readFileSync(join(studioDir(root), 'settings.json'), 'utf8'))).toEqual({
           permissions: {
-            allow: [...STUDIO_PERMISSIONS.allow, 'mcp__mobbin__*'],
+            allow: [
+              ...STUDIO_PERMISSIONS.allow,
+              'mcp__mobbin__search_screens',
+              'mcp__mobbin__search_flows',
+              'mcp__mobbin__search_sections',
+            ],
             deny: STUDIO_PERMISSIONS.deny,
           },
         });

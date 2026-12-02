@@ -409,7 +409,7 @@ test('checkpoint selections deliver in order and leave the unanswered card in wo
   ]);
 });
 
-test('surfaces a checkpoint review error and leaves the reference queued', async () => {
+test('accepts a queued reference when checkpoint revision fails review', async () => {
   const { root, studio } = await fixture();
   const { page, worker, state } = api(studio);
   const selection = await createReference(studio);
@@ -422,8 +422,8 @@ test('surfaces a checkpoint review error and leaves the reference queued', async
   });
   git(root, 'switch', '-qc', 'moved');
   const response = await postJson(studio.port, '/api/reference', owner(studio), selection);
-  expect(response.status).toBe(409);
-  expect(JSON.parse(response.body).error.code).toBe('changed-since-review');
+  expect(response.status).toBe(200);
+  expect(JSON.parse(response.body)).toEqual({ id: 1, queued: true });
   expect(referenceLog(root)).toMatchObject([{ ...selection, type: 'queued', n: 1 }]);
   expect((await state()).references[0]?.items[0]?.queued).toBe(true);
   expect(studio.bridge.store.events).toMatchObject([
@@ -435,6 +435,33 @@ test('surfaces a checkpoint review error and leaves the reference queued', async
     kind: 'reference',
     payload: selection,
   });
+  expect(studio.bridge.store.events.filter((event) => event.kind === 'reference')).toHaveLength(1);
+});
+
+test('accepts a queued reference when another answer revised the checkpoint first', async () => {
+  const { root, studio } = await fixture();
+  const { worker, state } = api(studio);
+  const selection = await createReference(studio);
+  const { iteration } = await worker('plan', plan);
+  writeFileSync(join(root, 'design/IA.md'), '# Information architecture');
+  const { id } = await worker('checkpoint', {
+    iteration,
+    step: 'IA',
+    artifacts: [{ label: 'IA', path: 'design/IA.md' }],
+  });
+  const answer = studio.bridge.checkpointAnswer({
+    checkpoint: id,
+    action: 'refuse',
+    comment: 'Revise the navigation',
+  });
+  const reference = studio.bridge.reference(selection);
+  expect(await answer).toEqual({ applied: true });
+  expect(await reference).toEqual({ id: 1, queued: true });
+  expect((await state()).references[0]?.items[0]?.queued).toBe(true);
+  expect(studio.bridge.store.events.map((event) => event.kind)).toEqual([
+    'references-ready',
+    'checkpoint',
+  ]);
 });
 
 test('replays queued references after restart, protects old sets, and keeps missing items deliverable', async () => {

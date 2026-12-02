@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { Snapshot } from './bridge.js';
@@ -104,23 +104,35 @@ describe('reference delivery (MCP §1.2)', () => {
     }
   });
 
-  test('updates the page even if the event log cannot be written', async () => {
+  test('shows a readiness warning on an event log failure and clears it after delivery resumes', async () => {
     const root = repo();
     const studio = await start(root);
-    mkdirSync(join(root, 'design', '.studio', 'events.jsonl'));
+    const journal = join(root, 'design', '.studio', 'events.jsonl');
+    mkdirSync(journal);
     const page = await sse(studio.port, '/api/stream', owner(studio));
+    const create = (query: string) =>
+      postJson(studio.port, '/agent/references', agent(studio), { query, items: [item] });
+    const warning = expect.stringContaining('Cannot deliver references-ready:');
     try {
       await page.wait((m) => m.event === 'snapshot');
-      const response = await postJson(studio.port, '/agent/references', agent(studio), {
-        query: 'search',
-        items: [item],
-      });
+      const response = await create('search');
       expect(response.status).toBe(200);
       expect(JSON.parse(response.body)).toEqual({ set: 's1' });
-      await page.wait(
+      const failed = await page.wait(
         (m) => m.event === 'snapshot' && (m.data as Snapshot).references[0]?.id === 's1',
       );
+      expect((failed.data as Snapshot).warnings).toContainEqual(warning);
       expect(studio.bridge.store.events).toEqual([]);
+
+      rmdirSync(journal);
+      expect((await create('filters')).status).toBe(200);
+      const recovered = await page.wait(
+        (m) => m.event === 'snapshot' && (m.data as Snapshot).references[0]?.id === 's2',
+      );
+      expect((recovered.data as Snapshot).warnings).not.toContainEqual(warning);
+      expect(studio.bridge.store.events).toMatchObject([
+        { kind: 'references-ready', payload: { set: 's2' } },
+      ]);
     } finally {
       page.close();
     }
@@ -264,6 +276,27 @@ describe('reference selection (MCP §1.3)', () => {
       { type: 'queued', n: 1 },
       { type: 'delivered', n: 1 },
     ]);
+  });
+
+  test('continues numbering references from the event log after losing the queue file', async () => {
+    const root = iterationRepo();
+    const studio = await start(root);
+    await postJson(studio.port, '/agent/references', agent(studio), {
+      query: 'search',
+      items: [item],
+    });
+    await vi.waitFor(() => expect(studio.bridge.store.events).toHaveLength(1));
+    const select = (current: typeof studio, comment: string) =>
+      postJson(current.port, '/api/reference', owner(current), { set: 's1', item: 'i1', comment });
+    expect(JSON.parse((await select(studio, 'before')).body)).toEqual({ id: 1 });
+    await studio.close();
+    unlinkSync(join(root, 'design', '.studio', 'references.jsonl'));
+
+    const restarted = await start(root);
+    expect(JSON.parse((await select(restarted, 'after')).body)).toEqual({ id: 2 });
+    expect(
+      restarted.bridge.store.events.filter((event) => event.kind === 'reference'),
+    ).toMatchObject([{ payload: { comment: 'before' } }, { payload: { comment: 'after' } }]);
   });
 });
 

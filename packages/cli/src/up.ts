@@ -136,7 +136,13 @@ function writeAgentConfig(root: string, studioDir: string, paths: ClaudeConfigPa
         'Grep',
         'Edit(design/**)',
         'Write(design/**)',
-        ...(mobbin ? ['mcp__mobbin__*'] : []),
+        ...(mobbin
+          ? [
+              'mcp__mobbin__search_screens',
+              'mcp__mobbin__search_flows',
+              'mcp__mobbin__search_sections',
+            ]
+          : []),
       ],
       deny: [
         'Edit(design/.studio/**)',

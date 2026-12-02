@@ -133,6 +133,7 @@ test('returns immediately and publishes once all items settle', async () => {
   const refs = open({ download, onReady });
   const metadata = join(referencesDir, 's1', 'set.json');
   expect(refs.create('search', [withImage, input])).toEqual({ id: 's1' });
+  expect(readdirSync(referencesDir)).toEqual(['s1']);
   expect(download).not.toHaveBeenCalled();
   try {
     await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
@@ -147,6 +148,20 @@ test('returns immediately and publishes once all items settle', async () => {
   expect(readdirSync(join(referencesDir, 's1')).sort()).toEqual(['i1.png', 'set.json']);
   expect(JSON.parse(readFileSync(metadata, 'utf8'))).toEqual(refs.get('s1'));
   expect(onReady).toHaveBeenCalledOnce();
+});
+
+test('preserves a reserved id across restart before background work starts', async () => {
+  const download = vi.fn<typeof downloadImage>();
+  const refs = open({ download });
+  expect(refs.create('search', [withImage])).toEqual({ id: 's1' });
+  await refs.close();
+  expect(download).not.toHaveBeenCalled();
+  expect(readdirSync(join(referencesDir, 's1'))).toEqual([]);
+
+  const restarted = open();
+  expect(restarted.list()).toEqual([]);
+  expect(existsSync(join(referencesDir, 's1'))).toBe(false);
+  expect(restarted.create('search', [input])).toEqual({ id: 's2' });
 });
 
 test('publishes when every image failed, including non-HTTPS images and thrown errors', async () => {
@@ -279,10 +294,25 @@ test('never writes through a set directory replaced by a symlink during a downlo
     },
   });
   refs.create('search', [withImage]);
-  await vi.waitFor(() => expect(lstatSync(join(referencesDir, 's1')).isSymbolicLink()).toBe(true));
+  await vi.waitFor(() => expect(onReady.mock.calls).toEqual([[{ set: 's1', ok: 0, failed: 1 }]]));
+  await refs.close();
+  expect(lstatSync(join(referencesDir, 's1')).isSymbolicLink()).toBe(true);
   expect(refs.list()).toEqual([]);
-  expect(onReady).not.toHaveBeenCalled();
+  expect(onReady).toHaveBeenCalledOnce();
   expect(readdirSync(outside)).toEqual([]);
+});
+
+test('an image write failure reports the whole set failed without publishing it', async () => {
+  const onReady = vi.fn();
+  const refs = open({ onReady, download: async () => success });
+  refs.create('search', [withImage, withImage]);
+  const dir = join(referencesDir, 's1');
+  mkdirSync(join(dir, 'i1.png'));
+  await vi.waitFor(() => expect(onReady.mock.calls).toEqual([[{ set: 's1', ok: 0, failed: 2 }]]));
+  await refs.close();
+  expect(onReady).toHaveBeenCalledOnce();
+  expect(existsSync(join(dir, 'set.json'))).toBe(false);
+  expect(refs.list()).toEqual([]);
 });
 
 test('never writes through a symlink at the metadata staging path', async () => {
@@ -295,9 +325,12 @@ test('never writes through a symlink at the metadata staging path', async () => 
   });
   const refs = open({ download, onReady });
   refs.create('search', [withImage]);
-  await vi.waitFor(() => expect(existsSync(join(referencesDir, 's1', 'i1.png'))).toBe(true));
+  await vi.waitFor(() => expect(onReady.mock.calls).toEqual([[{ set: 's1', ok: 0, failed: 1 }]]));
+  await refs.close();
+  expect(existsSync(join(referencesDir, 's1', 'i1.png'))).toBe(true);
   expect(existsSync(join(referencesDir, 's1', 'set.json'))).toBe(false);
-  expect(onReady).not.toHaveBeenCalled();
+  expect(onReady).toHaveBeenCalledOnce();
+  expect(refs.list()).toEqual([]);
   expect(readFileSync(outside, 'utf8')).toBe('keep me');
 });
 

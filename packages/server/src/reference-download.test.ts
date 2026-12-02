@@ -5,7 +5,7 @@ import { createServer, type Server } from 'node:https';
 import { type AddressInfo, isIP } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { connect as tlsConnect } from 'node:tls';
+import tls, { type ConnectionOptions, connect as tlsConnect } from 'node:tls';
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   type DownloadOptions,
@@ -146,7 +146,11 @@ describe('downloadImage', () => {
   let port: number;
   let ca: Buffer;
   let bytesSent: number;
-  const requests: { path: string; acceptEncoding: string | undefined }[] = [];
+  const requests: {
+    path: string;
+    acceptEncoding: string | undefined;
+    connection: string | undefined;
+  }[] = [];
   const closed = new Set<string>();
   const connections: {
     host: string;
@@ -196,7 +200,11 @@ describe('downloadImage', () => {
     ca = credentials.cert;
     server = createServer(credentials, (request, response) => {
       const { pathname: path, searchParams } = new URL(request.url ?? '/', origin);
-      requests.push({ path, acceptEncoding: request.headers['accept-encoding'] });
+      requests.push({
+        path,
+        acceptEncoding: request.headers['accept-encoding'],
+        connection: request.headers.connection,
+      });
       request.socket.once('close', () => closed.add(path));
 
       switch (path) {
@@ -282,11 +290,53 @@ describe('downloadImage', () => {
         single: public4,
       },
     ]);
-    expect(requests).toEqual([{ path: '/png', acceptEncoding: 'identity' }]);
+    expect(requests).toMatchObject([{ path: '/png', acceptEncoding: 'identity' }]);
+  });
+
+  test('the default HTTPS transport pins lookup, verifies the original host and opens fresh sockets', async () => {
+    const connectLocally = tls.connect;
+    const calls: ConnectionOptions[] = [];
+    const spy = vi
+      .spyOn(tls, 'connect')
+      .mockImplementation((options: ConnectionOptions | number) => {
+        if (typeof options === 'number') throw new Error('expected HTTPS agent TLS options');
+        calls.push(options);
+        return connectLocally({ ...options, host: '127.0.0.1', port });
+      });
+    try {
+      for (const path of ['/png', '/jpeg']) {
+        expect(await downloadImage(origin + path, { resolve, ca })).toMatchObject({ ok: true });
+      }
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(resolve.mock.calls).toEqual([['images.test'], ['images.test']]);
+      expect(requests.map(({ connection }) => connection)).toEqual(['close', 'close']);
+      for (const { lookup, servername } of calls) {
+        expect(servername).toBe('images.test');
+        expect(lookup).toBeTypeOf('function');
+        // The resolver fixture returns a private address for this name. The TLS lookup
+        // must always return the addresses already checked for images.test.
+        const all = vi.fn();
+        const single = vi.fn();
+        lookup?.('private.test', { all: true }, all);
+        lookup?.('private.test', {}, single);
+        expect(all.mock.calls).toEqual([[null, [public4, public6]]]);
+        expect(single.mock.calls).toEqual([[null, public4.address, public4.family]]);
+      }
+      expect(resolve).toHaveBeenCalledTimes(2);
+      expect(await downloadImage('https://wrong-cert.test/png', { resolve, ca })).toEqual({
+        ok: false,
+        error: 'TLS certificate does not match host',
+      });
+      expect(requests).toHaveLength(2);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test.each([
     ['http://images.test/png', 'not https'],
+    ['https://owner@images.test/png', 'credentials not allowed'],
+    ['https://:password@images.test/png', 'credentials not allowed'],
     ['https://images.test:444/png', 'port not allowed'],
     ['https://127.0.0.1/png', 'address not allowed: 127.0.0.1'],
     ['https://[::ffff:127.0.0.1]/png', 'address not allowed: ::ffff:7f00:1'],
@@ -327,6 +377,8 @@ describe('downloadImage', () => {
 
   test.each([
     ['http://images.test/png', 'not https'],
+    ['https://owner@cdn.test/png', 'credentials not allowed'],
+    ['https://:password@cdn.test/png', 'credentials not allowed'],
     ['https://images.test:444/png', 'port not allowed'],
     ['file:///image.png', 'not https'],
     ['https://127.0.0.1/png', 'address not allowed: 127.0.0.1'],

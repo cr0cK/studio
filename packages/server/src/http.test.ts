@@ -320,6 +320,29 @@ describe('reference routes (MCP §1.2–1.3)', () => {
     }
   });
 
+  test.each(['references', 'references/s1'])(
+    'fails to reserve a set when %s is a file',
+    async (path) => {
+      const root = repo();
+      const download = vi.fn();
+      const studio = await start(root, { referenceDownload: download });
+      const dir = join(root, 'design', '.studio');
+      if (path === 'references/s1') mkdirSync(join(dir, 'references'));
+      writeFileSync(join(dir, path), 'keep me');
+      const response = await postJson(studio.port, '/agent/references', agent(studio), {
+        query: 'search',
+        items: [{ ...item, imageUrl: 'https://images.test/search.png' }],
+      });
+      expect(response.status).toBe(500);
+      expect(JSON.parse(response.body)).toEqual({
+        error: { code: 'log', message: expect.stringContaining('cannot reserve reference set') },
+      });
+      expect(download).not.toHaveBeenCalled();
+      expect(studio.bridge.store.events).toEqual([]);
+      expect(readFileSync(join(dir, path), 'utf8')).toBe('keep me');
+    },
+  );
+
   test('only the owner can select an existing reference with a valid comment', async () => {
     const root = repo();
     const studio = await start(root);

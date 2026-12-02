@@ -115,6 +115,7 @@ export class Bridge {
   private readonly referenceSets: References;
   private readonly publishedPins = new Set<number>();
   private ownerQueueError: string | undefined;
+  private referencesReadyError: string | undefined;
   private referenceRevision:
     | { id: number; queued: QueuedReference[]; task: Promise<void> }
     | undefined;
@@ -135,15 +136,16 @@ export class Bridge {
     for (const e of store.pending()) if (e.kind === 'ping') store.ack(e.id);
     const studioDir = studioDirOf(options.root);
     this.annotations = new Annotations(studioDir);
-    this.referenceQueue = new ReferenceQueue(studioDir);
+    this.referenceQueue = new ReferenceQueue(studioDir, store.maxReferenceNumber);
     this.referenceSets = new References(studioDir, {
       ...(options.referenceDownload && { download: options.referenceDownload }),
       protectedSets: () => new Set([...this.referenceQueue.pending.values()].map(({ set }) => set)),
       onReady: (ready) => {
         try {
           this.deliver(store.addEvent('references-ready', ready));
-        } catch {
-          // Keep the published set visible if the event log cannot be written.
+          this.referencesReadyError = undefined;
+        } catch (error) {
+          this.referencesReadyError = `Cannot deliver references-ready: ${String(error)}`;
         }
         this.changed();
       },
@@ -406,7 +408,7 @@ export class Bridge {
     return { id: pin.id };
   }
 
-  async reference(body: Record<string, unknown>): Promise<{ id: number }> {
+  async reference(body: Record<string, unknown>): Promise<{ id: number; queued?: true }> {
     this.requireAgent();
     fields(body, ['set', 'item', 'comment']);
     const { set, item } = body;
@@ -443,12 +445,12 @@ export class Bridge {
         revision.queued.push(record);
       } else {
         const queued = [record];
-        // Posts for the same card share a revision. On failure, return the decision error
-        // and leave all of them in the queue for the normal end-of-iteration flush.
+        // Posts for the same card share a revision. If it does not apply, the normal
+        // end-of-iteration flush will deliver the selections already saved in the queue.
         const task = this.iterations
           .reviseCheckpoint(current.id)
           .then((result) => {
-            if (value(result).applied) this.flushOwnerEvents(queued);
+            if (result.ok && result.value.applied) this.flushOwnerEvents(queued);
           })
           .finally(() => {
             if (this.referenceRevision?.task === task) this.referenceRevision = undefined;
@@ -456,6 +458,7 @@ export class Bridge {
         revision = this.referenceRevision = { id, queued, task };
       }
       await revision.task;
+      if (!this.store.hasReferenceEvent(record.n)) return { id: record.n, queued: true };
     } else {
       this.flushOwnerEvents();
     }
@@ -694,6 +697,7 @@ export class Bridge {
     if (!changes.ok) warnings.push(changes.error.message);
     if (this.iterations.warning) warnings.push(this.iterations.warning);
     if (this.ownerQueueError) warnings.push(this.ownerQueueError);
+    if (this.referencesReadyError) warnings.push(this.referencesReadyError);
     const checked = this.iterations.current;
     const baseline =
       checked &&
