@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { type IterationOptions, type IterationResult, Iterations } from './iterations.js';
@@ -417,6 +426,32 @@ test.each([
     { id, feature, outcome: 'working' },
   ]);
 });
+
+test.for(['symlink', 'FIFO', 'directory'])(
+  'plans with no active feature when state.json is a %s',
+  async (kind, { skip }) => {
+    const root = iterationRepo();
+    const { iterations } = open(root);
+    const state = join(data(root), 'state.json');
+    if (kind === 'symlink') {
+      const target = join(data(root), 'actual-state.json');
+      writeFileSync(target, '{"active":"orders"}');
+      symlinkSync(target, state);
+    } else if (kind === 'FIFO') {
+      try {
+        execFileSync('mkfifo', [state], { stdio: 'ignore' });
+      } catch {
+        skip('mkfifo could not create the FIFO');
+        return;
+      }
+    } else {
+      mkdirSync(state);
+    }
+
+    const id = value(await iterations.plan({ request: 'Change the design' }));
+    expect(iterations.current).toMatchObject({ id, feature: null });
+  },
+);
 
 test.each(['planned', 'working', undefined, 'unknown'])(
   'restores %s as interrupted and allows Abandon',

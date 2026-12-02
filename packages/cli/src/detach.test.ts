@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -321,23 +322,32 @@ test.each(['--no-agent', '--inbox', '--open'])(
   },
 );
 
-test('detach reports a startup failure with the last 20 log lines', async () => {
-  const { root, dir, env, log } = project();
-  mkdirSync(join(dir, 'mcp.json'), { recursive: true });
-  const agentLog = join(dir, 'agent.log');
-  writeFileSync(agentLog, Array.from({ length: 25 }, (_, i) => `old line ${i}\n`).join(''), {
-    mode: 0o600,
-  });
-  const result = await launch(root, [BIN, 'up', '--detach'], env).done;
-  expect(result).toEqual({
-    code: 2,
-    stdout: '',
-    stderr: `${readFileSync(agentLog, 'utf8').trimEnd().split('\n').slice(-20).join('\n')}\nstudio: the detached studio exited before the art director connected\n`,
-  });
-  expect(existsSync(log)).toBe(false);
-  expect(readSession(dir)).toBeUndefined();
-  expect(existsSync(join(dir, 'lock'))).toBe(false);
-});
+test.each([false, true])(
+  'detach reports up to 20 lines from the log tail (large log: %s)',
+  async (large) => {
+    const { root, dir, env, log } = project();
+    mkdirSync(join(dir, 'mcp.json'), { recursive: true });
+    const agentLog = join(dir, 'agent.log');
+    const contents = large
+      ? `old prefix ${'x'.repeat(70 * 1024)}\nlast line\n`
+      : Array.from({ length: 25 }, (_, i) => `old line ${i}\n`).join('');
+    writeFileSync(agentLog, contents, { mode: 0o600 });
+    const result = await launch(root, [BIN, 'up', '--detach'], env).done;
+    const tail = readFileSync(agentLog, 'utf8')
+      .slice(-64 * 1024)
+      .trimEnd()
+      .split('\n')
+      .slice(-20);
+    expect(result).toEqual({
+      code: 2,
+      stdout: '',
+      stderr: `${tail.join('\n')}\nstudio: the detached studio exited before the art director connected\n`,
+    });
+    expect(existsSync(log)).toBe(false);
+    expect(readSession(dir)).toBeUndefined();
+    expect(existsSync(join(dir, 'lock'))).toBe(false);
+  },
+);
 
 test('down and url treat a dead pid as stale', async () => {
   const { root, dir } = project();
@@ -372,20 +382,32 @@ test('down refuses to stop a live foreground studio', async () => {
   expect(sessionAlive(run.child.pid as number)).toBe(false);
 });
 
-test('down kills both groups and cleans up when a stopped server cannot handle SIGTERM', async () => {
+test('down kills both groups when the server stalls after losing its session file', async () => {
   const { root, dir, env } = project();
   const server = launch(root, [BIN, 'up', '--detached-server'], env, true);
   const session = await current(dir);
   expect(session.pid).toBe(server.child.pid);
-  expect(() => process.kill(-(session.agentPgid as number), 0)).not.toThrow();
+  const agentPgid = session.agentPgid as number;
+  expect(() => process.kill(-agentPgid, 0)).not.toThrow();
   server.child.kill('SIGSTOP');
-  expect(await local(root, ['down'], { termGraceMs: 150 })).toMatchObject({
-    code: 1,
-    stderr: 'studio: studio did not stop in 10 s: killed\n',
+  const kill = process.kill;
+  const sessionFile = join(dir, 'session.json');
+  const onKill = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+    if (pid === session.pid && signal === 'SIGTERM') rmSync(sessionFile);
+    return kill(pid, signal);
   });
-  expect((await server.done).code).toBeNull();
-  expect(server.child.signalCode).toBe('SIGKILL');
-  await stopped(dir, session);
+  try {
+    expect(await local(root, ['down'], { termGraceMs: 150 })).toMatchObject({
+      code: 1,
+      stderr: 'studio: studio did not stop in 10 s: killed\n',
+    });
+    expect((await server.done).code).toBeNull();
+    expect(server.child.signalCode).toBe('SIGKILL');
+    await stopped(dir, session);
+  } finally {
+    onKill.mockRestore();
+    if (sessionAlive(-agentPgid)) process.kill(-agentPgid, 'SIGKILL');
+  }
 }, 7000);
 
 test('a hello timeout stops and reaps a real detached child and its Claude group', async () => {
@@ -412,6 +434,28 @@ test('a hello timeout stops and reaps a real detached child and its Claude group
   });
   await stopped(dir, session);
 }, 7000);
+
+test.each(['SIGINT', 'SIGTERM'] as const)(
+  '%s during the hello wait stops the server and its Claude group',
+  async (signal) => {
+    const { root, dir, env, control } = project();
+    writeFileSync(control, JSON.stringify({ holdHello: true }));
+    const up = launch(root, [BIN, 'up', '--detach'], env);
+    const session = await current(dir);
+    expect(await api(session, '/api/status', { agent: true })).toMatchObject({
+      agent: 'waiting',
+      hello: false,
+    });
+    expect(up.child.kill(signal)).toBe(true);
+    expect(await up.done).toEqual({
+      code: 2,
+      stdout: '',
+      stderr: 'studio: interrupted: the detached studio was stopped\n',
+    });
+    await stopped(dir, session);
+  },
+  10_000,
+);
 
 test('idle stop exits by itself and a second start restores the ready iteration and queued reference', async () => {
   const { root, dir, env } = project();

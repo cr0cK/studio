@@ -69,14 +69,14 @@ function fixture(root = iterationRepo()) {
       writeFileSync(`${path}.tmp`, JSON.stringify(settings));
       renameSync(`${path}.tmp`, path);
     },
-    records: (type: string): FixtureRecord[] =>
+    records: (type?: string): FixtureRecord[] =>
       existsSync(log)
         ? readFileSync(log, 'utf8')
             .trim()
             .split('\n')
             .filter(Boolean)
             .map((line) => JSON.parse(line) as FixtureRecord)
-            .filter((record) => record.type === type)
+            .filter((record) => type === undefined || record.type === type)
         : [],
   };
 }
@@ -146,18 +146,20 @@ test.each(['owner chat', 'art director tool'])('idle clock resets on %s', async 
   // Hold back hello and event replies so only the request under test resets the clock.
   fake.control({ holdHello: true });
   const onIdle = vi.fn();
-  const studio = await fake.start(100, { idleStopMs: 400, onIdle });
-  await expect.poll(() => studio.agent?.pgid).toBeGreaterThan(1);
-  const pgid = groupOf(studio);
-  await delay(250);
-  const received =
-    activity === 'owner chat'
-      ? await postJson(studio.port, '/api/chat', owner(studio), { text: 'Draw notes' })
-      : await postJson(studio.port, '/agent/reply', agent(studio), { text: 'Drawing notes' });
-  expect(received.status).toBe(200);
-  await delay(250);
+  const idleStopMs = 1500;
+  const studio = await fake.start(100, { idleStopMs, onIdle });
+  const deadline = Date.now() + idleStopMs * 2;
+  do {
+    const received =
+      activity === 'owner chat'
+        ? await postJson(studio.port, '/api/chat', owner(studio), { text: 'Draw notes' })
+        : await postJson(studio.port, '/agent/reply', agent(studio), { text: 'Drawing notes' });
+    expect(received.status).toBe(200);
+    await delay(100);
+  } while (Date.now() < deadline);
   expect(onIdle).not.toHaveBeenCalled();
-  await expect.poll(() => onIdle.mock.calls.length).toBe(1);
+  await expect.poll(() => onIdle.mock.calls.length, { timeout: 5000 }).toBe(1);
+  const pgid = groupOf(studio);
   await studio.close();
   expectGroupGone(pgid);
 });
@@ -316,6 +318,7 @@ test('resumes once, replays unacknowledged events in order, and reports ended af
       .map(({ id }) => id),
   ).toEqual([pending, queued]);
   expect(fake.records('hello')).toHaveLength(1);
+  expect(fake.records('prompt')).toHaveLength(1);
   expect(await status(studio)).toEqual({ mode: 'detached', agent: 'connected', hello: true });
 
   process.kill(second, 'SIGKILL');
@@ -327,6 +330,28 @@ test('resumes once, replays unacknowledged events in order, and reports ended af
   expect(ended).toMatchObject({ mode: 'detached', pgid: process.pid, sessionId });
   expect(ended).not.toHaveProperty('agentPgid');
   expectGroupGone(second);
+});
+
+test('resends the startup prompt before pending events when resuming without hello', async () => {
+  const fake = fixture();
+  fake.control({ exitBeforeHello: true });
+  const store = new Store(fake.dir);
+  const { id: first } = store.addEvent('message', { text: 'First request' });
+  const { id: second } = store.addEvent('message', { text: 'Second request' });
+  const studio = await fake.start();
+  await expect.poll(() => studio.bridge.store.isAcked(second)).toBe(true);
+  const starts = fake.records('start');
+  expect(starts).toMatchObject([
+    { args },
+    { args: [...args, '--resume', `studio-test-${starts[0]?.pid}`] },
+  ]);
+  expect(fake.records().filter(({ pid }) => pid === groupOf(studio))).toMatchObject([
+    { type: 'start' },
+    { type: 'prompt', text: DETACHED_PROMPT },
+    { type: 'hello' },
+    { type: 'event', id: first },
+    { type: 'event', id: second },
+  ]);
 });
 
 test('uses the same single retry budget for a startup exit without a session id', async () => {

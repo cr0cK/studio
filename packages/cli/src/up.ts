@@ -2,9 +2,11 @@ import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import {
   closeSync,
   constants,
+  fstatSync,
   lstatSync,
   openSync,
   readFileSync,
+  readSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -72,6 +74,7 @@ export interface UpSeams {
 const WEB_DIST = fileURLToPath(new URL('../../../apps/web/dist', import.meta.url));
 const DETACH_TIMEOUT_MS = 120_000;
 const TERM_GRACE_MS = 10_000;
+const LOG_TAIL_BYTES = 64 * 1024;
 
 const entryOf = (seams: UpSeams) => realpathSync(seams.entry ?? process.argv[1] ?? '');
 
@@ -204,7 +207,8 @@ function signal(pid: number, sig: NodeJS.Signals | 0): boolean {
     process.kill(pid, sig);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ESRCH' || code === 'EPERM') return false;
     throw error;
   }
 }
@@ -232,28 +236,29 @@ async function stopDetached(
   pid: number,
   entry: string,
   graceMs: number,
-): Promise<boolean> {
+): Promise<'stopped' | 'missing' | 'killed'> {
   let agentPgid = agentGroup(readSession(dir), pid);
-  signal(pid, 'SIGTERM');
+  const signalled = signal(pid, 'SIGTERM');
   const deadline = Date.now() + graceMs;
   for (;;) {
     const alive = await isStudioProcess(pid, entry);
     const currentAgentPgid = agentGroup(readSession(dir), pid);
     agentPgid = currentAgentPgid ?? agentPgid;
     if (!alive) break;
+    if (!signalled) return 'missing';
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
-      if (currentAgentPgid !== undefined) signal(-currentAgentPgid, 'SIGKILL');
+      if (agentPgid !== undefined) signal(-agentPgid, 'SIGKILL');
       // The detached server leads its group, including any Git commands in flight.
       signal(-pid, 'SIGKILL');
       removeStoppedFiles(dir, pid);
-      return false;
+      return 'killed';
     }
     await delay(Math.min(100, remaining));
   }
   // The server removes the session file on shutdown, so use the last group we saw.
   if (agentPgid !== undefined && signal(-agentPgid, 0)) signal(-agentPgid, 'SIGKILL');
-  return true;
+  return signalled ? 'stopped' : 'missing';
 }
 
 function detachedStatus(session: Session, timeoutMs: number): Promise<string | undefined> {
@@ -325,51 +330,71 @@ async function startDetached(root: string, entry: string, io: Io, seams: UpSeams
   });
   const deadline = Date.now() + (seams.detachTimeoutMs ?? DETACH_TIMEOUT_MS);
   let failure = 'the art director did not answer in 120 s';
-  while (!exited && Date.now() < deadline) {
-    const nextPoll = Date.now() + 100;
-    const session = readSession(dir);
-    if (session && session.pid === child.pid) {
-      const status = await detachedStatus(
-        session,
-        Math.min(100, Math.max(1, deadline - Date.now())),
-      );
-      if (!exited && status === 'connected' && Date.now() <= deadline) {
-        io.stdout(`studio is at ${serverUrl(session.port, session.token)}\n`);
-        return EXIT.ok;
+  let interrupted = false;
+  const interrupt = () => {
+    interrupted = true;
+  };
+  process.on('SIGINT', interrupt);
+  process.on('SIGTERM', interrupt);
+  try {
+    while (!exited && !interrupted && Date.now() < deadline) {
+      const nextPoll = Date.now() + 100;
+      const session = readSession(dir);
+      if (session && session.pid === child.pid) {
+        const status = await detachedStatus(
+          session,
+          Math.min(100, Math.max(1, deadline - Date.now())),
+        );
+        if (interrupted) break;
+        if (!exited && status === 'connected' && Date.now() <= deadline) {
+          io.stdout(`studio is at ${serverUrl(session.port, session.token)}\n`);
+          return EXIT.ok;
+        }
+        if (status === 'ended') {
+          failure = 'the art director session ended before connecting';
+          break;
+        }
       }
-      if (status === 'ended') {
-        failure = 'the art director session ended before connecting';
-        break;
+      if (!exited) await delay(Math.max(0, Math.min(nextPoll, deadline) - Date.now()));
+    }
+    if (exited) {
+      if (child.pid !== undefined) {
+        const group = agentGroup(readSession(dir), child.pid);
+        if (group !== undefined) signal(-group, 'SIGKILL');
+        signal(-child.pid, 'SIGKILL');
+        removeStoppedFiles(dir, child.pid);
       }
-    }
-    if (!exited) await delay(Math.max(0, Math.min(nextPoll, deadline) - Date.now()));
-  }
-  if (exited) {
-    if (child.pid !== undefined) {
-      const group = agentGroup(readSession(dir), child.pid);
-      if (group !== undefined) signal(-group, 'SIGKILL');
-      signal(-child.pid, 'SIGKILL');
-      removeStoppedFiles(dir, child.pid);
-    }
-    try {
-      const logFd = openLog(log, constants.O_RDONLY);
       try {
-        const tail = readFileSync(logFd, 'utf8').trimEnd().split('\n').slice(-20).join('\n');
-        if (tail) io.stderr(`${tail}\n`);
-      } finally {
-        closeSync(logFd);
+        const logFd = openLog(log, constants.O_RDONLY);
+        try {
+          const size = fstatSync(logFd).size;
+          const buffer = Buffer.alloc(Math.min(size, LOG_TAIL_BYTES));
+          const bytes = readSync(logFd, buffer, 0, buffer.length, size - buffer.length);
+          const tail = buffer
+            .toString('utf8', 0, bytes)
+            .trimEnd()
+            .split('\n')
+            .slice(-20)
+            .join('\n');
+          if (tail) io.stderr(`${tail}\n`);
+        } finally {
+          closeSync(logFd);
+        }
+      } catch (error) {
+        io.stderr(`studio: cannot read agent.log: ${(error as Error).message}\n`);
       }
-    } catch (error) {
-      io.stderr(`studio: cannot read agent.log: ${(error as Error).message}\n`);
+      failure = 'the detached studio exited before the art director connected';
+    } else if (child.pid !== undefined) {
+      // Keep the child referenced until its exit is reaped, including after a forced stop.
+      child.ref();
+      await stopDetached(dir, child.pid, entry, seams.termGraceMs ?? TERM_GRACE_MS);
+      await done;
     }
-    failure = 'the detached studio exited before the art director connected';
-  } else if (child.pid !== undefined) {
-    // Keep the child referenced until its exit is reaped, including after a forced stop.
-    child.ref();
-    await stopDetached(dir, child.pid, entry, seams.termGraceMs ?? TERM_GRACE_MS);
-    await done;
+    return cannotRun(io, interrupted ? 'interrupted: the detached studio was stopped' : failure);
+  } finally {
+    process.off('SIGINT', interrupt);
+    process.off('SIGTERM', interrupt);
   }
-  return cannotRun(io, failure);
 }
 
 /** `studio down` (MCP §2). */
@@ -380,18 +405,19 @@ export async function runDown(args: string[], io: Io): Promise<number> {
   const dir = studioDirOf(where.root);
   const entry = entryOf(io.up ?? {});
   const session = await liveSession(dir, entry);
-  if (!session) {
+  if (!session || !signal(session.pid, 0)) {
     io.stdout('no studio running\n');
     return EXIT.ok;
   }
   if (session.mode !== 'detached') {
     return cannotRun(io, 'this studio runs in the foreground: stop it with Ctrl-C');
   }
-  if (!(await stopDetached(dir, session.pid, entry, io.up?.termGraceMs ?? TERM_GRACE_MS))) {
+  const stopped = await stopDetached(dir, session.pid, entry, io.up?.termGraceMs ?? TERM_GRACE_MS);
+  if (stopped === 'killed') {
     io.stderr('studio: studio did not stop in 10 s: killed\n');
     return EXIT.errors;
   }
-  io.stdout('studio stopped\n');
+  io.stdout(stopped === 'missing' ? 'no studio running\n' : 'studio stopped\n');
   return EXIT.ok;
 }
 

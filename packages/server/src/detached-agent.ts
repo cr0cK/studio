@@ -207,7 +207,7 @@ export class DetachedAgent {
       run.alive = true;
       publishSession();
       if (this.stopping) return;
-      if (resume === undefined) this.write(child, DETACHED_PROMPT);
+      if (!this.saidHello) this.write(child, DETACHED_PROMPT);
       for (const event of this.store.pending()) this.deliver(event);
       this.options.onStateChange?.();
     });

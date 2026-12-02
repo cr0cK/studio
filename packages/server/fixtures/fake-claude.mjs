@@ -43,6 +43,7 @@ async function run() {
   const args = process.argv.slice(2);
   const resume = args.indexOf('--resume');
   const sessionId = resume < 0 ? `studio-test-${process.pid}` : args[resume + 1];
+  const { exitBeforeHello } = control();
   if (control().ignoreSigterm) process.on('SIGTERM', () => record({ type: 'sigterm' }));
   record({ type: 'start', args });
   if (control().exitOnStartup) process.exit(1);
@@ -52,10 +53,14 @@ async function run() {
     process.stdout.write('{"session_id":"oversized-line-tail"}\n');
   }
   process.stdout.write(`${JSON.stringify({ type: 'system', subtype: 'init', session_id: sessionId })}\n`);
+  if (resume < 0 && exitBeforeHello) {
+    process.exitCode = 1;
+    return;
+  }
   process.stderr.write('fake Claude stderr\n');
 
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  let first = resume < 0;
+  let first = resume < 0 || exitBeforeHello;
   for await (const line of lines) {
     const input = JSON.parse(line);
     const text = input.message?.content?.[0]?.text;

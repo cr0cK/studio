@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { closeSync, constants, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Checkpoint, CheckpointAnswer } from './checkpoints.js';
 import {
@@ -18,7 +18,7 @@ import {
   resetDesignCommand,
   resetDesignIndex,
 } from './iteration-git.js';
-import { appendLine, readLines, type Store, type StudioEvent } from './store.js';
+import { appendLine, openLog, readLines, type Store, type StudioEvent } from './store.js';
 
 export type IterationState =
   | 'planned'
@@ -118,9 +118,14 @@ const uncertainIndex = `Accept was interrupted. Run \`${resetDesignCommand}\` if
 
 function activeFeature(dir: string): string | null {
   try {
-    const state = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8'));
-    const active = state?.active;
-    return typeof active === 'string' && active.length > 0 ? active : null;
+    const fd = openLog(join(dir, 'state.json'), constants.O_RDONLY);
+    try {
+      const state = JSON.parse(readFileSync(fd, 'utf8'));
+      const active = state?.active;
+      return typeof active === 'string' && active.length > 0 ? active : null;
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return null;
   }
