@@ -1,4 +1,12 @@
-import { cpSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, expect, test } from 'vitest';
@@ -259,6 +267,54 @@ test('reuses the worker for model and CSS edits, restarts for code, kit names an
     feed.close();
   }
 });
+
+test('a pending draw retries on the replacement worker after a kit edit', async () => {
+  const root = demo();
+  const component = join(root, BUTTON);
+  const entered = join(root, 'render-entered');
+  // Keep the first render in progress until the watcher retires this worker.
+  writeFileSync(
+    component,
+    `export default function Button() {
+      process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(entered)}, '');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+      return <b>Retired worker</b>;
+    }`,
+  );
+  const { get } = await open(root);
+  const pending = get('/draw/kit/Button');
+  await expect.poll(() => existsSync(entered), { timeout: 15_000 }).toBe(true);
+  writeFileSync(component, 'export default function Button() { return <b>Replacement worker</b> }');
+  expect(await check(pending, 200)).toContain('Replacement worker');
+});
+
+test.each(['ts', 'mjs'])(
+  'rebuilds the worker when an imported .%s file outside kit/web changes',
+  async (extension) => {
+    const root = demo();
+    const shared = join(root, 'design/shared');
+    mkdirSync(shared);
+    const name = `label.${extension}`;
+    const file = join(shared, name);
+    writeFileSync(file, 'export const label = "Original helper"');
+    writeFileSync(
+      join(root, BUTTON),
+      `import { label } from '../../shared/${name}';
+     export default function Button() { return <b>{label}</b> }`,
+    );
+    const { get, subscribe } = await open(root);
+    const feed = await subscribe();
+    const path = '/draw/kit/Button';
+    try {
+      expect(await check(get(path), 200)).toContain('Original helper');
+      writeFileSync(file, 'export const label = "Updated helper"');
+      expect((await changed(feed)).errors).toEqual([]);
+      expect(await check(get(path), 200)).toContain('Updated helper');
+    } finally {
+      feed.close();
+    }
+  },
+);
 
 test('an empty model draws its layout if present and closes its real watcher and connections', async () => {
   const root = demo();

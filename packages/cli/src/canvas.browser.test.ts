@@ -330,6 +330,8 @@ test('writes, atomic saves and deletes redraw within 1000 ms, preserving the doc
     const settings = join(root, 'design/pages/settings/settings.json');
     edit(settings, '"title": "Settings"', '"title": "Preferences"');
     await page.getByText('Preferences', { exact: true }).waitFor();
+    // The tree updates before a draw request finishes. Give a mistaken redraw time to replace the marker.
+    await page.waitForTimeout(500);
     expect(await frame(page).locator('#unchanged-marker').count()).toBe(1);
 
     // Reject a draw refresh while allowing the stream and model requests to complete.

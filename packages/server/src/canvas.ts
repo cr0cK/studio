@@ -9,7 +9,7 @@ import {
   STANDARD_VIEWPORTS,
   stageAtLeast,
 } from '@studio/core';
-import { KitWorker, type RenderJob } from '@studio/critic';
+import { KitWorker, RenderError, type RenderJob } from '@studio/critic';
 import { describeThrown, entityPage, kitSheetPage, sizeClassOf } from '@studio/renderer-web';
 import { readDesignFiles, readFonts } from './design-files.js';
 import { type DesignChange, watchDesign } from './watch.js';
@@ -27,6 +27,7 @@ interface GoodDesign {
 }
 
 export const fontPath = '/api/design-font';
+const CODE_FILE = /\.(?:tsx?|jsx?|mjs|cjs)$/;
 
 function changedKeys(before: Record<string, string> | undefined, after: Record<string, string>) {
   return [...new Set([...Object.keys(before ?? {}), ...Object.keys(after)])].filter(
@@ -170,7 +171,7 @@ export class Canvas {
 
   private refresh(change: DesignChange): void {
     try {
-      const files = readDesignFiles(this.root);
+      const files = readDesignFiles(this.root, CODE_FILE);
       const { model, findings, fatal } = loadModel(files);
       const errors = findings
         .filter(
@@ -216,7 +217,11 @@ export class Canvas {
       const restart =
         !previous ||
         fontFiles.length > 0 ||
-        touched.some((path) => path.startsWith('design/kit/web/') && !/\.(?:css|md)$/.test(path)) ||
+        touched.some(
+          (path) =>
+            CODE_FILE.test(path) ||
+            (path.startsWith('design/kit/web/') && !/\.(?:css|md)$/.test(path)),
+        ) ||
         Object.keys(model.kit).sort().join('\0') !==
           Object.keys(previous.model.kit).sort().join('\0');
       const items =
@@ -228,7 +233,7 @@ export class Canvas {
                 ...impactedItems(model, touched),
               ]),
             ].sort();
-      const worker = restart ? new KitWorker(files, fonts, 10_000, 10_000) : previous.worker;
+      const worker = restart ? new KitWorker(files, fonts, 10_000) : previous.worker;
       if (restart) previous?.worker.close();
       else if (touched.length > 0) void worker.reload(files).catch(() => undefined);
       this.good = { model, fonts, worker };
@@ -259,33 +264,43 @@ export class Canvas {
   }
 
   async draw(url: URL): Promise<{ status: number; html: string }> {
-    if (!this.good) return { status: 409, html: 'design/ has errors' };
-    const { model, fonts, worker } = this.good;
+    const design = this.good;
+    if (!design) return { status: 409, html: 'design/ has errors' };
     try {
-      const job = pageJob(model, url.pathname);
-      if (!job) return { status: 404, html: 'Nothing to draw at this address' };
-      const viewport = viewportOf(model, url.searchParams.get('viewport') ?? '1280');
-      const theme = url.searchParams.get('theme') ?? 'light';
-      if (!viewport || (theme !== 'light' && theme !== 'dark')) {
-        return { status: 400, html: 'Unknown viewport or theme' };
-      }
-      const { html } = await worker.render({
-        ...job,
-        viewport,
-        theme,
-        frame: sizeClassOf(viewport.width) === 'compact',
-        hrefs: Object.fromEntries(
-          [...model.states.keys()].map((id) => [id, `/draw/state/${encodeURIComponent(id)}`]),
-        ),
-        fontUrls: Object.fromEntries(
-          Object.keys(fonts).map((name) => [name, `${fontPath}?path=${encodeURIComponent(name)}`]),
-        ),
+      return await this.drawFrom(url, design).catch((error: unknown) => {
+        const latest = this.good;
+        if (!(error instanceof RenderError) || !latest || latest.worker === design.worker) {
+          throw error;
+        }
+        return this.drawFrom(url, latest);
       });
-      return { status: 200, html };
     } catch (error) {
       if (error instanceof URIError) return { status: 400, html: 'Malformed drawing address' };
       return { status: 500, html: describeThrown(error) };
     }
+  }
+
+  private async drawFrom(url: URL, { model, fonts, worker }: GoodDesign) {
+    const job = pageJob(model, url.pathname);
+    if (!job) return { status: 404, html: 'Nothing to draw at this address' };
+    const viewport = viewportOf(model, url.searchParams.get('viewport') ?? '1280');
+    const theme = url.searchParams.get('theme') ?? 'light';
+    if (!viewport || (theme !== 'light' && theme !== 'dark')) {
+      return { status: 400, html: 'Unknown viewport or theme' };
+    }
+    const { html } = await worker.render({
+      ...job,
+      viewport,
+      theme,
+      frame: sizeClassOf(viewport.width) === 'compact',
+      hrefs: Object.fromEntries(
+        [...model.states.keys()].map((id) => [id, `/draw/state/${encodeURIComponent(id)}`]),
+      ),
+      fontUrls: Object.fromEntries(
+        Object.keys(fonts).map((name) => [name, `${fontPath}?path=${encodeURIComponent(name)}`]),
+      ),
+    });
+    return { status: 200, html };
   }
 
   close(): void {
