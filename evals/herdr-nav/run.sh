@@ -43,7 +43,14 @@ for f in Inter-Regular Inter-Medium Inter-SemiBold Inter-Bold JetBrainsMonoNL-Re
   ext=ttf; case $f in OFL-*) ext=txt;; esac
   ALLOW+=("Bash(cp app/assets/fonts/$f.$ext design/fonts/$f.$ext)")
 done
-DENY=(Workflow CronCreate CronDelete CronList RemoteTrigger PushNotification WebFetch WebSearch)
+# Without a sandbox, the Bash deny list is best-effort.
+DENY=(Workflow CronCreate CronDelete CronList RemoteTrigger PushNotification WebFetch WebSearch
+  "Bash(env:*)" "Bash(printenv:*)" "Bash(*CLAUDE_CONFIG_DIR*)" "Bash(*.credentials*)"
+  "Bash(*claude-config*)" "Bash(*$CFG*)")
+for dir in "$HOME/.ssh" "$HOME/.claude" "$HOME/.claude-ol" "$HOME/.config/gh" \
+  "$HOME/.aws" "$HOME/.gnupg" "$HOME/.npmrc"; do
+  DENY+=("Bash(*$dir*)")
+done
 for tool in Read Grep Glob; do
   for path in "$CFG" "$STUDIO" "$STUDIO_MAIN" "$HOME/.ssh" "$HOME/.claude" "$HOME/.claude-ol"; do
     DENY+=("$tool(/$path/**)")
@@ -66,3 +73,18 @@ if [ -n "$outside" ]; then
   printf 'OUTSIDE design/: %s\n' "$outside" >> "$W/run-$N.txt"
   exit 3
 fi
+# Disable rename detection so each side of a move is checked as a separate path.
+(
+  set -o pipefail
+  git status --porcelain --untracked-files=all --no-renames -z 2>> "$W/run-$N.txt" | (
+    outside=()
+    while IFS= read -r -d '' entry; do
+      path=${entry:3}
+      [[ $path == design/* ]] || outside+=("$path")
+    done
+    if ((${#outside[@]})); then
+      printf 'UNCOMMITTED outside design/: %s\n' "${outside[@]}" >> "$W/run-$N.txt"
+      exit 3
+    fi
+  )
+) || exit 3

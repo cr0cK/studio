@@ -36,7 +36,7 @@ sessions' Chromium); run 1's times were taken on a quiet machine, on a different
   and a `monospace` 11 px text in the destructive-confirmation dialogs (the browser's default font for an element that sets none); the third was not traced.
   `type-roles` checks the tokens, not the drawn combinations, so no check caught it: a Follow-up.
 - **43 px**: `margin-left: auto` on `section-header__chevron`, resolved by layout; not a spacing choice (the metric keeps values up to 64 px).
-- **feed 51.5 s**: the largest page is 28+ states; old code is already at 47 s on this model, and page recycling costs about 7 % (below).
+- **feed 51.5 s**: the largest page is 28+ states; old code is already at 47 s on this model, and page recycling costs about 8 % (below).
 
 ## Metrics (`metrics.mjs`)
 
@@ -73,7 +73,7 @@ Chromium descendant's `/proc/<pid>/cgroup` checked):
 | Before (old code; D-Bus fix applied from outside, so the scope holds) | 7638 MiB sampled, then killed at the 8 GiB cap after 29 samples | no output             | 0                          |
 | After (this PR)                                                       | 1756 MiB                                                        | completes, 45 samples | 0                          |
 
-Without the fix the scope did not hold at all (13.9 GB RSS, 7.7 GB in Chromium's own scope, per the other session). Recycling costs time: `studio check feed`, old vs new code,
+Without the fix the scope did not hold at all (13.9 GB RSS, 7.7 GB in Chromium's own scope: the figures the other session measured, no data file here). Both timings are taken on a model that carries 2 errors, so they are not a clean §4.3 measurement. Recycling costs time: `studio check feed`, old vs new code,
 two runs each: 47.0 / 47.8 s vs 52.1 / 50.6 s. Data: `results/memory-*.txt`, `results/times-feed-old-vs-new.txt`.
 
 ## The runs
