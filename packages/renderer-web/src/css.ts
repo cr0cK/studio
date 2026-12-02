@@ -196,7 +196,7 @@ ${TYPE_ROLES.map(role).join('\n')}
 .studio-error-box { border: var(--size-border-thin, 1px) solid var(--color-danger); padding: ${gapSm}; }
 .studio-layer { position: absolute; inset: 0; display: flex; padding: ${gap}; }
 .studio-layer__scrim { position: absolute; inset: 0; background: rgb(0 0 0 / 0.4); }
-.studio-layer__body { position: relative; max-width: 100%; }
+.studio-layer__body { position: relative; max-width: 100%; pointer-events: auto; }
 .studio-layer[data-studio-layer="modal"] { align-items: center; justify-content: center; }
 .studio-layer[data-studio-layer="modal"] > .studio-layer__body { width: min(100%, var(--size-column-lg, 480px)); }
 .studio-layer[data-studio-layer="drawer"] { ${sizeClass === 'expanded' ? 'justify-content: flex-end; align-items: stretch;' : 'align-items: flex-end; justify-content: stretch;'} padding: 0; }

@@ -130,7 +130,7 @@ class Reach {
     for (const file of files) {
       const found: string[] = [];
       for (const m of this.model.files[file]?.matchAll(
-        /(?:from|import)\s*['"](\.{1,2}\/[^'"]+)['"]/g,
+        /(?:from|import)(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*['"](\.{1,2}\/[^'"]+)['"]/g,
       ) ?? []) {
         const target = resolveRelative(file, m[1] as string, files);
         if (target) found.push(target);

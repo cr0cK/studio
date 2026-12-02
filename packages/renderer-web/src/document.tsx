@@ -9,14 +9,7 @@ import {
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fontFaceCss, shellCss, tokenCss } from './css.js';
-import {
-  aloneProps,
-  type Ctx,
-  describeThrown,
-  drawNode,
-  instanceKey,
-  KitNodeForCheck,
-} from './draw.js';
+import { aloneProps, type Ctx, describeThrown, drawNode, KitNodeForCheck } from './draw.js';
 import { nodeName } from './names.js';
 import type { RenderFailure, RenderInput, RenderOutput } from './types.js';
 
@@ -108,8 +101,8 @@ export function renderDocument(input: RenderInput): RenderOutput {
     reported.add(`${component}\0${message}`);
     failures.push({ component, message });
   };
-  const checked = new Set<string>();
-  for (const { node: c, record } of instances) {
+  // Children before parents: a parent is pre-checked with its failed children as error boxes.
+  for (const { node: c, record } of [...instances].reverse()) {
     const impl = input.kit[c.type];
     if (!impl) {
       report(c.type, 'no implementation was built');
@@ -120,9 +113,6 @@ export function renderDocument(input: RenderInput): RenderOutput {
       continue;
     }
     const at = { ...ctx, record };
-    const key = instanceKey(c, at);
-    if (checked.has(key)) continue;
-    checked.add(key);
     try {
       renderToStaticMarkup(
         createElement(KitNodeForCheck, {
@@ -134,7 +124,7 @@ export function renderDocument(input: RenderInput): RenderOutput {
       );
     } catch (error) {
       const message = `threw while rendering: ${describeThrown(error)}`;
-      ctx.broken.set(key, message);
+      ctx.broken.set(c, message);
       report(c.type, message);
     }
   }
@@ -144,14 +134,24 @@ export function renderDocument(input: RenderInput): RenderOutput {
       const layer = overlay.layer ?? 'modal';
       const def = model.layers?.layers.find((l) => l.name === layer);
       const content = drawNode(overlay.root, { ...ctx, depth: 3 });
-      const attrs: Record<string, string> = {};
-      if (
-        layer === 'modal' &&
-        !/role="dialog"/.test(renderToStaticMarkup(createElement('div', null, content)))
-      ) {
-        attrs.role = 'dialog';
-        attrs['aria-modal'] = 'true';
-        attrs['aria-label'] = state?.label ?? stateId;
+      const attrs: Record<string, unknown> = {};
+      let inner: ReactNode = content;
+      if (layer === 'modal') {
+        const html = renderToStaticMarkup(createElement('div', null, content));
+        if (!/role="dialog"/.test(html)) {
+          attrs.role = 'dialog';
+          attrs['aria-modal'] = 'true';
+          attrs['aria-label'] = state?.label ?? stateId;
+        } else {
+          // The kit's own dialog is a modal too: complete its semantics.
+          const fixed = html.replace(/<[^>]*\brole="dialog"[^>]*>/, (tag) =>
+            /\baria-modal=/.test(tag)
+              ? tag
+              : tag.replace('role="dialog"', 'role="dialog" aria-modal="true"'),
+          );
+          attrs.dangerouslySetInnerHTML = { __html: fixed.slice('<div>'.length, -'</div>'.length) };
+          inner = undefined;
+        }
       }
       return createElement(
         'div',
@@ -162,7 +162,7 @@ export function renderDocument(input: RenderInput): RenderOutput {
               'aria-hidden': 'true',
             })
           : null,
-        createElement('div', { className: 'studio-layer__body', ...attrs }, content),
+        createElement('div', { className: 'studio-layer__body', ...attrs }, inner),
       );
     });
     const contents = (n: CNode, i: number) =>

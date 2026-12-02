@@ -28,8 +28,8 @@ export interface Ctx {
   stateId: string;
   sizeClass: SizeClass;
   kit: KitMap;
-  /** Instances (see `instanceKey`) that failed alone: drawn as an error box, with the reason. */
-  broken: Map<string, string>;
+  /** Kit nodes that failed alone: drawn as an error box, with the reason. */
+  broken: Map<CNode, string>;
   origins: Map<string, { file: string; pointer: string }>;
   href: (stateId: string) => string | undefined;
   /** The record whose view is being drawn. */
@@ -253,7 +253,7 @@ function drawPrimitive(c: CNode, ctx: Ctx): ReactNode {
       return (
         <span
           className="studio-icon"
-          data-icon={String(c.props.name ?? '')}
+          data-icon={String(resolve(c.props.name as PropValue | undefined, ctx) ?? '')}
           aria-hidden="true"
           {...attrs}
         />
@@ -351,6 +351,14 @@ export function decorate(
         children as ReactNode,
       );
     }
+    if (el.type === 'a') {
+      // The preview leads to the target picture, not wherever the kit pointed.
+      return cloneElement(el, {
+        ...linked,
+        href: action.href,
+        ...(action.href ? { 'aria-disabled': undefined } : { 'aria-disabled': 'true' }),
+      });
+    }
     return cloneElement(el, linked);
   }
   return createElement(
@@ -383,18 +391,11 @@ function errorBox(c: CNode, ctx: Ctx, message: string): ReactNode {
   );
 }
 
-/** What a kit instance renders from: its type, variant, state and resolved props. */
-export function instanceKey(c: CNode, ctx: Ctx): string {
-  const { variant, state, props } = kitProps(c, ctx, {});
-  const slots = Object.entries(c.slots).map(([n, nodes]) => [n, nodes.length]);
-  return JSON.stringify([c.type, variant, state, props, slots, c.children.length]);
-}
-
 function drawKit(c: CNode, ctx: Ctx): ReactNode {
   const impl = ctx.kit[c.type];
   if (!impl) return errorBox(c, ctx, 'no implementation');
   if ('error' in impl) return errorBox(c, ctx, impl.error);
-  const broken = ctx.broken.get(instanceKey(c, ctx));
+  const broken = ctx.broken.get(c);
   if (broken !== undefined) return errorBox(c, ctx, broken);
   const props = kitProps(c, ctx, slotsOf(c, ctx));
   return createElement(KitNodeForCheck, {
@@ -405,19 +406,12 @@ function drawKit(c: CNode, ctx: Ctx): ReactNode {
   });
 }
 
-/** Renders one kit node alone, with empty slots: the pre-check of FND §3 "Failures". */
+/**
+ * The props a kit node is pre-checked with (FND §3 "Failures"): its real slots, drawn. A descendant
+ * that failed alone is already an error box there, so a parent is not blamed for its children.
+ */
 export function aloneProps(c: CNode, ctx: Ctx) {
-  // Slots the node fills get an inert placeholder: a component that requires a slot still renders,
-  // and a failing child is not blamed on its parent.
-  const slots: Record<string, ReactNode> = {};
-  const inert = (n: number) =>
-    Array.from({ length: n }, (_, at) => createElement('span', { key: `inert${at}` }));
-  for (const [name, nodes] of Object.entries(c.slots)) slots[name] = inert(nodes.length);
-  const first = Object.keys(ctx.model.kit[c.type]?.kit.slots ?? {})[0];
-  if (c.children.length > 0 && first && slots[first] === undefined) {
-    slots[first] = inert(c.children.length);
-  }
-  return kitProps(c, ctx, slots);
+  return kitProps(c, ctx, slotsOf(c, ctx));
 }
 
 /** What a thrown value says, whatever it is (`throw null` included). */

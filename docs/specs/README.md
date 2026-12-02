@@ -13,7 +13,8 @@ delivery is recorded as stamps in its tracking issue.
 - **Commits and PR titles**: Conventional Commits; a spec PR is `docs:`, a plan PR is usually
   `feat:`. PRs are squash-merged.
 - **Checks**: `pnpm check` (Biome, `tsc -b`, Vitest) and `pnpm build`, from the repository root, on
-  Node 22 and pnpm 11. A visible change is looked at in the studio UI; screenshots are taken with
+  Node 22 and pnpm 11; `pnpm check` needs Chromium, installed once with
+  `pnpm --filter @studio/critic exec playwright install chromium` (a bare `pnpm exec playwright` at the root resolves another version). A visible change is looked at in the studio UI; screenshots are taken with
   `playwright-cli`.
 - **Live stack**: `pnpm dev` in the worktree starts the studio UI with hot reload on
   http://localhost:5173 (Vite; it moves to the next free port if taken, and prints the URL). Check

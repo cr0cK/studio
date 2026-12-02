@@ -162,3 +162,38 @@ describe('per-record composition', () => {
     expect(text).not.toContain('@record');
   });
 });
+
+describe('stress sets and open flags', () => {
+  test('only a collection whose binding is substituted has its open record remapped', () => {
+    const files = notesModel();
+    const file = 'design/pages/notes/notes-list.json';
+    const page = JSON.parse(files[file] as string);
+    const visit = (n: { type?: string; props?: Record<string, unknown>; [k: string]: unknown }) => {
+      if (n.type === 'Collection' && n.props?.bind === 'notes') n.props.open = 'which';
+      for (const v of Object.values(n)) {
+        const list = Array.isArray(v) ? v : [v];
+        for (const c of list) if (c && typeof c === 'object') visit(c as never);
+      }
+    };
+    visit(page);
+    for (const state of page.states) {
+      if (state.id === 'NOTES-LIST' || state.id === 'NOTES-EMPTY')
+        state.flags = { which: 'note-1' };
+    }
+    files[file] = JSON.stringify(page, null, 2);
+    const many = withStressSet(load(files), 'many');
+    const states = many.pages.find((p) => p.id === 'notes-list')?.page.states ?? [];
+    // typical: remapped to the stress record; empty: not substituted, left alone
+    expect(states.find((s) => s.id === 'NOTES-LIST')?.flags?.which).toMatch(/-1$/);
+    expect(states.find((s) => s.id === 'NOTES-LIST')?.flags?.which).not.toBe('note-1');
+    expect(states.find((s) => s.id === 'NOTES-EMPTY')?.flags?.which).toBe('note-1');
+  });
+
+  test('an import with a comment before the specifier is still an import', () => {
+    const files = notesModel();
+    files['design/kit/web/helper.ts'] = 'export const label = "x";\n';
+    files['design/kit/web/Switch.tsx'] =
+      `import { label } from /* c */ './helper.js';\nvoid label;\n${files['design/kit/web/Switch.tsx']}`;
+    expect(impactOf(load(files), 'design/kit/web/helper.ts').pages).toEqual(['settings']);
+  });
+});

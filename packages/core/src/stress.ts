@@ -41,14 +41,14 @@ export function withStressSet(model: Model, set: string): Model {
   };
   const pages = model.pages.map((entry) => {
     // The flags that name a record: the `open` prop of a Collection, with the entity it draws.
-    const openFlags = new Map<string, string>();
+    const openFlags = new Map<string, { entity: string; bind: string }>();
     walkPage(entry.page, (node) => {
       const flag = node.props?.open;
       const bind = node.props?.bind;
       if (node.type !== 'Collection' || typeof flag !== 'string' || typeof bind !== 'string')
         return;
       const binding = own(entry.page.data, bind);
-      if (binding) openFlags.set(flag, binding.entity);
+      if (binding) openFlags.set(flag, { entity: binding.entity, bind });
     });
     const states = entry.page.states.map((state) => {
       const next = { ...state, data: { ...state.data } };
@@ -61,9 +61,13 @@ export function withStressSet(model: Model, set: string): Model {
       }
       if (state.flags) {
         next.flags = { ...state.flags };
-        for (const [flag, entity] of openFlags) {
+        for (const [flag, { entity, bind }] of openFlags) {
           const value = state.flags[flag];
-          if (typeof value === 'string') next.flags[flag] = stressId(entity, value);
+          // Only a collection whose binding was substituted has its record remapped.
+          const reads = own(state.data, bind);
+          if (typeof value === 'string' && reads !== undefined && usesTypical(reads)) {
+            next.flags[flag] = stressId(entity, value);
+          }
         }
       }
       return next;

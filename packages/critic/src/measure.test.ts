@@ -114,3 +114,13 @@ test('headings: exactly one h1 and no skipped level', async () => {
   expect(ids(await run('<h2>a</h2>'))).toEqual(['heading-order']);
   expect(await run('<h1>a</h1><h2>b</h2><h3>c</h3><h2>d</h2>')).toEqual([]);
 });
+
+test('a percentage gap is measured as laid out', async () => {
+  const flex = (gap: string) =>
+    `<h1>t</h1><div style="display:flex;width:350px;gap:${gap}"><span>a</span><span>b</span></div>`;
+  // 4% of 350 px is 14 px: off the scale
+  expect(ids(await run(flex('4%')))).toContain('off-scale-spacing');
+  // 8px is on it; 4.5714% of 350 px is 16 px
+  expect(ids(await run(flex('8px')))).not.toContain('off-scale-spacing');
+  expect(ids(await run(flex('calc(100% / 21.875)')))).not.toContain('off-scale-spacing');
+});

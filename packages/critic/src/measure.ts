@@ -49,6 +49,16 @@ export function measure(args: MeasureArgs): RawFinding[] {
     const n = Number.parseFloat(value);
     return Number.isFinite(n) ? n : 0;
   };
+  /** A gap as laid out: a percentage or calc() is resolved against the element, as Chromium does. */
+  const usedGap = (el: Element, value: string, axis: 'width' | 'height'): number => {
+    if (/^-?[\d.]+px$/.test(value)) return px(value);
+    const probe = document.createElement('div');
+    probe.style.cssText = `display:block;flex:none;min-width:0;padding:0;border:0;margin:0;${axis}:${value}`;
+    el.appendChild(probe);
+    const used = probe.getBoundingClientRect()[axis];
+    probe.remove();
+    return used;
+  };
   const near = (a: number, b: number) => Math.abs(a - b) < 0.02;
   const all = [...document.body.querySelectorAll('*')].filter(
     (el) => !inSvg(el) && !['script', 'style'].includes(tag(el)),
@@ -78,8 +88,8 @@ export function measure(args: MeasureArgs): RawFinding[] {
         px(cs.getPropertyValue(`padding-${s}`)),
       ]),
       ...sides.map((s, i): [string, number] => [`margin-${s}`, margins[i] as number]),
-      ['row-gap', cs.rowGap === 'normal' ? 0 : px(cs.rowGap)],
-      ['column-gap', cs.columnGap === 'normal' ? 0 : px(cs.columnGap)],
+      ['row-gap', cs.rowGap === 'normal' ? 0 : usedGap(el, cs.rowGap, 'height')],
+      ['column-gap', cs.columnGap === 'normal' ? 0 : usedGap(el, cs.columnGap, 'width')],
     ];
     for (const [name, value] of values) {
       if (near(value, 0) || args.spaceValues.some((s) => near(s, value))) continue;

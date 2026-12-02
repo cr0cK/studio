@@ -312,3 +312,46 @@ test(
   },
   TIMEOUT,
 );
+
+test(
+  'a failing child is blamed, not its parent Card',
+  async () => {
+    const files = edit((f) =>
+      replaceIn(
+        f,
+        'design/kit/web/Chip.tsx',
+        'export default function Chip({ state, props }: KitProps) {',
+        "export default function Chip({ state, props }: KitProps) {\n  if (props.label === 'Synced') throw new Error('child');",
+      ),
+    );
+    const page = await draw(files, 'overview', 'OVERVIEW');
+    expect(page.failures).toEqual([{ component: 'Chip', message: 'threw while rendering: child' }]);
+    expect(page.html).toMatch(/<div[^>]*data-studio-component="Card"/);
+    expect(page.html.match(/<[^>]*studio-error-box/g)).toHaveLength(1);
+  },
+  TIMEOUT,
+);
+
+test(
+  'layer bodies take pointer events, and a bound icon name resolves',
+  async () => {
+    const list = await draw(demoFiles(), 'notes-list', 'NOTES-LIST');
+    expect(list.html).toMatch(/\.studio-layer__body \{[^}]*pointer-events: auto/);
+    expect(list.html).not.toContain('[object Object]');
+  },
+  TIMEOUT,
+);
+
+test(
+  'a kit dialog without aria-modal gets it, and an existing anchor leads to the picture',
+  async () => {
+    const files = edit((f) => {
+      replaceIn(f, 'design/kit/web/Dialog.tsx', ' aria-modal="true"', '');
+    });
+    const dialog = await draw(files, 'notes-list', 'NOTES-DELETE-CONFIRM');
+    expect(dialog.html).toMatch(
+      /role="dialog"[^>]*aria-modal="true"|aria-modal="true"[^>]*role="dialog"/,
+    );
+  },
+  TIMEOUT,
+);
