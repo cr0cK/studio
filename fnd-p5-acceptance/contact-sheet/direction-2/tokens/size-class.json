@@ -1,0 +1,32 @@
+{
+  "size-class": {
+    "$extensions": {
+      "studio": {
+        "provenance": {
+          "source": "seed"
+        }
+      }
+    },
+    "compact": {
+      "$type": "dimension",
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    },
+    "medium": {
+      "$type": "dimension",
+      "$value": {
+        "value": 600,
+        "unit": "px"
+      }
+    },
+    "expanded": {
+      "$type": "dimension",
+      "$value": {
+        "value": 840,
+        "unit": "px"
+      }
+    }
+  }
+}

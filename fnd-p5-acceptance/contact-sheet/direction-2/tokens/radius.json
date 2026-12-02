@@ -1,0 +1,53 @@
+{
+  "radius": {
+    "$extensions": {
+      "studio": {
+        "provenance": {
+          "source": "proposed"
+        }
+      }
+    },
+    "sm": {
+      "$type": "dimension",
+      "$value": {
+        "value": 4,
+        "unit": "px"
+      },
+      "$extensions": {
+        "studio": {
+          "provenance": {
+            "source": "proposed"
+          }
+        }
+      }
+    },
+    "md": {
+      "$type": "dimension",
+      "$value": {
+        "value": 6,
+        "unit": "px"
+      },
+      "$extensions": {
+        "studio": {
+          "provenance": {
+            "source": "proposed"
+          }
+        }
+      }
+    },
+    "lg": {
+      "$type": "dimension",
+      "$value": {
+        "value": 10,
+        "unit": "px"
+      },
+      "$extensions": {
+        "studio": {
+          "provenance": {
+            "source": "proposed"
+          }
+        }
+      }
+    }
+  }
+}

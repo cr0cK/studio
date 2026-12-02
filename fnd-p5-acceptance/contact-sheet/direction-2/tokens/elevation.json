@@ -1,0 +1,125 @@
+{
+  "elevation": {
+    "$extensions": {
+      "studio": {
+        "provenance": {
+          "source": "proposed"
+        }
+      }
+    },
+    "sm": {
+      "$type": "shadow",
+      "$value": {
+        "color": {
+          "colorSpace": "srgb",
+          "components": [
+            0.043137,
+            0.070588,
+            0.12549
+          ],
+          "alpha": 0.06,
+          "hex": "#0b1220"
+        },
+        "offsetX": {
+          "value": 0,
+          "unit": "px"
+        },
+        "offsetY": {
+          "value": 1,
+          "unit": "px"
+        },
+        "blur": {
+          "value": 1,
+          "unit": "px"
+        },
+        "spread": {
+          "value": 0,
+          "unit": "px"
+        }
+      },
+      "$extensions": {
+        "studio": {
+          "provenance": {
+            "source": "proposed"
+          }
+        }
+      }
+    },
+    "md": {
+      "$type": "shadow",
+      "$value": {
+        "color": {
+          "colorSpace": "srgb",
+          "components": [
+            0.043137,
+            0.070588,
+            0.12549
+          ],
+          "alpha": 0.08,
+          "hex": "#0b1220"
+        },
+        "offsetX": {
+          "value": 0,
+          "unit": "px"
+        },
+        "offsetY": {
+          "value": 2,
+          "unit": "px"
+        },
+        "blur": {
+          "value": 6,
+          "unit": "px"
+        },
+        "spread": {
+          "value": 0,
+          "unit": "px"
+        }
+      },
+      "$extensions": {
+        "studio": {
+          "provenance": {
+            "source": "proposed"
+          }
+        }
+      }
+    },
+    "lg": {
+      "$type": "shadow",
+      "$value": {
+        "color": {
+          "colorSpace": "srgb",
+          "components": [
+            0.043137,
+            0.070588,
+            0.12549
+          ],
+          "alpha": 0.12,
+          "hex": "#0b1220"
+        },
+        "offsetX": {
+          "value": 0,
+          "unit": "px"
+        },
+        "offsetY": {
+          "value": 8,
+          "unit": "px"
+        },
+        "blur": {
+          "value": 20,
+          "unit": "px"
+        },
+        "spread": {
+          "value": 0,
+          "unit": "px"
+        }
+      },
+      "$extensions": {
+        "studio": {
+          "provenance": {
+            "source": "proposed"
+          }
+        }
+      }
+    }
+  }
+}

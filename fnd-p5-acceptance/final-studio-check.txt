@@ -1,0 +1,25 @@
+warning axe                  design/pages/notes/editor.json (editor NOTES-EDITOR-CONFIRM-DELETE)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/entities.json#/note/views/card/0/children/0 (editor NOTES-EDITOR-CONFIRM-DELETE)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/entities.json#/note/views/card/0/children/1 (editor NOTES-EDITOR-CONFIRM-DELETE)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/pages/notes/editor.json#/tree/fields/0/children/8/children/0 (editor NOTES-EDITOR-CONFIRM-DELETE)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/entities.json#/folder/views/ref/0 (editor NOTES-EDITOR-CONFIRM-DELETE)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/pages/notes/editor.json#/tree/actions/0 (editor NOTES-EDITOR-CONFIRM-DELETE)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/pages/notes/editor.json (editor NOTES-EDITOR-SAVED)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/entities.json#/note/views/card/0/children/0 (editor NOTES-EDITOR-SAVED)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/entities.json#/note/views/card/0/children/1 (editor NOTES-EDITOR-SAVED)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/pages/notes/editor.json#/tree/fields/0/children/8/children/0 (editor NOTES-EDITOR-SAVED)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/entities.json#/folder/views/ref/0 (editor NOTES-EDITOR-SAVED)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/pages/notes/editor.json#/tree/actions/0 (editor NOTES-EDITOR-SAVED)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/pages/notes/editor.json (editor NOTES-EDITOR-CONFIRM-DELETE)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/entities.json#/note/views/card/0/children/0 (editor NOTES-EDITOR-CONFIRM-DELETE)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/entities.json#/note/views/card/0/children/1 (editor NOTES-EDITOR-CONFIRM-DELETE)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/pages/notes/editor.json#/tree/fields/0/children/8/children/0 (editor NOTES-EDITOR-CONFIRM-DELETE)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/entities.json#/folder/views/ref/0 (editor NOTES-EDITOR-CONFIRM-DELETE)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/pages/notes/editor.json#/tree/actions/0 (editor NOTES-EDITOR-CONFIRM-DELETE)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/pages/notes/editor.json (editor NOTES-EDITOR-SAVED)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/entities.json#/note/views/card/0/children/0 (editor NOTES-EDITOR-SAVED)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/entities.json#/note/views/card/0/children/1 (editor NOTES-EDITOR-SAVED)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/pages/notes/editor.json#/tree/fields/0/children/8/children/0 (editor NOTES-EDITOR-SAVED)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/entities.json#/folder/views/ref/0 (editor NOTES-EDITOR-SAVED)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+warning axe                  design/pages/notes/editor.json#/tree/actions/0 (editor NOTES-EDITOR-SAVED)  color-contrast: Elements must meet minimum color contrast ratio thresholds
+0 errors, 24 warnings
