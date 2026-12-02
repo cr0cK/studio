@@ -263,6 +263,24 @@ describe('studio ia', () => {
   });
 });
 
+describe('a symbolic link named design', () => {
+  test('is not followed: no design/ is found, so nothing is written through it', () => {
+    const dir = emptyRepo();
+    const elsewhere = project();
+    symlinkSync(join(elsewhere, 'design'), join(dir, 'design'));
+    const before = tree(join(elsewhere, 'design'));
+    for (const command of ['check', 'ia', 'fixtures']) {
+      const result = run(dir, command);
+      expect([command, result.code, result.err]).toEqual([
+        command,
+        2,
+        'studio: no design/ found; run studio init\n',
+      ]);
+    }
+    expect(tree(join(elsewhere, 'design'))).toEqual(before);
+  });
+});
+
 describe('studio init', () => {
   test('in an empty git repository writes a model that passes studio check at stage ia', () => {
     const dir = emptyRepo();
@@ -363,6 +381,14 @@ describe('studio init', () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
+  test('exits 2 inside .git, which is not a work tree', () => {
+    const dir = emptyRepo();
+    const result = run(join(dir, '.git'), 'init');
+    expect(result.code).toBe(2);
+    expect(result.err).toContain('not a git repository');
+    expect(existsSync(join(dir, '.git/design'))).toBe(false);
+  });
+
   test('exits 2 on --extract, which arrives later, and on any other argument', () => {
     const dir = emptyRepo();
     const extract = run(dir, 'init', '--extract', 'src');
@@ -445,30 +471,82 @@ describe('studio fixtures', () => {
     const before = readFileSync(outside, 'utf8');
     const result = run(dir, 'fixtures');
     expect(result.code).toBe(1);
-    expect(result.err).toContain('design/data/note.json is missing');
+    expect(result.out).toContain('entity note has no design/data/note.json');
     expect(readFileSync(outside, 'utf8')).toBe(before);
     expect(lstatSync(notes(dir)).isSymbolicLink()).toBe(true);
   });
 
-  test('writes nothing when an entity has no typical set or no data file', () => {
+  test('writes nothing when a later entity has no typical set, or no data file', () => {
     const noTypical = project();
     edit(noTypical, 'design/data/folder.json', (j) => {
-      delete j.typical;
+      j.typical[0].name = 'Changed';
     });
     edit(noTypical, 'design/data/note.json', (j) => {
-      j.typical[0].title = 'Changed';
+      delete j.typical;
     });
-    const before = readFileSync(notes(noTypical), 'utf8');
+    const folders = join(noTypical, 'design/data/folder.json');
+    const before = readFileSync(folders, 'utf8');
     const a = run(noTypical, 'fixtures');
     expect(a.code).toBe(1);
-    expect(a.err).toContain('design/data/folder.json has no `typical` set');
-    expect(readFileSync(notes(noTypical), 'utf8')).toBe(before);
+    expect(a.out).toContain('the typical set has at least 3 records');
+    expect(readFileSync(folders, 'utf8')).toBe(before);
 
     const noFile = project();
-    rmSync(join(noFile, 'design/data/folder.json'));
+    rmSync(join(noFile, 'design/data/note.json'));
     const b = run(noFile, 'fixtures');
     expect(b.code).toBe(1);
-    expect(b.err).toContain('design/data/folder.json is missing');
+    expect(b.out).toContain('entity note has no design/data/note.json');
+  });
+
+  test('refuses a typical set that fails the fixture check, and writes nothing', () => {
+    const dir = project();
+    edit(dir, 'design/data/folder.json', (j) => {
+      j.typical[0].name = 'Changed';
+    });
+    for (const [mutate, message] of [
+      [(j: Json) => j.typical.splice(2), 'at least 3 records'],
+      [(j: Json) => (j.typical[1].updated = '2026-02-30'), 'expected a date'],
+      [(j: Json) => (j.typical[1].folderId = 'folder-9'), 'names no folder'],
+      [(j: Json) => (j.typical[1].id = j.typical[0].id), 'is unique'],
+    ] as [(j: Json) => unknown, string][]) {
+      const bad = project();
+      edit(bad, 'design/data/note.json', mutate);
+      const folders = readFileSync(join(bad, 'design/data/folder.json'), 'utf8');
+      edit(bad, 'design/data/folder.json', (j) => {
+        j.typical[0].name = 'Changed';
+      });
+      const changed = readFileSync(join(bad, 'design/data/folder.json'), 'utf8');
+      expect(changed).not.toBe(folders);
+      const result = run(bad, 'fixtures');
+      expect([result.code, result.out.includes(message)]).toEqual([1, true]);
+      expect(readFileSync(join(bad, 'design/data/folder.json'), 'utf8')).toBe(changed);
+    }
+  });
+
+  test('replaces a derived set that is itself invalid', () => {
+    const dir = project();
+    const before = readFileSync(notes(dir), 'utf8');
+    edit(dir, 'design/data/note.json', (j) => {
+      j.long = [{ title: null }];
+      j.many = 'nope';
+    });
+    expect(run(dir, 'fixtures').code).toBe(0);
+    expect(readFileSync(notes(dir), 'utf8')).toBe(before);
+  });
+
+  test('refuses a unique value the many set cannot extend, naming its field', () => {
+    const dir = project();
+    edit(dir, 'design/entities.json', (j) => {
+      j.note.fields.rank = { type: 'number', unique: true };
+    });
+    edit(dir, 'design/data/note.json', (j) => {
+      j.typical.forEach((r: Json, i: number) => {
+        r.rank = 9007199254740900 + i;
+      });
+    });
+    const result = run(dir, 'fixtures');
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('design/data/note.json: unique number "rank"');
   });
 
   test('exits 1 when the model does not load, 2 when it cannot run', () => {

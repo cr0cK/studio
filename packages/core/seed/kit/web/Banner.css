@@ -1,5 +1,6 @@
 .banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-12);
   margin: 0;
@@ -19,6 +20,7 @@
 
 .banner__label {
   flex: 1;
+  min-width: var(--size-column-md);
 }
 
 .banner--info {

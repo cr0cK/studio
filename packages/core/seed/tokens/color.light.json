@@ -1,5 +1,12 @@
 {
   "color": {
+    "$extensions": {
+      "studio": {
+        "provenance": {
+          "source": "seed"
+        }
+      }
+    },
     "background": {
       "$type": "color",
       "$value": {

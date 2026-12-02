@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import {
   closeSync,
-  existsSync,
   fchmodSync,
   lstatSync,
   openSync,
@@ -9,7 +8,6 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -18,12 +16,20 @@ import { fileURLToPath } from 'node:url';
 const TEXT = /\.(json|md|tsx?|css|svg)$/;
 const SKIPPED_DIRS = new Set(['.render', '.export', 'extract', 'node_modules']);
 
+function isRealDirectory(path: string): boolean {
+  try {
+    return lstatSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /** The directory holding `design/`: the given one or its nearest parent. */
 export function findDesignRoot(cwd: string): string | undefined {
   let dir = resolve(cwd);
   for (;;) {
-    const candidate = join(dir, 'design');
-    if (existsSync(candidate) && statSync(candidate).isDirectory()) return dir;
+    // `lstat`: a link named design is never followed, so a write never leaves the project.
+    if (isRealDirectory(join(dir, 'design'))) return dir;
     const parent = dirname(dir);
     if (parent === dir) return undefined;
     dir = parent;
@@ -32,11 +38,13 @@ export function findDesignRoot(cwd: string): string | undefined {
 
 export function inGitRepository(dir: string): boolean {
   try {
-    execFileSync('git', ['rev-parse', '--is-inside-work-tree'], {
+    const out = execFileSync('git', ['rev-parse', '--is-inside-work-tree'], {
       cwd: dir,
+      encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     });
-    return true;
+    // Inside `.git` the command succeeds and prints `false`.
+    return out.trim() === 'true';
   } catch {
     return false;
   }

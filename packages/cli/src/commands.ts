@@ -8,6 +8,7 @@ import {
   loadModel,
   renderFixtureFile,
   renderIA,
+  withoutDerivedSets,
 } from '@studio/core';
 import {
   findDesignRoot,
@@ -115,6 +116,8 @@ export function runInit(args: string[], io: Io): number {
   const dir = resolve(io.cwd);
   if (!inGitRepository(dir)) return cannotRun(io, 'not a git repository');
   const target = join(dir, 'design');
+  // Read the seed first: a failure here must not leave an empty design/ behind.
+  const files = initFiles(readSeedFiles(), basename(dir) || 'Product');
   const exists = () => cannotRun(io, 'design/ already exists; init never overwrites it');
   try {
     lstatSync(target);
@@ -128,7 +131,6 @@ export function runInit(args: string[], io: Io): number {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') return exists();
     throw error;
   }
-  const files = initFiles(readSeedFiles(), basename(dir) || 'Product');
   try {
     for (const path of Object.keys(files).sort()) {
       const full = join(dir, path);
@@ -150,24 +152,26 @@ export function runFixtures(args: string[], io: Io): number {
   if (args.length > 0) return cannotRun(io, `fixtures takes no argument, got ${args[0]}`);
   const where = locate(io);
   if ('error' in where) return cannotRun(io, where.error);
-  const { model, findings, fatal } = loadModel(readDesignFiles(where.root));
+  // The derived sets are rewritten whole: only what is kept is read, and `typical` must be valid.
+  const files = withoutDerivedSets(readDesignFiles(where.root));
+  const { model, findings, fatal } = loadModel(files);
   if (fatal) return cannotRun(io, fatal.message);
-  if (hasErrors(findings) || !model.entities) {
-    for (const f of findings) io.stdout(`${formatFinding(f)}\n`);
-    io.stderr('studio: the model does not load; fix it before deriving fixtures\n');
+  const invalid = hasErrors(findings)
+    ? findings
+    : checkModel(files).findings.filter((f) => f.check === 'fixture' && f.severity === 'error');
+  if (invalid.length > 0 || !model.entities) {
+    for (const f of invalid) io.stdout(`${formatFinding(f)}\n`);
+    io.stderr('studio: the fixtures do not load or check; fix them before deriving the sets\n');
     return EXIT.errors;
   }
   const writes: { path: string; text: string }[] = [];
   const problems: string[] = [];
   for (const [name, entity] of Object.entries(model.entities)) {
     const data = Object.hasOwn(model.data, name) ? model.data[name] : undefined;
-    if (!data) {
-      problems.push(`design/data/${name}.json is missing: write its typical set first`);
-      continue;
-    }
+    if (!data) continue; // reported above as a `fixture` finding
     const out = renderFixtureFile(entity, data.sets);
     if (out.ok) writes.push({ path: data.file, text: out.text });
-    else problems.push(`${data.file} ${out.message}`);
+    else problems.push(`${data.file}: ${out.message}`);
   }
   if (problems.length > 0) {
     for (const problem of problems) io.stderr(`studio: ${problem}\n`);

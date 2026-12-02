@@ -44,4 +44,4 @@ Base.
 
 ## Adaptation
 
-Its actions wrap under the label at compact.
+Its actions wrap under the label when the row is too narrow, at compact first.

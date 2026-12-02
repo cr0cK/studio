@@ -1,5 +1,12 @@
 {
   "size-class": {
+    "$extensions": {
+      "studio": {
+        "provenance": {
+          "source": "seed"
+        }
+      }
+    },
     "compact": {
       "$type": "dimension",
       "$value": {

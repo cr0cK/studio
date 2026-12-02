@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'vitest';
-import { checkModel, DERIVED_SET_NAMES, deriveFixtureSets, renderFixtureFile } from './index.js';
+import {
+  checkModel,
+  DERIVED_SET_NAMES,
+  deriveFixtureSets,
+  renderFixtureFile,
+  withoutDerivedSets,
+} from './index.js';
 import type { DataRecord, Entity } from './schema/files.js';
 import { editJson, errors, type Json, notesModel } from './test-support.js';
 
@@ -213,6 +219,95 @@ describe('derived fixture sets (FND §2.4)', () => {
     const before = JSON.stringify(typical);
     deriveFixtureSets(entity, typical);
     expect(JSON.stringify(typical)).toBe(before);
+  });
+});
+
+describe('fields named like inherited members, and values the format cannot hold', () => {
+  const plain = (fields: Entity['fields']): Entity => ({ ...entity, fields });
+
+  test('a unique number named constructor is plain data', () => {
+    const odd = plain(
+      JSON.parse(
+        '{"id":{"type":"string","unique":true},"constructor":{"type":"number","unique":true},' +
+          '"toString":{"type":"string","optional":true}}',
+      ),
+    );
+    const sets = deriveFixtureSets(odd, [
+      { id: 'a', constructor: 4 },
+      { id: 'b', constructor: 9 },
+      { id: 'c', constructor: 1, toString: 'x' },
+    ]);
+    expect(sets.many[0]).toEqual({ id: 'a-1', constructor: 10 });
+    expect(sets.many[499]?.constructor).toBe(509);
+    expect(Object.hasOwn(sets.many[1] as object, 'toString')).toBe(false);
+    expect(sets.sparse[2]).toEqual({ id: 'c', constructor: 1 });
+  });
+
+  test('a unique date past 9999-12-31 or a number not exact in 500 more is refused with its field', () => {
+    const dates = plain({
+      id: { type: 'string', unique: true },
+      due: { type: 'date', unique: true },
+    });
+    const late = [1, 2, 3].map((i) => ({ id: `d${i}`, due: '9999-12-31' }));
+    const a = renderFixtureFile(dates, { typical: late });
+    expect(a).toEqual({
+      ok: false,
+      message: 'unique date "due": 9999-12-31 plus 500 days is past 9999-12-31',
+    });
+    // 9998-01-01 plus 500 days still fits.
+    expect(
+      renderFixtureFile(dates, { typical: late.map((r) => ({ ...r, due: '9998-01-01' })) }).ok,
+    ).toBe(true);
+
+    const numbers = plain({
+      id: { type: 'string', unique: true },
+      n: { type: 'number', unique: true },
+    });
+    const big = [1, 2, 3].map((i) => ({ id: `n${i}`, n: 2 ** 53 }));
+    const b = renderFixtureFile(numbers, { typical: big });
+    expect(b.ok).toBe(false);
+    expect(b.ok ? '' : b.message).toContain('unique number "n"');
+  });
+
+  test('an invalid date in typical is left as it is (the fixture check reports it)', () => {
+    const dates = plain({
+      id: { type: 'string', unique: true },
+      due: { type: 'date', unique: true },
+    });
+    const sets = deriveFixtureSets(dates, [
+      { id: 'a', due: '2026-13-45' },
+      { id: 'b', due: '2026-01-01' },
+      { id: 'c', due: '2026-01-02' },
+    ]);
+    expect(sets.many[0]?.due).toBe('2026-13-45');
+    expect(sets.many[1]?.due).toBe('2026-01-01');
+  });
+});
+
+describe('withoutDerivedSets', () => {
+  test('drops the five derived sets of every data file, and nothing else', () => {
+    const files = {
+      'design/data/a.json': JSON.stringify({
+        typical: [{ id: 'x' }],
+        empty: [],
+        long: [{ title: null }],
+        many: 1,
+        sparse: [],
+        i18n: [],
+        mine: [{ id: 'y' }],
+      }),
+      'design/data/b.json': '{ not json',
+      'design/data/c.json': '[1]',
+      'design/entities.json': '{"empty": 1}',
+    };
+    const out = withoutDerivedSets(files);
+    expect(JSON.parse(out['design/data/a.json'] as string)).toEqual({
+      typical: [{ id: 'x' }],
+      mine: [{ id: 'y' }],
+    });
+    expect(out['design/data/b.json']).toBe('{ not json');
+    expect(out['design/data/c.json']).toBe('[1]');
+    expect(out['design/entities.json']).toBe('{"empty": 1}');
   });
 });
 

@@ -1,5 +1,12 @@
 {
   "radius": {
+    "$extensions": {
+      "studio": {
+        "provenance": {
+          "source": "seed"
+        }
+      }
+    },
     "sm": {
       "$type": "dimension",
       "$value": {

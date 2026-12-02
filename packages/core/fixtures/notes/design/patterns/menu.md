@@ -36,7 +36,7 @@ Pressing an entry runs it and closes the menu.
 
 ## Accessibility
 
-role=menu; entries are reachable by keyboard.
+Entries are native actions, reachable by keyboard; the first takes focus when it opens.
 
 ## Layer
 

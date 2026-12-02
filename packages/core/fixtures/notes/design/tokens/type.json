@@ -1,5 +1,12 @@
 {
   "type": {
+    "$extensions": {
+      "studio": {
+        "provenance": {
+          "source": "seed"
+        }
+      }
+    },
     "family": {
       "sans": {
         "$type": "fontFamily",

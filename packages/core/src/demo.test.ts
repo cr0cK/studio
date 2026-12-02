@@ -74,3 +74,36 @@ test('the demo model has a typical, empty, long, many, sparse and i18n set for e
     expect(sets.many).toHaveLength(500);
   }
 });
+
+test('the seed catalog has the six decision tables and one pattern per component', () => {
+  for (const family of [
+    'overlays',
+    'feedback',
+    'navigation',
+    'forms',
+    'data-display',
+    'empty-states',
+  ]) {
+    expect(seed[`patterns/${family}.md`], family).toMatch(/^\| .* \|\n\| [-| ]+ \|\n\| /m);
+  }
+  const components = Object.keys(seed)
+    .filter((path) => /^kit\/[A-Z][A-Za-z]*\.json$/.test(path))
+    .map((path) => path.slice('kit/'.length, -'.json'.length));
+  for (const name of components) {
+    const file = `patterns/${name.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase()}.md`;
+    expect(seed[file], file).toMatch(new RegExp(`^component: ${name}$`, 'm'));
+  }
+});
+
+test('the placeholder tokens carry their provenance', () => {
+  const files = Object.keys(seed).filter((path) => /^tokens\/.*\.json$/.test(path));
+  expect(files).toHaveLength(8);
+  for (const path of files) {
+    const file = JSON.parse(seed[path] as string) as Record<string, { $extensions?: unknown }>;
+    for (const [group, value] of Object.entries(file)) {
+      expect(value.$extensions, `${path} ${group}`).toEqual({
+        studio: { provenance: { source: 'seed' } },
+      });
+    }
+  }
+});
