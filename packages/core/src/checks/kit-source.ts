@@ -302,6 +302,9 @@ function isDestructiveSelector(selector: string): boolean {
     if (quote) {
       if (ch === '\\') cur += positive.charAt(i++);
       else if (ch === quote) quote = '';
+    } else if (ch === '\\') {
+      cur += ch + positive.charAt(++i);
+      continue;
     } else if (ch === '"' || ch === "'") quote = ch;
     else if (ch === '[') depth++;
     else if (ch === ']') depth = Math.max(0, depth - 1);

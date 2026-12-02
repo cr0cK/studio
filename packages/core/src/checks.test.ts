@@ -905,6 +905,7 @@ describe('review regressions', () => {
       );
     only(add('.list-item:not(.destructive)'), 'status-role-scope');
     only(add('.list-item, .list-item--destructive'), 'status-role-scope');
+    only(add('.list-item--destructive.foo\\[, .list-item'), 'status-role-scope');
     expect(run(add('.list-item--destructive'))).toEqual([]);
   });
 
