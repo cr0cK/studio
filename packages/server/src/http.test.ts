@@ -281,6 +281,14 @@ describe('start (LIV §1)', () => {
     expect(() => statSync(join(dir, 'lock'))).toThrow();
   });
 
+  test('an unreadable log fails the start and leaves no lock', async () => {
+    const root = repo();
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(join(root, 'design', '.studio', 'acks.jsonl'), { recursive: true });
+    await expect(start(root)).rejects.toThrow();
+    expect(() => statSync(join(root, 'design', '.studio', 'lock'))).toThrow();
+  });
+
   test('a new token at each run', async () => {
     const root = repo();
     const first = await start(root);

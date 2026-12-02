@@ -58,7 +58,14 @@ function defaultLaunch(args: string[], cwd: string) {
     child.once('error', () => resolve(1));
     child.once('exit', (code, signal) => resolve(code ?? (signal ? 1 : 0)));
   });
-  return { done, stop: () => void child.kill('SIGTERM') };
+  return {
+    done,
+    stop: () => {
+      child.kill('SIGTERM');
+      // A session that ignores SIGTERM must not keep studio up running after its server closed.
+      setTimeout(() => child.kill('SIGKILL'), 3000).unref();
+    },
+  };
 }
 
 async function defaultOpen(url: string): Promise<boolean> {

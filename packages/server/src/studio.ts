@@ -137,7 +137,14 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
   }
   const lock: LockHandle = locked.lock;
   const token = randomBytes(32).toString('base64url');
-  const bridge = new Bridge(new Store(studioDir), {
+  let store: Store;
+  try {
+    store = new Store(studioDir);
+  } catch (error) {
+    await lock.release(); // an unreadable log: the studio does not start, and the lock is not kept
+    throw error;
+  }
+  const bridge = new Bridge(store, {
     mode: o.mode,
     agent: o.agent,
     describe: () => describe(o.root),
