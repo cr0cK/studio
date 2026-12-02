@@ -235,6 +235,49 @@ describe('stress sets and open flags', () => {
     expect(flags?.which).not.toBe('note-1');
   });
 
+  test('each way to name a module is a reference: require, backticks, dynamic import', () => {
+    for (const ref of ['require(`./only.js`)', "import('./only.js')", "require('./only.js')"]) {
+      const files = notesModel();
+      files['design/kit/web/only.ts'] = 'export const x = 1;\n';
+      files['design/kit/web/Switch.tsx'] =
+        `const h = ${ref};\nvoid h;\n${files['design/kit/web/Switch.tsx']}`;
+      expect(impactOf(load(files), 'design/kit/web/only.ts').pages, ref).toContain('settings');
+    }
+  });
+
+  test('a shared open flag follows the reader whose records hold the open id', () => {
+    const files = notesModel();
+    const file = 'design/pages/notes/notes-list.json';
+    const page = JSON.parse(files[file] as string);
+    page.data.other = { entity: 'folder', cardinality: 'many' };
+    const visit = (value: unknown): boolean => {
+      if (Array.isArray(value)) {
+        const at = value.findIndex(
+          (n) => n && typeof n === 'object' && n.type === 'Collection' && n.props?.bind === 'notes',
+        );
+        if (at >= 0) {
+          value[at].props.open = 'which';
+          // a folder collection reading typical comes first; the flag names a note
+          value.splice(at, 0, { type: 'Collection', props: { bind: 'other', open: 'which' } });
+          return true;
+        }
+        return value.some(visit);
+      }
+      return !!value && typeof value === 'object' && Object.values(value).some(visit);
+    };
+    expect(visit(page)).toBe(true);
+    for (const state of page.states) {
+      state.data.other = 'typical';
+      if (state.id === 'NOTES-LIST') state.flags = { which: 'note-1' };
+    }
+    files[file] = JSON.stringify(page, null, 2);
+    const states =
+      withStressSet(load(files), 'many').pages.find((p) => p.id === 'notes-list')?.page.states ??
+      [];
+    expect(states.find((x) => x.id === 'NOTES-LIST')?.flags?.which).toMatch(/-1$/);
+    expect(states.find((x) => x.id === 'NOTES-LIST')?.flags?.which).not.toBe('note-1');
+  });
+
   test('an import with a comment before the specifier is still an import', () => {
     const files = notesModel();
     files['design/kit/web/helper.ts'] = 'export const label = "x";\n';

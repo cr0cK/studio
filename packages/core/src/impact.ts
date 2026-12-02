@@ -1,4 +1,5 @@
 import { parseFrontMatter } from './checks/docs.js';
+import { moduleSpecifiers } from './checks/kit-source.js';
 import { type CNode, composeState, layerOf, walkComposed } from './compose.js';
 import { type Model, type PageEntry, walkNodes } from './model.js';
 import { own } from './own.js';
@@ -144,10 +145,14 @@ class Reach {
     const imports = new Map<string, string[]>();
     for (const file of files) {
       const found: string[] = [];
-      for (const m of this.model.files[file]?.matchAll(
-        /(?:from|import|require)(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\(?(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*['"](\.{1,2}\/[^'"]+)['"]/g,
-      ) ?? []) {
-        const target = resolveRelative(file, m[1] as string, files);
+      const text = this.model.files[file] ?? '';
+      // Source files are parsed as the kit check parses them; a stylesheet has `@import`.
+      const specs = file.endsWith('.css')
+        ? [...text.matchAll(/@import\s*(?:url\()?\s*['"]([^'"]+)['"]/g)].map((m) => m[1] as string)
+        : moduleSpecifiers(file, text);
+      for (const spec of specs) {
+        if (!/^\.{1,2}\//.test(spec)) continue;
+        const target = resolveRelative(file, spec, files);
         if (target) found.push(target);
       }
       imports.set(file, found);

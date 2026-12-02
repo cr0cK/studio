@@ -348,8 +348,8 @@ test(
       replaceIn(
         f,
         'design/entities.json',
-        '"icon": "folder"\n          }',
-        '"icon": {\n              "bind": "name"\n            }\n          }',
+        '"row": [\n        {\n          "type": "ListItem"',
+        '"row": [\n        {\n          "type": "Icon",\n          "props": { "name": { "bind": "name" } }\n        },\n        {\n          "type": "ListItem"',
       );
       replaceIn(
         f,
@@ -369,13 +369,25 @@ test(
 );
 
 test(
-  'a kit dialog without aria-modal gets it, on the Dialog element itself',
+  'a kit dialog without aria-modal gets it, and its markup stays intact',
   async () => {
     const files = edit((f) => {
       replaceIn(f, 'design/kit/web/Dialog.tsx', ' aria-modal="true"', '');
+      replaceIn(
+        f,
+        'design/kit/web/Dialog.tsx',
+        '<section className="dialog"',
+        '<section className="dialog"',
+      );
+      f['design/kit/web/Dialog.tsx'] = (f['design/kit/web/Dialog.tsx'] as string).replace(
+        /(<section[^>]*>)/,
+        '$1<img src="https://example.test/a.png" alt="" />',
+      );
     });
     const dialog = await draw(files, 'notes-list', 'NOTES-DELETE-CONFIRM', 1280);
     expect(dialog.html).toMatch(/<section[^>]*class="dialog"[^>]*aria-modal="true"/);
+    expect(dialog.html).toMatch(/<link[^>]*example\.test\/a\.png[^>]*>/);
+    expect(dialog.html).not.toMatch(/>[^<]*preload[^<]*</);
   },
   TIMEOUT,
 );
@@ -388,7 +400,7 @@ test(
         ?.replace('import type', "import * as React from 'react';\nimport type")
         .replace(
           '{slots.content}',
-          "{(() => { if (React.Children.count(slots.content) === 2) throw new Error('two'); return slots.content; })()}",
+          "{(() => { if (React.Children.toArray(slots.content).some((c) => typeof (c as React.ReactElement).type !== 'string')) throw new Error('two'); return slots.content; })()}",
         ) as string;
     });
     const page = await draw(files, 'overview', 'OVERVIEW');

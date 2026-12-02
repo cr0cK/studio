@@ -124,3 +124,9 @@ test('a percentage gap is measured as laid out', async () => {
   expect(ids(await run(flex('8px')))).not.toContain('off-scale-spacing');
   expect(ids(await run(flex('calc(100% / 21.875)')))).not.toContain('off-scale-spacing');
 });
+
+test('a calc() gap with a percentage reads the content box of a padded container', async () => {
+  const box = `<h1>t</h1><div style="display:flex;width:216px;padding:8px;gap:calc(4% + 8px)"><span>a</span><span>b</span></div>`;
+  // content 200 px: 4% + 8px = 16 px, on the scale (a padding-box read gives 16.64 px)
+  expect(ids(await run(box))).not.toContain('off-scale-spacing');
+});

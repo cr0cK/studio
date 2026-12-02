@@ -50,19 +50,32 @@ export function measure(args: MeasureArgs): RawFinding[] {
     return Number.isFinite(n) ? n : 0;
   };
   /** A gap as laid out: a percentage or calc() is resolved against the content box, as Chromium does. */
-  const usedGap = (el: Element, value: string, axis: 'width' | 'height'): number => {
+  const usedGap = (el: Element, input: string, axis: 'width' | 'height'): number => {
+    let value = input;
     if (/^-?[\d.]+px$/.test(value)) return px(value);
     // A percentage row gap reads the container's height: 0 unless that is definite, which a page
     // of flowing content never is.
     if (axis === 'height' && value.includes('%')) return 0;
     const cs = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
     const box =
       axis === 'width'
-        ? el.clientWidth - px(cs.paddingLeft) - px(cs.paddingRight)
-        : el.clientHeight - px(cs.paddingTop) - px(cs.paddingBottom);
-    const pct = /^(-?[\d.]+)%$/.exec(value);
-    if (pct) return (Number.parseFloat(pct[1] as string) * Math.max(box, 0)) / 100;
-    // calc() mixing units: resolve it on an out-of-flow probe, whose percentages read the padding box.
+        ? rect.width -
+          px(cs.paddingLeft) -
+          px(cs.paddingRight) -
+          px(cs.borderLeftWidth) -
+          px(cs.borderRightWidth)
+        : rect.height -
+          px(cs.paddingTop) -
+          px(cs.paddingBottom) -
+          px(cs.borderTopWidth) -
+          px(cs.borderBottomWidth);
+    // Percentages read the content box: write them as pixels, so the probe's padding box is moot.
+    const resolved = value.replace(
+      /(-?[\d.]+)%/g,
+      (_, n: string) => `${(Number.parseFloat(n) * Math.max(box, 0)) / 100}px`,
+    );
+    value = resolved;
     const before = (el as HTMLElement).style.position;
     if (cs.position === 'static') (el as HTMLElement).style.position = 'relative';
     const probe = document.createElement('div');
