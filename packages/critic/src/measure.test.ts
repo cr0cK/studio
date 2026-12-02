@@ -130,3 +130,9 @@ test('a calc() gap with a percentage reads the content box of a padded container
   // content 200 px: 4% + 8px = 16 px, on the scale (a padding-box read gives 16.64 px)
   expect(ids(await run(box))).not.toContain('off-scale-spacing');
 });
+
+test('a percentage gap under a transform is read in layout pixels', async () => {
+  const body = `<h1>t</h1><div style="display:flex;width:200px;gap:4%;transform:scaleX(0.5);transform-origin:0 0"><span>a</span><span>b</span></div>`;
+  // 4% of 200 px is 8 px, on the scale, scaled or not
+  expect(ids(await run(body))).not.toContain('off-scale-spacing');
+});

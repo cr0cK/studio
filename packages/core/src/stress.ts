@@ -66,18 +66,17 @@ export function withStressSet(model: Model, set: string): Model {
           const value = state.flags[flag];
           // Only a collection whose binding was substituted has its record remapped; a flag two
           // collections share follows the first of them that reads `typical`.
-          const reader = readers.find(({ bind, entity }) => {
+          if (typeof value !== 'string') continue;
+          const readsTypical = readers.filter(({ bind }) => {
             const reads = own(state.data, bind);
-            return (
-              reads !== undefined &&
-              usesTypical(reads) &&
-              typeof value === 'string' &&
-              (own(model.data, entity)?.sets.typical ?? []).some((r) => r.id === value)
-            );
+            return reads !== undefined && usesTypical(reads);
           });
-          if (typeof value === 'string' && reader) {
-            next.flags[flag] = stressId(reader.entity, value);
-          }
+          if (readsTypical.length === 0) continue;
+          const holder = readsTypical.find(({ entity }) =>
+            (own(model.data, entity)?.sets.typical ?? []).some((r) => r.id === value),
+          );
+          // A record the substituted collections never held stays closed, whatever `many` generates.
+          next.flags[flag] = holder ? stressId(holder.entity, value) : `${value}\u0000none`;
         }
       }
       return next;

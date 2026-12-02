@@ -289,3 +289,43 @@ describe('stress sets and open flags', () => {
     expect(impactOf(load(files), 'design/kit/web/helper.ts').pages).toContain('settings');
   });
 });
+
+describe('import forms in helpers', () => {
+  test('a TypeScript assertion does not hide a later re-export; a css import may carry a comment', () => {
+    const files = notesModel();
+    files['design/kit/web/deep.ts'] = 'export const d = 1;\n';
+    files['design/kit/web/helper2.ts'] =
+      "export const n = <number>1;\nexport * from './deep.js';\n";
+    files['design/kit/web/Switch.tsx'] =
+      `import './helper2.js';\n${files['design/kit/web/Switch.tsx']}`;
+    expect(impactOf(load(files), 'design/kit/web/deep.ts').pages).toContain('settings');
+    files['design/kit/web/shared.css'] = '.s { color: red; }\n';
+    files['design/kit/web/Switch.css'] =
+      `@import /* t */ "./shared.css";\n${files['design/kit/web/Switch.css']}`;
+    expect(impactOf(load(files), 'design/kit/web/shared.css').pages).toContain('settings');
+  });
+
+  test('a record the substituted collections never held stays closed under stress', () => {
+    const files = notesModel();
+    const file = 'design/pages/notes/notes-list.json';
+    const page = JSON.parse(files[file] as string);
+    const visit = (value: unknown): boolean => {
+      if (Array.isArray(value)) {
+        const c = value.find((n) => n?.type === 'Collection' && n.props?.bind === 'notes');
+        if (c) {
+          c.props.open = 'which';
+          return true;
+        }
+        return value.some(visit);
+      }
+      return !!value && typeof value === 'object' && Object.values(value).some(visit);
+    };
+    expect(visit(page)).toBe(true);
+    for (const s of page.states) if (s.id === 'NOTES-LIST') s.flags = { which: 'note-1-1' };
+    files[file] = JSON.stringify(page, null, 2);
+    const states =
+      withStressSet(load(files), 'many').pages.find((p) => p.id === 'notes-list')?.page.states ??
+      [];
+    expect(states.find((x) => x.id === 'NOTES-LIST')?.flags?.which).not.toBe('note-1-1');
+  });
+});

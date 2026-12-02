@@ -40,7 +40,8 @@ function importProblem(model: Model, from: string, spec: string): string | undef
 
 /** The module specifiers a kit source file names: imports, re-exports, `import()` and `require()`. */
 export function moduleSpecifiers(file: string, text: string): string[] {
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
   const out: string[] = [];
   const visit = (node: ts.Node): void => {
     if (

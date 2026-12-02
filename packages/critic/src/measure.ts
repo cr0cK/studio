@@ -58,9 +58,13 @@ export function measure(args: MeasureArgs): RawFinding[] {
     if (axis === 'height' && value.includes('%')) return 0;
     const cs = getComputedStyle(el);
     const rect = el.getBoundingClientRect();
+    // A transform scales what getBoundingClientRect reads, not the layout the gap is resolved in.
+    const layoutSize =
+      axis === 'width' ? (el as HTMLElement).offsetWidth : (el as HTMLElement).offsetHeight;
+    const scale = layoutSize > 0 ? rect[axis] / layoutSize : 1;
     const box =
       axis === 'width'
-        ? rect.width -
+        ? rect.width / scale -
           px(cs.paddingLeft) -
           px(cs.paddingRight) -
           px(cs.borderLeftWidth) -
@@ -81,7 +85,7 @@ export function measure(args: MeasureArgs): RawFinding[] {
     const probe = document.createElement('div');
     probe.style.cssText = `position:absolute;visibility:hidden;padding:0;border:0;margin:0;${axis}:${value}`;
     el.appendChild(probe);
-    const used = probe.getBoundingClientRect()[axis];
+    const used = probe.getBoundingClientRect()[axis] / scale;
     probe.remove();
     (el as HTMLElement).style.position = before;
     return used;
