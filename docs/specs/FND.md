@@ -68,11 +68,11 @@ where the code goes.
 | `design/.gitignore` | Lists `/.render/` and `/.export/`, written by `studio init` |
 
 - `packages/core` holds one zod schema per JSON file. Every schema is strict: an unknown field is
-  an error, except under a `$extensions` key, which any object of a token file may hold and which
-  studio keeps as it is. `model` is `1`; a model with another value is refused, exit 2, with the
+  an error, except under a `$extensions` key, which a token or a group of a token file may hold
+  (never inside a `$value`) and which studio keeps as it is. `model` is `1`; a model with another value is refused, exit 2, with the
   version it needs.
-- Every JSON file of studio's own (not tokens) and every pattern's front matter carries
-  `provenance` (§6.3).
+- Every JSON file of studio's own (not tokens, not `design/extract/`) and every pattern's front
+  matter carries `provenance` (§6.3).
 - Names: kit components are PascalCase, pages, archetypes, patterns, icons and features are
   kebab-case, token paths are dot-separated lowercase, state ids are uppercase with dashes.
 - Every JSON file studio writes is formatted with 2 spaces, keys in the order of its schema, and
@@ -111,11 +111,14 @@ where the code goes.
     `success`, `info`, each with its text role `on-<role>`, and `border`, `focus`.
   - A project may add roles: a surface role `X` with its `on-X`; a text variant
     `on-<role>-<variant>` (such as `on-surface-muted`); or a non-text role (no `on-` form, such as
-    `border-strong`).
+    `border-strong`). An `on-` role is checked over the longest role `R` such that its name after
+    `on-` is `R` or starts with `R-`.
+  - `background` is opaque.
   - Both theme files hold exactly the same paths.
 - **Contrast**: each `on-<role>` and `on-<role>-<variant>` over its `<role>`, and `on-surface`
   over `background`, is at least 4.5:1 in each theme; each non-text role over `surface` is at
-  least 3:1. A color with alpha is composited over the role it is checked against first. A pair
+  least 3:1. A color with alpha is composited over the role it is checked against, itself
+  composited over `background` first. A pair
   below is a `token-contrast` finding.
 - **Space**: `space.<n>` dimensions, where `<n>` is the value in px; each a multiple of 4, plus
   `space.0`. At most 10 steps. A value off the grid, or a name that differs from the value, is a
@@ -145,7 +148,7 @@ where the code goes.
   - `fields` maps a field name to `{ type: "string" | "number" | "boolean" | "date" | "enum",
     values? (enum), optional?, key?, unique?, ref? }`. A `date` is written `YYYY-MM-DD`. Every
     entity has an `id` field, `string`, `unique`. `unique` is allowed on `string`, `number` and
-    `date` fields only. `key: true` marks a field used to join or group (a workspace id on an
+    `date` fields only, never with `key`. `key: true` marks a field used to join or group (a workspace id on an
     agent); `ref` names the entity a key points to.
   - `views` has `ref` (inline chip), `row`, `card` and `header`, each a list of nodes (§2.7) in
     which a prop value may be `{ "bind": "<field>" }`. Only entity views may bind fields.
@@ -158,8 +161,8 @@ where the code goes.
     separated by spaces, until it is at least three times its length and at least 40 characters,
     then its first 40 characters have their spaces replaced by `-`; an empty string stays empty;
   - `many`: 500 records, record `n` (1 to 500) being `typical`'s record `(n - 1) mod count`;
-    `id` and each `unique` field get the suffix `-<n>`, or `+ n` for a `number` and `+ n` days for
-    a `date`; other fields, `key` fields included, keep their values, so groups and joins hold;
+    `id` and each `unique` `string` field get the suffix `-<n>`; a `unique` `number` becomes
+    typical's largest value `+ n`, and a `unique` `date` typical's latest `+ n` days; other fields, `key` fields included, keep their values, so groups and joins hold;
   - `sparse`: every optional field removed;
   - `i18n`: each `string` field not `key`, not `unique` and not `id`, when not empty, gets a space
     and then `àéîõü` repeated and cut so the result is 30 % longer, rounded up.
@@ -187,8 +190,12 @@ where the code goes.
     credential prompt answered or cancelled by its own actions; the default is `true`.
   - `adapt` maps a size class to `{ as?: <component>, variant?: {...}, overflow?: { slot, keep,
     into: "Menu" } }`: the form it takes at that class. `as` draws another component in its place,
-    with the same props and slots, on that component's layer. `overflow` keeps the first `keep`
-    nodes of a `many` slot and moves the others into a `Menu` drawn at the end of the slot.
+    with the same props and slots, on that component's layer; it excludes `variant` and
+    `overflow`, the replacement is checked against its own contract, and it does not adapt again.
+    The model checks that name a component (`destructive-confirmed`, `long-form-in-modal`) read
+    the type the node was written with. `overflow` keeps the first `keep`
+    nodes of a `many` slot and moves the others into a `Menu` drawn at the end of the slot, whatever
+    the slot `accepts`.
   - `examples` lists `{ label, variant?, state?, props, slots? }`, the instances a kit sheet
     draws (LIV). Without it, a sheet draws each variant in each state, with string props set to
     their prop name, icon props to the first icon of `icons/index.json`, and each required slot
@@ -290,15 +297,17 @@ where the code goes.
   - In a `list-detail` page, a `one` binding named `selected` selects the record whose detail is
     drawn (§2.6); absent or `empty`, no record is selected.
   - `flags` maps a flag name to a string or boolean.
-  - `overlay` is a node, or a list of nodes ordered by layer, whose components have a `layer`,
-    each drawn on its layer over the page.
+  - `overlay` is a node, or a list of nodes ordered by layer, at most one per layer, whose
+    components have a `layer`, each drawn on its layer over the page. Each one must be allowed
+    over the one before it in that order, the first over `base`.
   - `viewports` names extra viewports of `studio.json` this state is drawn at (§2.8).
   - A node's `when` maps flags, and bindings as `@<binding>`, to a value or a list of values;
     the node is drawn only when every entry holds. A binding's value for `when` is the set name
     the state gives (`typical` for `typical/h1`), `loading` or `error`, also while the critic
     substitutes a stress set (§4.2).
-- When the critic substitutes a stress set, `<set>/<record id>` becomes the record at the same
-  index in the stress set.
+- When the critic substitutes a stress set, `<set>/<record id>`, and an `open` flag naming a
+  record, become the record at the same index modulo the stress set's length; with `empty`,
+  no record.
 - State ids are unique across the whole model, so an action's `to` is a state id alone.
 - Every page has, for each `many` binding not `local`, a state where it is `empty`, one where it
   is `loading`, and one where it is `error`; for each `one` binding not `local`, `loading` and
@@ -356,7 +365,8 @@ where the code goes.
 - **Failures**: before a page renders, each kit component used by the state is rendered alone
   with its node's props; a component whose bundle fails to build, or which throws, is replaced by
   a labeled error box in the full render, and each such failure is a `render` finding. The rest
-  of the page renders.
+  of the page renders. If the full render still throws, the state is drawn from its instances
+  rendered alone, and a `render` finding gives the error.
 
 ## 4. The critic
 
@@ -380,7 +390,7 @@ of the elements at fault.
 | `states-required` | §2.7 |
 | `entity-text` | A page `Text` holds a value of a `string` field of a fixture record of an entity the page binds: entity data reaches a page only through its views |
 | `primary-action` | In a state's composed tree, more than one `Button` of variant `primary` on the base layer or in one overlay (a `Collection`'s view counts once), or, for an archetype with `primaryAction: "one"`, none in a state where no binding is `loading` or `error` |
-| `overlay-single` | A state opens more than one `modal` overlay, or an overlay on a layer it may not open over, by `layers.json` |
+| `overlay-single` | A state opens more than one overlay on one layer, or an overlay over one it may not open over, by `layers.json` and §2.7 |
 | `overlay-dismiss` | A `dismissible` `modal` or `drawer` overlay does not hold exactly one action of kind `dismiss`, a non-`dismissible` one holds any, or an overlay's primary action is a `dismiss` |
 | `destructive-confirmed` | An action of kind `destructive` outside a `Dialog` has no `confirm`, or its `confirm` names a state whose overlay is not a `Dialog` holding a `destructive` action |
 | `long-form-in-modal` | A `Dialog` holds more than 3 input components (`TextField`, `Switch`, and any contract with a `value` prop) |
@@ -434,7 +444,7 @@ of the elements at fault.
 | `ia` | `schema` (entity `views` and page `tree` may be empty, pages may have no state), `unknown-ref` between pages, entities and navigation, `design-md`, `pattern`, `fixture`, every token check |
 | `direction` | as `ia`, plus `sample`, and every check on the page flagged `"sample": true` |
 | `kit` | as `direction`, plus every `kit-*` and `status-*` check, and entity views required |
-| `layout` | as `kit`, plus every check on the layout drawn with an empty page |
+| `layout` | as `kit`, plus every check on the layout drawn around an empty `settings` page titled with the product's name |
 | `pages` | everything |
 
 ## 5. The CLI
@@ -444,7 +454,7 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
 
 | Command | Does |
 |---|---|
-| `studio init [--extract <path>...]` | Writes `design/` with `studio.json` (`stage: ia`, `minTarget: 44`), `.gitignore`, the seed catalog, and placeholder tokens: a neutral palette and scales that pass every token check; refuses (exit 2) when `design/` exists. With `--extract`, also runs the scanner of §6 on each path |
+| `studio init [--extract <path>...]` | Writes `design/` with `studio.json` (`stage: ia`, `minTarget: 44`), `.gitignore`, a `DESIGN.md` with its two empty sections, the seed catalog, and placeholder tokens: a neutral palette and scales that pass every token check; refuses (exit 2) when `design/` exists. With `--extract`, also runs the scanner of §6 on each path |
 | `studio extract <path>...` | Runs the scanner again; writes only `design/extract/` |
 | `studio fixtures` | Rewrites the derived fixture sets of §2.4 |
 | `studio ia` | Rewrites `design/IA.md` from the model: entities with their fields, pages with route, archetype and bindings, navigation |
@@ -457,9 +467,11 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
 - **Impact** is a graph: a page uses its archetype, the components and entities of its composed
   trees at every size class, their views, contracts, implementations, icons and fixtures, and
   the layout. A component, entity or icon used by the layout reaches every page. A token reaches
-  the components whose contract lists it, and every page when it is a color, type, size class or
-  layer elevation token; `studio.json`, `layers.json`, `size-class.json` and the layout reach
-  every page. A pattern reaches the pages of its `component`.
+  the components whose contract lists it, and the pages of the layers it is the elevation of; any
+  other token (color, space, size, type) reaches every page; `studio.json`, `layers.json`, `size-class.json` and the layout reach
+  every page. A pattern reaches the pages of its `component`; a kit file imported by a component
+  reaches that component's pages. A deleted or renamed file's impact is computed on `HEAD`'s
+  model.
 
 ## 6. Extraction from an existing product
 
@@ -524,7 +536,8 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
 - **What it must remove**: at most the 7 type roles; every spacing on the scale; each entity
   (host, key, agent, shell, workspace, pane) drawn only through its views (`entity-text`); a
   status never by color alone (`status-role-scope`, `status-cue`); one dismissal control per
-  overlay; zero error findings over every state and viewport.
+  dismissible overlay, none in a non-dismissible one (`overlay-dismiss`); zero error finding from
+  `studio check`.
 - **Fidelity**: the visual critic compares each rebuilt state with the same state of the input
   mockup, and lists content or actions the rebuild dropped. Each one is restored, or kept as a
   deviation with its reason in the run's report.
@@ -547,8 +560,8 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
   that explains the request. It never edits `design/` itself, except `DESIGN.md` and
   `studio.json`'s `stage`; it dispatches workers, one item each, never two workers on one item,
   and runs independent workers in parallel. An item is a component (its contract,
-  implementation and stylesheet), a theme pair (both color files), one other token file, an
-  entity with its fixtures, the layout, or a page.
+  implementation and stylesheet), a theme pair (both color files), one other token file, the
+  entities (`entities.json` with every fixture file, one worker), the layout, or a page.
 - **A worker** edits only its item, then runs `studio check` on what it touched (a kit or token
   change: on every page `studio impact` lists), fixes its findings, and returns once none is an
   error, or after 5 rounds with the findings left. The art director sends a worker that returns
@@ -564,9 +577,10 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
      navigation; `stage: ia`. It shows `studio ia`'s `IA.md` and stops for the owner.
   2. **Direction**: tokens, extracted (brownfield) or proposed (greenfield: two or three
      directions), and one page flagged `"sample": true`, drawn with the seed kit; `stage:
-     direction`. For several directions, it writes each in turn into `design/tokens/` and renders
-     the sample into `design/.render/direction-<n>/`; it shows those contact sheets and stops for
-     the owner, who picks one, which it writes back.
+     direction`. For several directions, a tokens worker writes each in turn into
+     `design/tokens/`, and the sample is rendered into `design/.render/direction-<n>/` with the
+     tokens kept there; it shows those contact sheets and stops for the owner, who picks one,
+     which a tokens worker writes back.
   3. **Kit**, then 4. **layout**, then 5. **pages**, one worker per page; the stage moves on at
      each step.
   Each step ends with `studio check` clean for its stage (§4.4). No page beyond the sample is
@@ -613,7 +627,8 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
   `Preview` is replaced).
 - `packages/critic` (new): the render worker, esbuild, Playwright, axe and the render checks;
   it depends on `core` and `renderer-web`.
-- `packages/cli`: file system access, git, the commands of §5; it depends on `core` and `critic`.
+- `packages/cli`: file system access, git, the commands of §5; it depends on `core`, and on
+  `critic` from FND-P3.
 - Relative imports carry their `.js` extension. A package that uses Node APIs lists
   `@types/node` and `"types": ["node"]` in its `tsconfig.json`; `core` and `renderer-web` do not.
 - TypeScript 7 has no compiler API: the kit source checks parse TSX with `typescript@5` (as the
@@ -632,7 +647,8 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
 - **Restrictions**: no render check (FND-P3); `--changed` and `impact` arrive with FND-P3; the
   seed catalog arrives with FND-P2.
 - **Acceptance**: the demo model checks clean; one invalid variant of it per model check id
-  raises exactly that finding, with its file and pointer; malformed JSON gives its line; an
+  raises exactly that finding, with its file and its pointer (JSON) or line (TSX, CSS, Markdown);
+  malformed JSON gives its line; an
   unsupported `model` exits 2; `studio check --json` output parses against the finding schema;
   exit codes 0, 1 and 2 tested.
 - **Notes**: zod 4 `z.strictObject`, with `$extensions` allowed by a catchall where §2.1 says;
@@ -662,7 +678,7 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
   the page from the pieces, keeping the same findings.
 - **Scope**: §3, the render checks of §4.2, `studio render`, `render --all` and its contact
   sheet, `studio impact`, `studio check --changed`, `packages/critic`; the CI installs Chromium
-  (`pnpm exec playwright install --with-deps chromium`) before `pnpm check`, and the browser tests
+  (`pnpm --filter @studio/critic exec playwright install --with-deps chromium`) before `pnpm check`, and the browser tests
   get a 60 s timeout.
 - **Acceptance**: the demo model renders with zero error finding at every width, viewport and
   theme; one variant of it per render check id raises exactly that finding, and one legitimate
@@ -694,7 +710,8 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
 
 - **Prototype, first**: a throwaway script compiles a restricted JSX (one element per node, the
   node's fields as attributes, slots as `<slot name>` children, no expression but string and
-  number literals) to the JSON page model. On a scratch model with the seed kit and the entities
+  number literals; an object or list value, such as an action or a `when`, is one attribute
+  holding its JSON as a string) to the JSON page model. On a scratch model with the seed kit and the entities
   host, key and agent, for 5 states of the pinned input (`SSH-MACHINES`, `AUT-KEYS-LIST`,
   `FEED-BY-WS`, `TERM-FULL-PREVIEW`, `AUT-DELETE-KEY-CONFIRM`), a page worker writes each page as
   JSON, then, in a fresh session, as that JSX checked through the script, alternating which goes
