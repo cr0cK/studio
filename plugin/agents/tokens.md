@@ -32,8 +32,8 @@ git.
   each a `typography` token with `fontFamily`, `fontSize`, `fontWeight`, `lineHeight` (a number)
   and `letterSpacing` (a dimension). Font files named in `$extensions.studio.fontFiles` must exist
   under `design/fonts/`; use system font stacks when you have no file. When the brief names font
-  files (and their licenses), you own `design/fonts/`: copy each with `cp <source> design/fonts/`
-  (one file per Bash call, no wildcard), the license files too, then map each weight to its file.
+  files (and their licenses), you own `design/fonts/`: create the folder with `mkdir design/fonts`, then copy each with
+  `cp <source> design/fonts/<same file name>` (one file per Bash call, no wildcard), the license files too, then map each weight to its file.
 - `radius.json`, `elevation.json` (`shadow`): free scales, at most 6 steps. Keep the paths the kit
   contracts and `layers.json` use.
 - Never delete or rename a path another file uses (`studio impact <path>` lists the pages that read

@@ -22,14 +22,19 @@ for (const [r, ss] of byRoute) console.log("- `" + r + "`: " + ss.map((s) => s.i
 BRIEF=$(sed -e "s#{{STATES}}#$W/states#g" -e "s#{{BEFORE}}#$W/before#g" "$HERE/brief.md")
 BRIEF=${BRIEF//\{\{PAGES\}\}/$PAGES}
 cd "$REPO" || exit 2
+# Narrow allow list: no wildcard on git or cp. The font copies are one exact rule per file.
+ALLOW=(Task Read Glob Grep "Edit(design/**)" "Write(design/**)" "Bash(studio:*)"
+  "Bash(git add design:*)" "Bash(git commit:*)" "Bash(mkdir design/fonts)")
+for f in Inter-Regular Inter-Medium Inter-SemiBold Inter-Bold JetBrainsMonoNL-Regular JetBrainsMonoNL-Medium \
+  JetBrainsMonoNL-SemiBold JetBrainsMonoNL-Bold OFL-Inter OFL-JetBrainsMono; do
+  ext=ttf; case $f in OFL-*) ext=txt;; esac
+  ALLOW+=("Bash(cp app/assets/fonts/$f.$ext design/fonts/$f.$ext)")
+done
 echo "started $(date -Is) model=$MODEL" > "$W/run-$N.txt"
 timeout 5400 systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0 -- \
   claude -p --plugin-dir "$STUDIO/plugin" --setting-sources project --strict-mcp-config --model "$MODEL" \
   --add-dir "$W/states" "$W/before" \
-  --allowedTools "Task" "Read" "Glob" "Grep" "Edit(design/**)" "Write(design/**)" \
-    "Bash(studio:*)" "Bash(git status:*)" "Bash(git add:*)" "Bash(git commit:*)" "Bash(git log:*)" \
-    "Bash(git diff:*)" "Bash(git restore:*)" "Bash(git clean:*)" "Bash(ls:*)" "Bash(cat:*)" \
-    "Bash(mkdir design/*)" "Bash(cp app/assets/fonts/*)" "Bash(date:*)" \
+  --allowedTools "${ALLOW[@]}" \
   --max-turns 600 --output-format stream-json --verbose \
   "Use the studio:direct skill, unattended: $BRIEF" < /dev/null > "$W/transcript-$N.jsonl" 2> "$W/claude-$N.err"
 echo "exit=$? finished $(date -Is)" >> "$W/run-$N.txt"

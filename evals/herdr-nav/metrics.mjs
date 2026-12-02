@@ -11,7 +11,7 @@
 // A text style is the tuple (font family, size, weight, line height, letter spacing, style,
 // transform) of an element with its own visible text. A spacing value is a non-zero computed
 // padding, margin or gap, in px (at most 64), of a visible element inside the screen root
-// (`.phone` in the mockup, `body` in a rendered state).
+// (`.phone` in the mockup, `.studio-screen` in a rendered state).
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -29,7 +29,7 @@ export function measureDocument() {
   const px = (v) => (v.endsWith('px') ? Math.round(Number.parseFloat(v) * 100) / 100 : null);
   // The mockup's viewer centers `.phone` in a body with its own padding: measure the screen only.
   // Spacing above 64 px is a centering margin resolved from `auto`, not a spacing choice.
-  const root = document.querySelector('.phone') ?? document.body;
+  const root = document.querySelector('.phone, .studio-screen') ?? document.body;
   for (const el of [root, ...root.querySelectorAll('*')]) {
     if (el.closest('svg, script, style, template, [hidden], [aria-hidden="true"] svg')) continue;
     const cs = getComputedStyle(el);
@@ -119,7 +119,7 @@ async function after(browser, dir, theme) {
   const perState = {};
   const ctx = await browser.newContext({ deviceScaleFactor: 1 });
   const page = await ctx.newPage();
-  const files = readdirSync(dir).filter((f) => f.endsWith(`.${theme}.html`.replace('.html', '')) || f.endsWith('.html'));
+  const files = readdirSync(dir).filter((f) => f.endsWith('.html'));
   const wanted = new Map(parseStates().map((s) => [s.id, s.vp === 'phone' ? '375' : s.vp]));
   for (const [id, vp] of wanted) {
     const f = `${id}.${theme}.${vp}.html`;
