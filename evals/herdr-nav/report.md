@@ -1,109 +1,105 @@
 # FND-P6: herdr's `NAV`, rebuilt (run report)
 
-Spec commit 7937ce3. Studio code under test: branch `sdp/fnd-p6` (plugin, CLI, renderer, critic of `sdp/fnd-p5`'s base d13143e plus
-the commits of this PR).
+Spec commit 7937ce3. Studio under test: branch `sdp/fnd-p6` (the P5 plugin and CLI plus this PR's commits).
+Two unattended runs were made (the limit). **Run 2** is the one made with the committed, isolated `run.sh`; **run 1** (wider allowlist, owner's
+`~/.claude` loaded) is kept as a note. They differ, and run 2 does not meet every acceptance point.
 
 ## Result
 
-| Acceptance                                                        | Result                                                                                                                     |
-| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| The 57 state ids are states of the model                          | Yes: 57 of 57 present (69 states in total; the 12 others are `states-required` additions and 3 extra confirmation dialogs) |
-| `studio check` has no error                                       | Exit 0, 0 errors, 684 warnings (670 `axe` incomplete, 14 `line-length`)                                                    |
-| §7 metrics                                                        | 54 text styles to 7 roles; 18 spacing values to 5, all on the 4 px scale (below)                                           |
-| Dropped content restored or listed                                | Restored once through the page workers; 23 deviations (D15 to D37) kept as proposed decisions                              |
-| §4.3 times                                                        | `studio check` 41.5 s (limit 180), `studio check feed` 18.3 s (limit 45)                                                   |
-| Names the herdr commit, the contact sheet, the proposed decisions | Below                                                                                                                      |
+| Acceptance                               | Run 2 (committed script, isolated)                                                                                                     | Run 1 (note)                        |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| The 57 state ids are states of the model | Yes, 57 of 57 (75 states, 9 pages)                                                                                                     | Yes, 57 of 57 (69 states)           |
+| `studio check` has no error              | **No**: exit 1, 2 `design-md` errors (a struck decision with its tags outside the `~~`, then the numbering that follows); 700 warnings | Yes: exit 0, 0 errors, 684 warnings |
+| §7 text styles                           | **10** (limit: the 7 roles)                                                                                                            | 7                                   |
+| §7 spacing values on the scale           | 6: 4, 8, 12, 16, 24 and 43 (an auto margin, see below)                                                                                 | 5: 4, 8, 12, 16, 32                 |
+| Dropped content restored or listed       | 28 proposed decisions D1 to D28, 15 of them deviations                                                                                 | 23 deviations (D15 to D37)          |
+| §4.3 `studio check` (limit 180 s)        | 124.7 s                                                                                                                                | 41.5 s                              |
+| §4.3 `studio check feed` (limit 45 s)    | **51.5 s** (the pre-fix code takes 47 to 48 s on the same model)                                                                       | 18.3 s                              |
 
-- herdr-anywhere branch `studio/nav-model`, from `11665d2`, head **beb251319e59b7cd2ddfd820425e4ef55a23fbb5**, 7 commits
-  (`design: init` to `fidelity restore and decisions`), 197 files, `design/` only (`git diff --name-only 11665d2 HEAD` outside `design/`: none). Not pushed by this worker: the tick pushes `studio/nav-model` when it publishes this report.
-- Contact sheet (`studio render --all`, 845 files, every state at its viewports, both themes): `/home/alexis/workspace/studio/.git/sdp/FND.md.reports/fnd-p6-evidence/contact-sheet/index.html`.
-  Pictures of the input, dark theme: `.../fnd-p6-evidence/before/<STATE>.png`.
-- Proposed decisions: D1 to D38 in `design/DESIGN.md` of the branch, all `(proposed)`: D1 to D5 tokens (7 roles, spacing scale 0 4 8 12 16 24 32 48, radius 0,
-  the mockup's palette with a raised `border`, 48 px targets), D6 to D11 and D14 components (new `Tag`, `LockedDialog`, `LockedSheet`, `Terminal`, `KeyBar`, `Segmented`,
-  `KeyValue`; `Status` tone from a `kind` prop), D12 and D13 entities, D8 and D9 behavior (destructive confirms are dismissible `Dialog`s; a Cancel in a locked dialog navigates),
-  D15 to D37 deviations, D38 the open axe warnings.
+Input mockup, same measure: 54 text styles, 18 spacing values (14 off the 4 px scale). The machine was busier in run 2's timings (shared RAM, full swap, other
+sessions' Chromium); run 1's times were taken on a quiet machine, on a different model.
+
+- herdr-anywhere, from `11665d2`, `design/` only (`git diff --name-only` outside `design/`: none, checked by `run.sh`):
+  - run 2: branch `studio/nav-model`, head **c89ee339905ca6c10c251d824a9d8f4c0ca4c382**, 7 commits (`init` to `fidelity`);
+  - run 1: branch `studio/nav-model-run1`, head **beb251319e59b7cd2ddfd820425e4ef55a23fbb5**, 7 commits. Neither is pushed by the worker; the tick pushes.
+- Contact sheets (`studio render --all`, every state at its viewports, both themes):
+  - run 2: `/home/alexis/workspace/studio/.git/sdp/FND.md.reports/fnd-p6-evidence/run2/contact-sheet/index.html`;
+  - run 1: `.../fnd-p6-evidence/contact-sheet/index.html`. Pictures of the input: `.../fnd-p6-evidence/before/<STATE>.png`.
+- Proposed decisions: `design/DESIGN.md` of each branch, all `(proposed)`. Run 2's D1 to D28 (palette, 7 roles, 4 px scale with 24, 48 px targets,
+  new components, entity views, deviations); run 1's D1 to D38 (see its branch).
+
+### Why run 2 is below run 1
+
+- **Two `design-md` errors**: the director struck `D7` with `~~` around the rule only and its tags after the closing `~~`, which the checker refuses (the strike must
+  cover the whole bullet), and it said "clean" without re-running `studio check` after its last `DESIGN.md` edit. Fixed in the plugin (below); the model was not edited by hand.
+- **10 text styles**: three come from kit CSS that mixes role tokens or relies on a browser default: `banner__title--code` (the code family at 12.5 px 600), a
+  `monospace` 11 px text in the destructive-confirmation dialogs (the browser's default font for an element that sets none), and one more Inter/JetBrains pairing.
+  `type-roles` checks the tokens, not the drawn combinations, so no check caught it: a Follow-up.
+- **43 px**: `margin-left: auto` on `section-header__chevron`, resolved by layout; not a spacing choice (the metric keeps values up to 64 px).
+- **feed 51.5 s**: the largest page is 28+ states; old code is already at 47 s on this model, and page recycling costs about 7 % (below).
 
 ## Metrics (`metrics.mjs`)
 
 A text style is the tuple (family, size, weight, line height, letter spacing, style, transform) of an element with its own visible text; a spacing value is a non-zero
-computed padding, margin or gap of at most 64 px (larger ones are centering margins resolved from `auto`) of a visible element inside the screen root. The input is drawn in
-the mockup's own viewer, dark theme, at each state's viewport (phone, landscape, tablet); the rebuild is `studio render --all`, dark theme, at the state's viewport
-(375, `landscape`, `tablet`).
+computed padding, margin or gap of at most 64 px (larger ones are centering margins resolved from `auto`) of a visible element inside the screen root
+(`.phone` in the mockup, `.studio-screen` in a rendered state). Dark theme on both sides, each state at its viewport (375, `landscape` 844 x 390, `tablet` 1024 x 768).
+Roots differ, only the first font family of a stack is compared and `::before/::after` text is ignored.
 
-|                                         | Input (57 states)                                      | Rebuilt (57 states)  |
-| --------------------------------------- | ------------------------------------------------------ | -------------------- |
-| Distinct text styles, whole set         | 54                                                     | 7                    |
-| Per state, median / max                 | 9 / 14                                                 | 6 / 7                |
-| Distinct spacing values, whole set      | 18                                                     | 5 (4, 8, 12, 16, 32) |
-| Per state, median / max                 | 8 / 11                                                 | 4 / 5                |
-| Spacing values off the 4 px scale (set) | 14 (1, 2, 3, 5, 6, 7, 9, 10, 10.5, 14, 18, 34, 35, 38) | 0                    |
+|                           | Input  | Run 2 | Run 1 |
+| ------------------------- | ------ | ----- | ----- |
+| Text styles, whole set    | 54     | 10    | 7     |
+| Per state, median / max   | 9 / 14 | 7 / 9 | 6 / 7 |
+| Spacing values, whole set | 18     | 6     | 5     |
+| Per state, median / max   | 8 / 11 | 4 / 6 | 4 / 5 |
 
-The rebuild uses 5 of the model's 8 scale steps (24 and 48 are defined, unused in the drawn states). Both sides are measured in the dark theme; roots differ (`.phone` vs `.studio-screen`), only the first font family of a stack is compared, and `::before/::after` text is ignored. Data: `results/metrics-before.json`, `results/metrics-after.json`. The static checks of §7 (`entity-text`, `status-role-scope`, `status-cue`, `overlay-dismiss`,
-`off-scale-spacing`, `touch-target` at 48) are 0 errors in the final `studio check`.
+Data: `results/metrics-before.json`, `results/metrics-after-run2.json`, `results/metrics-after-run1.json`.
 
-## Times (§4.3)
+## Chromium memory and cgroup (found by the run, fixed here)
 
-Machine: AMD Ryzen 9 5950X (16 cores, 32 threads), 62 GB RAM, Chromium from Playwright, one warm-up `studio check` first (`times.sh`, `results/times-1.txt`).
-`studio check` whole model 41.5 s; `studio check feed` (largest page, 28 states) 18.3 s. `studio render --all` 33 s.
+During run 2 a full `studio check` of the 75-state model took Chromium to about 13.9 GB RSS (4 renderers near 2 GB each; measured by another session) and swap filled:
 
-## The run
+- pages were reused for every state and never closed (`packages/critic/src/browser.ts`, 4 lanes);
+- Chromium moved itself into `app.slice/app-org.chromium.Chromium-<pid>.scope` through the systemd user D-Bus, out of the `MemoryMax` that `run.sh` set. Verified:
+  a probe that launches Chromium inside `systemd-run --scope` shows its processes in `app-org.chromium.Chromium-<pid>.scope` by default, and in the caller's `run-*.scope`
+  with `DBUS_SESSION_BUS_ADDRESS=/dev/null`.
 
-One unattended run (of at most 2); no second run was needed. Started 13:43, ended 14:30 (47 min), exit 0, `studio check` exit 0 after it, about $25
-(`claude-sonnet-5-5`). Transcript: `.../fnd-p6-evidence/transcript-1.jsonl`.
+Fix: `chromium.launch` gets `env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: '/dev/null' }`, and a page is closed and replaced after `RECYCLE_AFTER` (8) uses, never
+more than 4 open (`packages/critic/src/browser.test.ts`: recycling, the 4-page cap with a queued caller, and no Chromium process below the test's pid in `app-org.chromium`).
+Measure (`measure-memory.sh`: a full `studio check` of run 2's model in `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0`, `memory.current` every 2 s, every
+Chromium descendant's `/proc/<pid>/cgroup` checked):
 
-- Command: `evals/herdr-nav/run.sh 1 <work dir> <herdr worktree>`: `claude -p --plugin-dir plugin --setting-sources project --strict-mcp-config --model claude-sonnet-5-5
-  --add-dir <states> <before> --allowedTools ... --max-turns 600 --output-format stream-json --verbose "Use the studio:direct skill, unattended: <brief>"`, under
-  `timeout 5400 systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0`. The owner's global settings were not loaded (`--setting-sources project`, the herdr repo has
-  none; no MCP; model pinned). The brief is `brief.md`, the pages table generated from the mockup.
-- **Allowlist of run 1** (committed at b216f66, wider than wanted): `Task Read Glob Grep Edit(design/**) Write(design/**) Bash(studio:*) Bash(git status:*) Bash(git add:*)
-  Bash(git commit:*) Bash(git log:*) Bash(git diff:*) Bash(git restore:*) Bash(git clean:*) Bash(ls:*) Bash(cat:*) Bash(mkdir design/*) Bash(cp app/assets/fonts/*) Bash(date:*)`.
-  The tick's review found it too wide; `run.sh` at 4cc3224 now has `Task Read Glob Grep Edit(design/**) Write(design/**) Bash(studio:*) Bash(git add design:*) Bash(git commit:*)
-  Bash(mkdir design/fonts)` and one exact `cp` rule per font file (a later review pinned `studio` to its subcommands and `git commit` to `-m`). That narrowed list was **not** run (no second run was needed); `Read` is still unrestricted, so a worker can read the studio checkout.
-- Calls: 2131 tool calls, 1949 by sub-agents. Agents: kit 34, page 22, visual-critic 20, entities 7, tokens 5, layout 2.
-- Director discipline: it wrote only `design/DESIGN.md` (7), `design/studio.json` (5) and `design/fonts/.gitkeep` (1, outside its rule). A sub-agent or the director read the studio
-  repository's checkout 7 times (a few `Grep`, one `Read` of `docs/specs/FND.md`), so the instructions alone did not carry every rule (see Follow-ups).
-- Allowlist gating (#19): 136 Bash calls fell outside the allowlist, 40 of them in sub-agents were denied (`sed` 6, `python3` 9, `mkdir` 3, `bash` 1, `cd ...; <write>` and others); 96
-  ran, all read-only (`grep` 75, `cd ...; cat` 15, `which` 2, `head` 1, `sleep` 2, one compound read). So here `--allowedTools` did gate sub-agent Bash for writing commands, unlike P5's
-  acceptance; read-only commands are auto-allowed by Claude Code. Classification is by the tool result's denial text, not exact.
+|                                                                       | Peak `memory.current`                                           | Result                | Chromium outside the scope |
+| --------------------------------------------------------------------- | --------------------------------------------------------------- | --------------------- | -------------------------- |
+| Before (old code; D-Bus fix applied from outside, so the scope holds) | 7638 MiB sampled, then killed at the 8 GiB cap after 29 samples | no output             | 0                          |
+| After (this PR)                                                       | 1756 MiB                                                        | completes, 45 samples | 0                          |
 
-- Residual risks of the allowlist, even narrowed: `studio render --out` and `studio init`/`extract` take paths, and `git commit -m` still accepts `-a`; `Task`, `Read` and `Glob` are unrestricted.
-- **Leak the isolation does not stop**: `--setting-sources project` drops the owner's settings, but the owner's `~/.claude/CLAUDE.md` and auto-memory still load into the session (they are not setting sources). The run's outputs show no effect (English throughout, no questions), but the baseline is not hermetic.
+Without the fix the scope did not hold at all (13.9 GB RSS, 7.7 GB in Chromium's own scope, per the other session). Recycling costs time: `studio check feed`, old vs new code,
+two runs each: 47.0 / 47.8 s vs 52.1 / 50.6 s. Data: `results/memory-*.txt`, `results/times-feed-old-vs-new.txt`.
 
-### Time per page worker (from the director's report, seconds; build, then fidelity restore, follow-up fixes in brackets)
+## The runs
 
-| Page                   | Build      | Restore   |
-| ---------------------- | ---------- | --------- |
-| `feed` (28 states)     | 390 (+124) | 371       |
-| `machines`             | 151 (+26)  | 134 (+62) |
-| `machines-new`         | 87         | 95 (+138) |
-| `keys`                 | 73         | 76 (+42)  |
-| `keys-detail`          | 100 (+44)  | 77        |
-| `keys-import`          | 48         | 43 (+11)  |
-| `keys-generate`        | 26         | 23        |
-| `machines-edit`        | 80 (+15)   | 53        |
-| `machines-diagnostics` | 93 (+76)   | 72        |
-
-Steps (commit times): init 13:43, IA 13:48, direction 13:50, kit 13:58, layout 13:59, pages 14:15, fidelity 14:30. Fidelity: 19 `studio:visual-critic` calls covered the 57 states, 3 per call.
-The director did not re-render after its last restoration edits; the contact sheet above is rendered from the final head and the final `studio check` is clean.
+- Run 2: 15:47 to 17:14 (87 min), exit 0, about $29, `claude-sonnet-5-5`, 2225 tool calls (1975 by sub-agents); agents page 36, kit 35, visual-critic 20, entities 7, tokens 5,
+  layout 2. Transcript: `.../fnd-p6-evidence/run2/transcript-2.jsonl`. Command: `evals/herdr-nav/run.sh 2 <work dir> <herdr worktree>`.
+- Isolation (run 2, `run.sh`): throwaway `CLAUDE_CONFIG_DIR` under `${XDG_RUNTIME_DIR:-/tmp}` holding only the credentials copy (mode 700 dir, 600 file, removed on exit), auto-memory off,
+  `--setting-sources project --strict-mcp-config`, a pinned model, `--disallowedTools` for `Workflow`, cron, `RemoteTrigger`, `PushNotification`, `WebFetch`, `WebSearch` and
+  Read/Grep/Glob of the config dir, the studio checkouts, `~/.ssh`, `~/.claude`, `~/.claude-ol`. `Skill` is **not** denied: the plugin's own `studio:direct` is invoked through it. The init message
+  of the transcript lists no user skill and no MCP server. The 5 attempts to read the studio checkout (Grep, Glob, `ls`, `grep`) were all denied; the credentials file name appears
+  nowhere in the transcript. (Run 1 loaded the owner's memory and skills and read the studio checkout 7 times.)
+- Allowlist (run 2): `Task Read Glob Grep Edit(design/**) Write(design/**) Bash(studio --help|init|extract|check|render|impact|ia|fixtures ...) Bash(git add design:*) Bash(git commit -m:*)
+  Bash(mkdir design/fonts)` and one exact `cp` per font file. Run 1 used the wider list of commit b216f66. 523 Bash calls in run 2: 228 outside the list, 42 denied, 186 ran, all
+  read-only (`grep` 84, `ls` 54, `cat` 13, `cd`, `sleep`, `until`, `date`, read-only `git`). So writing commands were gated for sub-agents (#19); read-only ones are auto-allowed.
+  Residual risks: `studio render --out` and `init`/`extract` take paths, `git commit -m` still accepts `-a`, `Task`, `Read` and `Glob` are unrestricted elsewhere.
+  `run.sh` fails the run (exit 3) when `git diff --name-only 11665d2..HEAD` in the herdr worktree lists anything outside `design/`.
+- Run 1's page worker times (director's report, s): `feed` 390 build + 371 restore, the others 23 to 151 per pass. Run 2's were not collected.
 
 ## Fidelity deviations
 
-23 proposed decisions (D15 to D37), each `Deviation: <mockup> / <model> / <why> [state:ID]`. By cause:
-
-- No bound numbers or text: counts, badges and context chips ("!2", "Hosts (7)", "1:api") are literal or omitted (D15, D16, D28, D25).
-- No filtering: scoped feeds, "blocked first" and triage show fixed local bindings (D17). No per-row actions: rows open terminals through page-level buttons (D18).
-- No terminal colors: terminal output is plain text, always `preview` mode (D19, D20).
-- Layout limits: bottom nav also shows on terminals and in landscape (D21); pinned footers sit in the archetype's actions slot (D22); host and agent popovers are bottom sheets (D23);
-  stale-sync states are a loading banner plus a stale record (D24).
-- **Landscape and tablet** (they differ from the mockup): `LAND-FEED-SPLIT`, `LAND-TERM-FULL`, `TAB-MASTER-DETAIL`, `TAB-DUAL-TERM` are drawn at 844 x 390 and 1024 x 768; D21 (navigation visible in landscape)
-  and D36 (tablet swap bar and filter dropdowns without their swap action or live filter) are the listed differences; D19 applies to the raw terminal states.
-- Dialogs and forms: `AUT-DELETE-KEY-CONFIRM` dismissible (D26), Cancel of the passphrase and error modals navigates (D27); simplified Advanced collapsible, key picker, side-by-side fields (D29);
-  test connection skips the TOFU modal (D30); fingerprint boxes are `Status` plus `KeyValue` (D31).
-- Rows, switches, sample data: no per-row blocked-count chip (D32), one primary instead of two on the key-generated screen (D33), no hover or ON/OFF text (D34), no neutral status kind (D35),
-  a PEM sample replaced by a summary line because the repo's secret scanner rejects it (D37).
+Both runs list their deviations as proposed decisions `Deviation: <mockup> / <model> / <why> [state:ID]`. Common causes: no bound counts or text, no filtering, no per-row actions, no terminal
+colors, a layout with no per-state zone override (bottom nav in landscape and on terminals), no neutral `Status` kind. Landscape and tablet states are drawn at 844 x 390 and 1024 x 768; run 1 lists the navigation in
+landscape (D21), the tablet swap bar and filter dropdowns (D36) and the plain terminal output (D19) as the differences.
 
 ## Studio defects found by the run
 
-None blocked the acceptance, so none is fixed here beyond the settings writer. Fixed in this PR (decision FND-P6-O1): minTarget, viewports and fonts had no writer (the art director edits
-only `stage` and `DESIGN.md`); now the art director applies the settings the brief states to `studio.json`, and the tokens worker owns `design/fonts/` (test in `plugin.test.ts`).
-The others are listed under Follow-ups in the worker report (model limits behind the deviations; axe warnings; the product name taken from the directory).
+- Fixed here, with tests: the missing writer of `minTarget`, `viewports` and fonts (FND-P6-O1); the Chromium cgroup escape and unbounded renderer memory; the struck-decision format and the missing recheck
+  after a `DESIGN.md` edit (art director instructions).
+- Not fixed (Follow-ups): kit CSS can draw more than the 7 roles (no render check counts the drawn text styles); the model limits behind the deviations.
