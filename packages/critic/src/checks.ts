@@ -86,7 +86,8 @@ export function jobsOf(model: Model, page: PageEntry, stateIndex: number, quick:
       }
     }
   }
-  for (const name of state.viewports ?? []) {
+  // `--quick` draws the light theme at 360 and 1280 only: no extra viewport.
+  for (const name of quick ? [] : (state.viewports ?? [])) {
     const viewport = model.studio?.viewports[name];
     if (viewport) jobs.push(at(viewport.width, viewport.height, name, 'light'));
   }
@@ -256,10 +257,11 @@ export async function runRenderChecks(options: RenderChecksOptions): Promise<Fin
       }
     }
     let next = 0;
+    let stopped = false;
     const lane = async () => {
       for (;;) {
         const job = queue[next++];
-        if (!job) return;
+        if (!job || stopped) return;
         const state = job.page.page.states[job.stateIndex];
         if (!state) continue;
         const deadKey = `${job.page.id}/${state.id}`;
@@ -330,7 +332,18 @@ export async function runRenderChecks(options: RenderChecksOptions): Promise<Fin
         options.onState?.(ctx.pageId, ctx.stateId);
       }
     };
-    await Promise.all(Array.from({ length: 4 }, lane));
+    // A lane that throws stops the others from taking jobs; the error comes out once all settle.
+    const guarded = async () => {
+      try {
+        await lane();
+      } catch (error) {
+        stopped = true;
+        throw error;
+      }
+    };
+    const settled = await Promise.allSettled(Array.from({ length: 4 }, guarded));
+    const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) throw failed.reason;
   } finally {
     worker.close();
     await session?.close();

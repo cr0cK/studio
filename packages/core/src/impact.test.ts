@@ -57,6 +57,11 @@ describe('studio impact', () => {
     files['design/kit/web/Switch.tsx'] =
       `import { h } from './helper';\nvoid h;\n${files['design/kit/web/Switch.tsx']}`;
     expect(impactOf(load(files), 'design/kit/web/helper.ts').pages).toEqual(['settings']);
+    // a PascalCase helper with no contract, imported with the .js extension the bundler maps back
+    files['design/kit/web/Shared.tsx'] = 'export const s = 1;\n';
+    files['design/kit/web/Switch.tsx'] =
+      `import { s } from './Shared.js';\nvoid s;\n${files['design/kit/web/Switch.tsx']}`;
+    expect(impactOf(load(files), 'design/kit/web/Shared.tsx').pages).toEqual(['settings']);
   });
 
   test('an unknown target is no kind', () => {
@@ -118,6 +123,11 @@ describe('stress sets', () => {
     };
     visit(composed.base);
     expect(records).toBe(500);
+    // the group headings still join to the original typical records
+    expect(JSON.stringify(composed.base)).toContain('"@group"');
+    const headers = (JSON.stringify(composed.base).match(/"type":"@group"/g) ?? []).length;
+    expect(headers).toBeGreaterThan(0);
+    expect(JSON.stringify(composed.base)).toContain('"header":[');
   });
 });
 

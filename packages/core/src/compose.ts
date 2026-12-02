@@ -1,4 +1,5 @@
 import { escapePointer } from './finding.js';
+import { DERIVED_SET_NAMES } from './fixtures.js';
 import { FILES, type Model, overlayRoots, type PageEntry } from './model.js';
 import { own } from './own.js';
 import { type SizeClass, VIEW_NAMES } from './schema/common.js';
@@ -29,6 +30,9 @@ export interface ComposedOverlay {
   index: number;
   pointer: string;
 }
+
+/** The set a stress model keeps the original `typical` records under, for joins. */
+export const JOIN_SET = '@join';
 
 export interface ComposedZone {
   name: string;
@@ -248,7 +252,14 @@ function expandRecords(
   const set = parseBinding(own(state?.data, bindName));
   const setName = set?.kind === 'set' ? set.set : 'typical';
   const targetSets = own(model.data, field.ref)?.sets;
-  const targets = own(targetSets, setName) ?? own(targetSets, 'typical') ?? [];
+  // A `key` of a derived set keeps the values of `typical` (FND §2.4), so it joins to `typical`
+  // records; under a stress set the original ones are kept apart (`JOIN_SET`).
+  const derived = (DERIVED_SET_NAMES as readonly string[]).includes(setName);
+  const targets =
+    own(targetSets, JOIN_SET) ??
+    own(targetSets, derived ? 'typical' : setName) ??
+    own(targetSets, 'typical') ??
+    [];
   const groups = new Map<string, DataRecord[]>();
   for (const record of records) {
     const key = String(record[groupBy]);

@@ -1,6 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { KitMap } from '@studio/renderer-web';
@@ -71,45 +70,44 @@ const describe = (m: Message | undefined): string =>
  * resolved to this installation's React, and loads it. A component that fails to build is an
  * error entry; the others are unaffected (FND §3 "Failures").
  */
-export async function loadKit(files: Record<string, string>, names: string[]): Promise<KitMap> {
+export async function loadKit(
+  files: Record<string, string>,
+  names: string[],
+  dir: string,
+): Promise<KitMap> {
   const kit: KitMap = {};
-  const dir = mkdtempSync(join(tmpdir(), 'studio-kit-'));
-  try {
-    for (const name of names) {
-      const entry = `design/kit/web/${name}.tsx`;
-      if (!(entry in files)) {
-        kit[name] = { error: `${entry} is missing` };
-        continue;
-      }
-      try {
-        const result = await build({
-          entryPoints: [`studio:${entry}`],
-          bundle: true,
-          write: false,
-          format: 'esm',
-          platform: 'node',
-          target: 'node22',
-          jsx: 'automatic',
-          absWorkingDir: dir,
-          logLevel: 'silent',
-          plugins: [plugin(files)],
-        });
-        const file = join(dir, `${name}.mjs`);
-        writeFileSync(file, result.outputFiles[0]?.text ?? '');
-        const mod = (await import(pathToFileURL(file).href)) as { default?: unknown };
-        kit[name] =
-          typeof mod.default === 'function'
-            ? { component: mod.default as never }
-            : { error: `${entry} does not default-export a component` };
-      } catch (error) {
-        const failure = error as { errors?: Message[]; message?: string };
-        kit[name] = {
-          error: `failed to build: ${describe(failure.errors?.[0]) || failure.message}`,
-        };
-      }
+  for (const name of names) {
+    const entry = `design/kit/web/${name}.tsx`;
+    if (!(entry in files)) {
+      kit[name] = { error: `${entry} is missing` };
+      continue;
     }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      const result = await build({
+        entryPoints: [`studio:${entry}`],
+        bundle: true,
+        write: false,
+        format: 'esm',
+        platform: 'node',
+        target: 'node22',
+        jsx: 'automatic',
+        absWorkingDir: dir,
+        logLevel: 'silent',
+        plugins: [plugin(files)],
+      });
+      const file = join(dir, `${name}.mjs`);
+      writeFileSync(file, result.outputFiles[0]?.text ?? '');
+      const mod = (await import(pathToFileURL(file).href)) as { default?: unknown };
+      kit[name] =
+        typeof mod.default === 'function'
+          ? { component: mod.default as never }
+          : { error: `${entry} does not default-export a component` };
+    } catch (error) {
+      const failure = error as { errors?: Message[]; message?: string };
+      kit[name] = {
+        error: `failed to build: ${describe(failure.errors?.[0]) || failure.message}`,
+      };
+    }
   }
   return kit;
 }

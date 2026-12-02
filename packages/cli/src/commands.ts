@@ -93,11 +93,19 @@ function changedPages(root: string, model: Model): string[] | undefined {
   const changes = changedFiles(root);
   if (!changes) return undefined; // no HEAD: every file counts as changed
   const ids = new Set(impactOfFiles(model, changes.present));
+  // A changed page that does not load is not in the model: keep it, so its schema findings stay.
+  for (const file of changes.present) {
+    const id = /^design\/pages\/[^/]+\/([^/]+)\.json$/.exec(file)?.[1];
+    if (id !== undefined) ids.add(id);
+  }
   if (changes.removed.length > 0) {
     const head = loadModel(readHeadFiles(root)).model;
     for (const id of impactOfFiles(head, changes.removed)) ids.add(id);
   }
-  const existing = new Set(model.pages.map((p) => p.id));
+  const existing = new Set([
+    ...model.pages.map((p) => p.id),
+    ...model.failed.pages.map((f) => /([^/]+)\.json$/.exec(f)?.[1] ?? f),
+  ]);
   return [...ids].filter((id) => existing.has(id)).sort();
 }
 
@@ -130,7 +138,10 @@ export async function runCheck(args: string[], io: Io): Promise<number> {
   const model = result.model as Model;
   const targets = renderTargets(model, selected);
   if (targets.pages.length > 0 || targets.layout) {
-    const failed = Object.values(model.failed).flat();
+    // A page that failed its schema is not drawn, the others are; any other failed file is read by all.
+    const failed = Object.entries(model.failed)
+      .filter(([group]) => group !== 'pages')
+      .flatMap(([, list]) => list);
     if (failed.length > 0) {
       // A file that failed its schema cannot be drawn: say which checks that skips.
       for (const id of RENDER_SKIPPED) {

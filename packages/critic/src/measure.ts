@@ -217,10 +217,12 @@ export function measure(args: MeasureArgs): RawFinding[] {
     if (scroller) continue;
     const clippedX =
       ['hidden', 'clip'].includes(cs.overflowX) && el.scrollWidth > el.clientWidth + 1;
+    const clippedY =
+      ['hidden', 'clip'].includes(cs.overflowY) && el.scrollHeight > el.clientHeight + 1;
     const ellipsis = cs.textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth + 1;
     const clamped =
       clamp !== undefined && clamp !== 'none' && el.scrollHeight > el.clientHeight + 1;
-    if (!clippedX && !ellipsis && !clamped) continue;
+    if (!clippedX && !clippedY && !ellipsis && !clamped) continue;
     const comp = el.closest('[data-studio-component]');
     const name = comp?.getAttribute('data-studio-component');
     if (!name || !args.truncate[name]) {
@@ -231,9 +233,20 @@ export function measure(args: MeasureArgs): RawFinding[] {
       );
       continue;
     }
-    const full = el.closest('[title], [aria-label]');
-    const label = full?.getAttribute('title') ?? full?.getAttribute('aria-label') ?? '';
-    if (!full || !comp?.contains(full) || label.trim() === '') {
+    // The full text is available when the element, or one around it in the component, has it.
+    const squash = (t: string) => t.replace(/\s+/g, ' ').trim();
+    const text = squash(el.textContent ?? '');
+    let full: Element | null = el.closest('[title], [aria-label]');
+    let supplied = false;
+    while (full && comp?.contains(full)) {
+      const label = squash(full.getAttribute('title') ?? full.getAttribute('aria-label') ?? '');
+      if (label !== '' && label.includes(text)) {
+        supplied = true;
+        break;
+      }
+      full = full.parentElement?.closest('[title], [aria-label]') ?? null;
+    }
+    if (!supplied) {
       add(
         'truncation',
         `truncated text in ${name} has no accessible full text (title or aria-label)`,

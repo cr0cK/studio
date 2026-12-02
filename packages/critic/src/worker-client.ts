@@ -1,8 +1,10 @@
 import { type ChildProcess, fork } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RenderFailure } from '@studio/renderer-web';
-import type { Viewport, WorkerRequest, WorkerResponse } from './protocol.js';
+import type { Viewport, WorkerResponse } from './protocol.js';
 
 /** The compiled worker: next to this file in `dist/`, or in `../dist/` when run from `src/`. */
 function workerFile(): string {
@@ -36,12 +38,21 @@ export class RenderError extends Error {}
 /** The render worker, seen from its parent (FND §3). */
 export class KitWorker {
   private child: ChildProcess | undefined;
-  private readonly pending = new Map<
-    number,
-    { resolve: (r: Rendered) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
-  >();
+  private pending:
+    | {
+        id: number;
+        resolve: (r: Rendered) => void;
+        reject: (e: Error) => void;
+        timer: NodeJS.Timeout;
+      }
+    | undefined;
   private next = 0;
   private ready: Promise<Record<string, string>> | undefined;
+  /** Renders run one at a time: a hung render fails only itself. */
+  private tail: Promise<unknown> = Promise.resolve();
+  /** After `close()` the worker never starts again. */
+  private closed = false;
+  private kitDir: string | undefined;
 
   constructor(
     private readonly files: Record<string, string>,
@@ -51,73 +62,97 @@ export class KitWorker {
 
   /** Starts the process and loads the kit; resolves with the components that failed to build. */
   start(): Promise<Record<string, string>> {
+    if (this.closed) return Promise.reject(new RenderError('the render worker was closed'));
     this.ready ??= new Promise((resolve, reject) => {
+      // The parent owns the directory the kit bundles are written to, so it is removed even if the
+      // worker is killed while loading.
+      this.kitDir = mkdtempSync(join(tmpdir(), 'studio-kit-'));
       const child = fork(workerFile(), [], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
       this.child = child;
+      // Loading the kit runs the product's module code: it too may hang.
+      const timer = setTimeout(() => {
+        reject(new RenderError(`loading the kit exceeded ${this.timeoutMs} ms`));
+        this.kill();
+      }, this.timeoutMs);
+      const fail = (error: Error) => {
+        clearTimeout(timer);
+        reject(error);
+      };
       child.on('message', (message: WorkerResponse) => {
-        if (message.type === 'ready') resolve(message.buildErrors);
-        else this.settle(message);
+        if (message.type === 'ready') {
+          clearTimeout(timer);
+          resolve(message.buildErrors);
+        } else this.settle(message);
       });
-      child.on('error', reject);
+      child.on('error', fail);
       child.on('exit', (code, signal) => {
-        // A worker that was closed, or replaced, is not a failure of the current one.
+        // A worker that was killed, or replaced, is not a failure of the current one.
         if (this.child !== child) return;
         const error = new RenderError(`the render worker ended (${signal ?? code})`);
-        reject(error);
-        this.failAll(error);
+        fail(error);
+        this.failPending(error);
         this.child = undefined;
         this.ready = undefined;
       });
-      this.send({ type: 'init', files: this.files, fonts: this.fonts });
+      child.on('disconnect', () => fail(new RenderError('the render worker disconnected')));
+      child.send({ type: 'init', files: this.files, fonts: this.fonts, kitDir: this.kitDir });
     });
     this.ready.catch(() => undefined);
     return this.ready;
   }
 
-  private send(message: WorkerRequest): void {
-    this.child?.send(message);
-  }
-
   private settle(message: WorkerResponse): void {
-    if (message.type === 'ready') return;
-    const entry = this.pending.get(message.id);
-    if (!entry) return;
+    if (message.type === 'ready' || this.pending?.id !== message.id) return;
+    const entry = this.pending;
     clearTimeout(entry.timer);
-    this.pending.delete(message.id);
+    this.pending = undefined;
     if (message.type === 'error') entry.reject(new RenderError(message.message));
     else
       entry.resolve({ html: message.html, failures: message.failures, origins: message.origins });
   }
 
-  private failAll(error: Error): void {
-    for (const [id, entry] of this.pending) {
+  private failPending(error: Error): void {
+    const entry = this.pending;
+    this.pending = undefined;
+    if (entry) {
       clearTimeout(entry.timer);
       entry.reject(error);
-      this.pending.delete(id);
     }
   }
 
   /** Draws one state; a render that exceeds the timeout ends the worker and fails. */
-  async render(job: RenderJob): Promise<Rendered> {
-    await this.start();
-    const id = this.next++;
-    return new Promise<Rendered>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new RenderError(`a render exceeded ${this.timeoutMs} ms`));
-        this.close();
-      }, this.timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
-      this.send({ type: 'render', id, ...job });
-    });
+  render(job: RenderJob): Promise<Rendered> {
+    const run = async (): Promise<Rendered> => {
+      await this.start();
+      const id = this.next++;
+      return new Promise<Rendered>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.failPending(new RenderError(`a render exceeded ${this.timeoutMs} ms`));
+          this.kill();
+        }, this.timeoutMs);
+        this.pending = { id, resolve, reject, timer };
+        this.child?.send({ type: 'render', id, ...job });
+      });
+    };
+    const result = this.tail.then(run, run);
+    this.tail = result.catch(() => undefined);
+    return result;
   }
 
-  /** Ends the process; a pending render fails. */
-  close(): void {
+  /** Ends the process; the next render starts a fresh one. */
+  private kill(): void {
     const child = this.child;
     this.child = undefined;
     this.ready = undefined;
-    this.failAll(new RenderError('the render worker was closed'));
+    this.failPending(new RenderError('the render worker was stopped'));
     if (child && child.exitCode === null && !child.killed) child.kill('SIGKILL');
+    if (this.kitDir) rmSync(this.kitDir, { recursive: true, force: true });
+    this.kitDir = undefined;
+  }
+
+  /** Ends the process for good; a pending render fails. */
+  close(): void {
+    this.closed = true;
+    this.kill();
   }
 }

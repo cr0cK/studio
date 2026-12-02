@@ -184,3 +184,80 @@ test(
   },
   TIMEOUT * 3,
 );
+
+test(
+  'a render that hangs fails only itself; the others queued behind it still draw',
+  async () => {
+    const files = edit((f) =>
+      replaceIn(
+        f,
+        'design/kit/web/Chip.tsx',
+        'export default function Chip({ state, props }: KitProps) {',
+        'export default function Chip({ state, props }: KitProps) {\n  for (;;);',
+      ),
+    );
+    const model = load(files);
+    const worker = new KitWorker(files, {}, 3000);
+    workers.push(worker);
+    const job = (pageId: string, stateId: string) => {
+      const page = model.pages.find((p) => p.id === pageId);
+      return worker.render({
+        pageId,
+        stateIndex: page?.page.states.findIndex((s) => s.id === stateId) ?? 0,
+        viewport: { id: '375', width: 375, height: 812 },
+        theme: 'light',
+        withLayout: true,
+        hrefs: {},
+      });
+    };
+    const [hung, healthy] = await Promise.allSettled([
+      job('notes-list', 'NOTES-LIST'),
+      job('settings', 'SETTINGS'),
+    ]);
+    expect(hung.status).toBe('rejected');
+    expect(healthy.status).toBe('fulfilled');
+    worker.close();
+    // a closed worker never starts again
+    await expect(job('settings', 'SETTINGS')).rejects.toThrow(/closed/);
+  },
+  TIMEOUT,
+);
+
+test(
+  'a kit module that hangs while loading fails the start, within the timeout',
+  async () => {
+    const files = edit((f) => {
+      f['design/kit/web/Chip.tsx'] = `for (;;);\n${f['design/kit/web/Chip.tsx']}`;
+    });
+    const worker = new KitWorker(files, {}, 2000);
+    workers.push(worker);
+    await expect(worker.start()).rejects.toThrow(/loading the kit exceeded/);
+    worker.close();
+  },
+  TIMEOUT,
+);
+
+test(
+  '--quick draws no extra viewport',
+  async () => {
+    const files = edit((f) => {
+      replaceIn(
+        f,
+        'design/studio.json',
+        '"viewports": {}',
+        '"viewports": { "landscape": { "width": 700, "height": 300 } }',
+      );
+      replaceIn(
+        f,
+        'design/pages/notes/notes-list.json',
+        '"id": "NOTES-LIST",',
+        '"id": "NOTES-LIST",\n      "viewports": ["landscape"],',
+      );
+      f['design/kit/web/Button.css'] +=
+        '\n@media (width: 700px) {\n  .button {\n    min-width: 2000px;\n  }\n}\n';
+    });
+    expect(errorIds(await renderChecks(files, { pages: ['notes-list'], quick: true }))).toEqual([]);
+    expect(errorIds(await renderChecks(files, { pages: ['notes-list'] }))).toContain('overflow');
+  },
+  TIMEOUT * 2,
+);

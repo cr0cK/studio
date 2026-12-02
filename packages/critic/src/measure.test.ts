@@ -79,6 +79,16 @@ test('truncation: allowed with a title, a finding without one or without the con
   expect(await run(cut('Ellipsis', 'title="a long label that is cut"'))).toEqual([]);
   expect(ids(await run(cut('Ellipsis', '')))).toEqual(['truncation']);
   expect(ids(await run(cut('Plain', 'title="x"')))).toEqual(['truncation']);
+  // a title that is not the cut text does not supply it
+  expect(ids(await run(cut('Ellipsis', 'title="x"')))).toEqual(['truncation']);
+  // text cut vertically by a fixed height is cut too
+  expect(
+    ids(
+      await run(
+        '<h1>t</h1><div data-studio-component="Plain" style="height:20px;overflow:hidden;width:60px">a long label that wraps onto many lines</div>',
+      ),
+    ),
+  ).toEqual(['truncation']);
 });
 
 test('line length: over 75 characters per line is an error, under 45 a warning at expanded', async () => {

@@ -139,6 +139,16 @@ describe('studio check draws what the stage says', () => {
     expect(code).toBe(1);
   });
 
+  test('a page that fails its schema is not drawn, the others are', async () => {
+    const calls: Call[] = [];
+    const dir = project((d) => writeFileSync(join(d, 'design/pages/settings/settings.json'), '{'));
+    const { out } = await run(dir, recorder(calls), 'check', '--json');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.pages).not.toContain('settings');
+    expect(calls[0]?.pages).toHaveLength(4);
+    expect(out).toContain('design/pages/settings/settings.json');
+  });
+
   test('no browser exits 2', async () => {
     const critic: Critic = {
       runRenderChecks: async () => {
@@ -189,6 +199,30 @@ describe('studio check --changed', () => {
       cwd: dir,
     });
     expect((await pagesOf(dir)).calls[0]?.pages).toEqual(['notes-list']);
+  });
+
+  test('a changed page that does not load keeps its schema error', async () => {
+    const dir = project(commit);
+    writeFileSync(join(dir, 'design/pages/settings/settings.json'), '{');
+    const calls: Call[] = [];
+    const result = await run(dir, recorder(calls), 'check', '--changed');
+    expect(result.code).toBe(1);
+    expect(result.out).toContain('design/pages/settings/settings.json');
+    expect(calls).toHaveLength(0);
+  });
+
+  test('a change staged and undone in the work tree is no change, a new file removed again is none', async () => {
+    const dir = project(commit);
+    const file = join(dir, 'design/kit/web/Switch.css');
+    const original = readFileSync(file, 'utf8');
+    writeFileSync(file, `${original}\n`);
+    execFileSync('git', ['add', file], { cwd: dir });
+    writeFileSync(file, original);
+    expect((await pagesOf(dir)).calls).toHaveLength(0);
+    writeFileSync(join(dir, 'design/kit/web/Extra.css'), '.x {}\n');
+    execFileSync('git', ['add', '-A'], { cwd: dir });
+    rmSync(join(dir, 'design/kit/web/Extra.css'));
+    expect((await pagesOf(dir)).calls).toHaveLength(0);
   });
 
   test('a token change reaches every page', async () => {

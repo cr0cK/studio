@@ -1,3 +1,4 @@
+import { JOIN_SET } from './compose.js';
 import { type Model, walkPage } from './model.js';
 import { own } from './own.js';
 import type { DataFile, DataRecord, Page } from './schema/files.js';
@@ -25,7 +26,10 @@ export function withStressSet(model: Model, set: string): Model {
   for (const [entity, file] of Object.entries(model.data)) {
     const stress = own(file.sets, set);
     const sets: DataFile = { ...file.sets };
-    if (stress && sets.typical) sets.typical = stress;
+    if (stress && sets.typical) {
+      sets[JOIN_SET] = sets.typical;
+      sets.typical = stress;
+    }
     data[entity] = { file: file.file, sets };
   }
   const stressId = (entity: string, id: string): string => {

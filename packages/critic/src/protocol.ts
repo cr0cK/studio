@@ -7,7 +7,13 @@ export interface Viewport {
 }
 
 export type WorkerRequest =
-  | { type: 'init'; files: Record<string, string>; fonts: Record<string, string> }
+  | {
+      type: 'init';
+      files: Record<string, string>;
+      fonts: Record<string, string>;
+      /** Where the kit bundles are written; the parent removes it. */
+      kitDir: string;
+    }
   | {
       type: 'render';
       id: number;

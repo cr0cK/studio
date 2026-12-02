@@ -165,14 +165,16 @@ export async function renderPictures(options: PictureOptions): Promise<PictureRe
   );
   const session = await openBrowser({ deviceScaleFactor: 2 });
   const written: string[] = [];
+  const done: Picture[] = [];
   const findings = new Map<string, Finding>();
   try {
     await worker.start();
     let next = 0;
+    let stopped = false;
     const lane = async () => {
       for (;;) {
         const picture = pictures[next++];
-        if (!picture) return;
+        if (!picture || stopped) return;
         const state = picture.page.page.states[picture.stateIndex];
         const framed = sizeClassOf(picture.width) === 'compact';
         try {
@@ -199,7 +201,6 @@ export async function renderPictures(options: PictureOptions): Promise<PictureRe
             };
             findings.set(JSON.stringify([f.file, f.state, f.message]), f);
           }
-          writeFileSync(join(outDir, `${picture.name}.html`), rendered.html);
           await session.withPage(async (page) => {
             await page.setViewportSize({
               width: picture.width + (framed ? FRAME_EXTRA : 0),
@@ -209,7 +210,10 @@ export async function renderPictures(options: PictureOptions): Promise<PictureRe
             await page.evaluate(() => document.fonts.ready.then(() => true));
             await page.screenshot({ path: join(outDir, `${picture.name}.png`), fullPage: true });
           });
+          // The pair is complete only once the picture exists: the page file goes second.
+          writeFileSync(join(outDir, `${picture.name}.html`), rendered.html);
           written.push(`${picture.name}.html`, `${picture.name}.png`);
+          done.push(picture);
         } catch (error) {
           findings.set(JSON.stringify([picture.name, 'draw']), {
             check: 'render',
@@ -222,13 +226,23 @@ export async function renderPictures(options: PictureOptions): Promise<PictureRe
         }
       }
     };
-    await Promise.all(Array.from({ length: 4 }, lane));
+    const guarded = async () => {
+      try {
+        await lane();
+      } catch (error) {
+        stopped = true;
+        throw error;
+      }
+    };
+    const settled = await Promise.allSettled(Array.from({ length: 4 }, guarded));
+    const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) throw failed.reason;
   } finally {
     worker.close();
     await session.close();
   }
   if (options.contactSheet) {
-    writeFileSync(join(outDir, 'index.html'), contactSheet(model, pictures));
+    writeFileSync(join(outDir, 'index.html'), contactSheet(model, done));
     written.push('index.html');
   }
   return { written: written.sort(), findings: [...findings.values()] };

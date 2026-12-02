@@ -1,6 +1,7 @@
 import {
   type CNode,
   type ComposedState,
+  type DataRecord,
   isAction,
   type Model,
   own,
@@ -27,12 +28,12 @@ export interface Ctx {
   stateId: string;
   sizeClass: SizeClass;
   kit: KitMap;
-  /** Components that failed alone: drawn as an error box, with the reason. */
+  /** Instances (see `instanceKey`) that failed alone: drawn as an error box, with the reason. */
   broken: Map<string, string>;
   origins: Map<string, { file: string; pointer: string }>;
   href: (stateId: string) => string | undefined;
   /** The record whose view is being drawn. */
-  record?: { entity: string; id: string } | undefined;
+  record?: { entity: string; id: string; data: DataRecord } | undefined;
   /** The heading level of a `Section` here. */
   depth: number;
 }
@@ -49,22 +50,9 @@ const ALIGN: Record<string, string> = {
 
 /** A prop value as the node's record gives it: `{ bind }` reads a field. */
 function resolve(value: PropValue | undefined, ctx: Ctx): unknown {
-  if (value && typeof value === 'object' && 'bind' in value) {
-    const record = ctx.record && recordOf(ctx);
-    return record?.[value.bind];
-  }
+  // The record composition gave, not a lookup by id: stress sets share ids with `typical`.
+  if (value && typeof value === 'object' && 'bind' in value) return ctx.record?.data[value.bind];
   return value;
-}
-
-function recordOf(ctx: Ctx) {
-  const { record } = ctx;
-  if (!record) return undefined;
-  const sets = own(ctx.model.data, record.entity)?.sets ?? {};
-  for (const list of Object.values(sets)) {
-    const found = list.find((r) => r.id === record.id);
-    if (found) return found;
-  }
-  return undefined;
 }
 
 function attrsOf(c: CNode, ctx: Ctx, kind: 'primitive' | 'kit'): Record<string, string> {
@@ -113,7 +101,10 @@ export function drawNode(c: CNode, ctx: Ctx): ReactNode {
     case '@record': {
       const record = c.record;
       const inner = record
-        ? { ...ctx, record: { entity: record.entity, id: String(record.data.id) } }
+        ? {
+            ...ctx,
+            record: { entity: record.entity, id: String(record.data.id), data: record.data },
+          }
         : ctx;
       return (
         <div
@@ -392,11 +383,17 @@ function errorBox(c: CNode, ctx: Ctx, message: string): ReactNode {
   );
 }
 
+/** What a kit instance renders from: its type, variant, state and resolved props. */
+export function instanceKey(c: CNode, ctx: Ctx): string {
+  const { variant, state, props } = kitProps(c, ctx, {});
+  return JSON.stringify([c.type, variant, state, props]);
+}
+
 function drawKit(c: CNode, ctx: Ctx): ReactNode {
   const impl = ctx.kit[c.type];
-  const broken = ctx.broken.get(c.type);
   if (!impl) return errorBox(c, ctx, 'no implementation');
   if ('error' in impl) return errorBox(c, ctx, impl.error);
+  const broken = ctx.broken.get(instanceKey(c, ctx));
   if (broken !== undefined) return errorBox(c, ctx, broken);
   const props = kitProps(c, ctx, slotsOf(c, ctx));
   return createElement(KitNodeForCheck, {

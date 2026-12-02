@@ -173,39 +173,47 @@ export interface Changes {
 const git = (cwd: string, args: string[]): string =>
   execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 
-/** The files under `design/` that differ from `HEAD`; undefined when there is no `HEAD`. */
+/**
+ * The files under `design/` whose work-tree content differs from `HEAD`, the untracked ones
+ * included; undefined when there is no `HEAD`. The index is not consulted: a change staged and then
+ * undone in the work tree is not a change.
+ */
 export function changedFiles(root: string): Changes | undefined {
   try {
     git(root, ['rev-parse', '--verify', '-q', 'HEAD^{commit}']);
   } catch {
     return undefined;
   }
-  const prefix = git(root, ['rev-parse', '--show-prefix']).replace(/\n$/, '');
-  const out = git(root, [
-    'status',
-    '--porcelain=v1',
+  const present = new Set<string>();
+  const removed = new Set<string>();
+  const diff = git(root, [
+    'diff',
+    '--name-status',
     '-z',
-    '--untracked-files=all',
+    '-M',
+    '--relative',
+    'HEAD',
     '--',
     'design',
-  ]);
-  const records = out.split('\0');
-  const present: string[] = [];
-  const removed: string[] = [];
-  const local = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : path);
-  for (let i = 0; i < records.length; i++) {
-    const record = records[i] as string;
-    if (record.length < 4) continue;
-    const status = record.slice(0, 2);
-    const path = local(record.slice(3));
-    if (/[RC]/.test(status)) {
-      present.push(path);
-      const old = records[++i];
-      if (old !== undefined && status.includes('R')) removed.push(local(old));
-    } else if (status.includes('D')) removed.push(path);
-    else present.push(path);
+  ]).split('\0');
+  for (let i = 0; i < diff.length; i++) {
+    const status = diff[i] as string;
+    if (status === '') continue;
+    const path = diff[++i] as string;
+    if (status.startsWith('R') || status.startsWith('C')) {
+      const to = diff[++i] as string;
+      present.add(to);
+      if (status.startsWith('R')) removed.add(path);
+    } else if (status.startsWith('D')) removed.add(path);
+    else present.add(path);
   }
-  return { present, removed };
+  const untracked = git(root, ['ls-files', '-o', '--exclude-standard', '-z', '--', 'design']).split(
+    '\0',
+  );
+  for (const path of untracked) if (path !== '') present.add(path);
+  // A file deleted and then recreated is present, not removed.
+  for (const path of present) removed.delete(path);
+  return { present: [...present].sort(), removed: [...removed].sort() };
 }
 
 /** The files of `design/` as `HEAD` holds them, in the shape of `readDesignFiles`. */

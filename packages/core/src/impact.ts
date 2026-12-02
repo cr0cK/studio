@@ -208,7 +208,11 @@ class Reach {
       [/^design\/tokens\/(radius|elevation)\.json$/, () => this.tokenFile(path)],
       [/^design\/entities\.json$/, () => this.pagesWhere((u) => u.entities.size > 0)],
       [/^design\/data\/([^/]+)\.json$/, (name) => this.entity(name)],
-      [/^design\/kit\/web\/([A-Z][A-Za-z0-9]*)\.(?:tsx|css)$/, (name) => this.component(name)],
+      [
+        /^design\/kit\/web\/([A-Z][A-Za-z0-9]*)\.(?:tsx|css)$/,
+        // A PascalCase file with no contract is a helper: its importers are the components.
+        (name) => (own(this.model.kit, name) ? this.component(name) : this.importedBy(path)),
+      ],
       [/^design\/kit\/web\/.+$/, () => this.importedBy(path)],
       [/^design\/kit\/([^/]+)\.json$/, (name) => this.component(name)],
       [/^design\/icons\/([^/]+)\.svg$/, (name) => this.icon(name)],
@@ -264,6 +268,9 @@ function resolveRelative(from: string, spec: string, files: string[]): string | 
   const base = parts.join('/');
   const candidates = [
     base,
+    base.replace(/\.js$/, ''),
+    `${base.replace(/\.js$/, '')}.tsx`,
+    `${base.replace(/\.js$/, '')}.ts`,
     `${base}.tsx`,
     `${base}.ts`,
     `${base}.css`,

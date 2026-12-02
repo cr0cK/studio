@@ -20,7 +20,7 @@ async function handle(message: WorkerRequest): Promise<void> {
     model = loaded.model;
     fonts = message.fonts;
     stress.clear();
-    kit = await loadKit(message.files, Object.keys(loaded.model.kit));
+    kit = await loadKit(message.files, Object.keys(loaded.model.kit), message.kitDir);
     send({
       type: 'ready',
       buildErrors: Object.fromEntries(

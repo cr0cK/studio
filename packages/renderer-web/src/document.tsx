@@ -9,7 +9,7 @@ import {
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fontFaceCss, shellCss, tokenCss } from './css.js';
-import { aloneProps, type Ctx, drawNode, KitNodeForCheck } from './draw.js';
+import { aloneProps, type Ctx, drawNode, instanceKey, KitNodeForCheck } from './draw.js';
 import { nodeName } from './names.js';
 import type { RenderFailure, RenderInput, RenderOutput } from './types.js';
 
@@ -42,11 +42,27 @@ function fillIcons(html: string, files: Record<string, string>): string {
   );
 }
 
-/** Every kit node of a composed state, once per instance. */
-function kitNodes(model: RenderInput['model'], composed: ComposedState): CNode[] {
-  const out: CNode[] = [];
-  const visit = (c: CNode) => {
-    if (model.kit[c.type]) out.push(c);
+/** A kit node of a composed state, with the record whose view it is in. */
+interface KitInstance {
+  node: CNode;
+  record: Ctx['record'];
+}
+
+function kitNodes(model: RenderInput['model'], composed: ComposedState): KitInstance[] {
+  const out: KitInstance[] = [];
+  const visit = (c: CNode, ancestors: readonly CNode[]) => {
+    if (!model.kit[c.type]) return;
+    const holder = [...ancestors].reverse().find((a) => a.type === '@record');
+    out.push({
+      node: c,
+      record: holder?.record
+        ? {
+            entity: holder.record.entity,
+            id: String(holder.record.data.id),
+            data: holder.record.data,
+          }
+        : undefined,
+    });
   };
   walkComposed(composed.base, visit);
   for (const o of composed.overlays) walkComposed([o.root], visit);
@@ -76,65 +92,74 @@ export function renderDocument(input: RenderInput): RenderOutput {
     depth: 2,
   };
 
-  // Each kit component used by the state is rendered alone first.
-  const nodes = kitNodes(model, composed);
+  // Each kit instance used by the state is rendered alone first, with its resolved props: only an
+  // instance that fails is replaced by an error box, not its healthy siblings of the same type.
+  const instances = kitNodes(model, composed);
+  const reported = new Set<string>();
+  const report = (component: string, message: string) => {
+    if (reported.has(`${component}\0${message}`)) return;
+    reported.add(`${component}\0${message}`);
+    failures.push({ component, message });
+  };
   const checked = new Set<string>();
-  for (const c of nodes) {
+  for (const { node: c, record } of instances) {
     const impl = input.kit[c.type];
-    if (ctx.broken.has(c.type)) continue;
-    let message: string | undefined;
-    if (!impl) message = 'no implementation was built';
-    else if ('error' in impl) message = impl.error;
-    else {
-      const key = JSON.stringify([c.type, c.variant, c.state, c.props]);
-      if (checked.has(key)) continue;
-      checked.add(key);
-      try {
-        renderToStaticMarkup(
-          createElement(KitNodeForCheck, {
-            impl,
-            props: aloneProps(c, ctx),
-            attrs: {},
-            action: undefined,
-          }),
-        );
-      } catch (error) {
-        message = `threw while rendering: ${(error as Error).message}`;
-      }
+    if (!impl) {
+      report(c.type, 'no implementation was built');
+      continue;
     }
-    if (message !== undefined) {
-      ctx.broken.set(c.type, message);
-      failures.push({ component: c.type, message });
+    if ('error' in impl) {
+      report(c.type, impl.error);
+      continue;
+    }
+    const at = { ...ctx, record };
+    const key = instanceKey(c, at);
+    if (checked.has(key)) continue;
+    checked.add(key);
+    try {
+      renderToStaticMarkup(
+        createElement(KitNodeForCheck, {
+          impl,
+          props: aloneProps(c, at),
+          attrs: {},
+          action: undefined,
+        }),
+      );
+    } catch (error) {
+      const message = `threw while rendering: ${(error as Error).message}`;
+      ctx.broken.set(key, message);
+      report(c.type, message);
     }
   }
 
-  const layers = composed.overlays.map((overlay, i) => {
-    const layer = overlay.layer ?? 'modal';
-    const def = model.layers?.layers.find((l) => l.name === layer);
-    const content = drawNode(overlay.root, { ...ctx, depth: 3 });
-    const attrs: Record<string, string> = {};
-    if (
-      layer === 'modal' &&
-      !/role="dialog"/.test(renderToStaticMarkup(createElement('div', null, content)))
-    ) {
-      attrs.role = 'dialog';
-      attrs['aria-modal'] = 'true';
-      attrs['aria-label'] = state?.label ?? stateId;
-    }
-    return createElement(
-      'div',
-      { key: i, className: 'studio-layer', 'data-studio-layer': layer },
-      def?.scrim
-        ? createElement('div', {
-            className: 'studio-scrim studio-layer__scrim',
-            'aria-hidden': 'true',
-          })
-        : null,
-      createElement('div', { className: 'studio-layer__body', ...attrs }, content),
-    );
-  });
-
   const body = (): ReactNode => {
+    const layers = composed.overlays.map((overlay, i) => {
+      const layer = overlay.layer ?? 'modal';
+      const def = model.layers?.layers.find((l) => l.name === layer);
+      const content = drawNode(overlay.root, { ...ctx, depth: 3 });
+      const attrs: Record<string, string> = {};
+      if (
+        layer === 'modal' &&
+        !/role="dialog"/.test(renderToStaticMarkup(createElement('div', null, content)))
+      ) {
+        attrs.role = 'dialog';
+        attrs['aria-modal'] = 'true';
+        attrs['aria-label'] = state?.label ?? stateId;
+      }
+      return createElement(
+        'div',
+        { key: i, className: 'studio-layer', 'data-studio-layer': layer },
+        def?.scrim
+          ? createElement('div', {
+              className: 'studio-scrim studio-layer__scrim',
+              'aria-hidden': 'true',
+            })
+          : null,
+        createElement('div', { className: 'studio-layer__body', ...attrs }, content),
+      );
+    });
+    const contents = (n: CNode, i: number) =>
+      createElement('div', { key: i, style: { display: 'contents' } }, drawNode(n, ctx));
     const zones = composed.zones;
     const shell: ReactNode =
       zones.length > 0
@@ -149,22 +174,14 @@ export function renderDocument(input: RenderInput): RenderOutput {
                   className: `studio-zone${zone.hasSlot ? ' studio-zone--main' : ''}`,
                   'data-studio-zone': zone.name,
                 },
-                zone.nodes.map((n, i) =>
-                  createElement(
-                    'div',
-                    { key: i, style: { display: 'contents' } },
-                    drawNode(n, ctx),
-                  ),
-                ),
+                zone.nodes.map(contents),
               ),
             ),
           )
         : createElement(
             'main',
             { className: 'studio-zone studio-zone--main' },
-            composed.base.map((n, i) =>
-              createElement('div', { key: i, style: { display: 'contents' } }, drawNode(n, ctx)),
-            ),
+            composed.base.map(contents),
           );
     return createElement(
       'div',
@@ -183,19 +200,16 @@ export function renderDocument(input: RenderInput): RenderOutput {
   try {
     markup = renderToStaticMarkup(body() as never);
   } catch (error) {
-    // The page cannot be drawn whole: draw each instance alone, and say why.
+    // The page cannot be drawn whole: draw each instance alone, each in its own guard.
     failures.push({ message: `the page failed to render: ${(error as Error).message}` });
-    const pieces = nodes.map((c, i) => {
-      const alone = new Map(ctx.broken);
+    const pieces = instances.map(({ node: c, record }, i) => {
       try {
         const impl = input.kit[c.type];
         if (!impl || 'error' in impl) throw new Error('not built');
-        return createElement(
-          'div',
-          { key: i },
+        return renderToStaticMarkup(
           createElement(KitNodeForCheck, {
             impl,
-            props: aloneProps(c, { ...ctx, broken: alone }),
+            props: aloneProps(c, { ...ctx, record }),
             attrs: {
               'data-studio-node': nodeName(c.origin, c.id),
               'data-studio-component': c.type,
@@ -204,20 +218,14 @@ export function renderDocument(input: RenderInput): RenderOutput {
           }),
         );
       } catch {
-        return createElement('div', { key: i, className: 'studio-error-box' }, `${c.type}: failed`);
+        return `<div class="studio-error-box" data-studio-index="${i}">${escapeHtml(c.type)}: failed</div>`;
       }
     });
-    markup = renderToStaticMarkup(
-      createElement(
-        'div',
-        { className: 'studio-screen', style: { minHeight: `${viewport.height}px` } },
-        createElement('main', null, pieces),
-      ),
-    );
+    markup = `<div class="studio-screen" style="min-height:${viewport.height}px"><main>${pieces.join('')}</main></div>`;
   }
 
   const used = new Set<string>();
-  for (const c of nodes) used.add(c.type);
+  for (const { node } of instances) used.add(node.type);
   const kitCss = [...used]
     .sort()
     .map((name) => input.model.files[`design/kit/web/${name}.css`] ?? '')
