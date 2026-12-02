@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -114,6 +114,22 @@ function listenOn(server: Server, port: number): Promise<'listening' | 'in-use'>
 export async function startStudio(o: StartOptions): Promise<RunningStudio> {
   const studioDir = studioDirOf(o.root);
   const pid = o.pid ?? process.pid;
+  // Studio writes its files under design/.studio/ and replays its logs: neither may come from a clone.
+  for (const dir of [join(o.root, 'design'), studioDir]) {
+    try {
+      if (!lstatSync(dir).isDirectory())
+        throw new StudioStartError(`${dir} is a link, not a directory`);
+    } catch (error) {
+      if (error instanceof StudioStartError) throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+  const tracked = await git(o.root, ['ls-files', '-z', '--', 'design/.studio']);
+  if (tracked !== undefined && tracked !== '') {
+    throw new StudioStartError(
+      'design/.studio/ is tracked by git, so its events could come from the repository: run git rm -r --cached design/.studio, then studio up again',
+    );
+  }
   mkdirSync(studioDir, { recursive: true });
   const locked = await acquireLock(studioDir, {
     pid,

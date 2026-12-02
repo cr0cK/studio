@@ -26,7 +26,8 @@ export interface Session {
 export function writeSession(studioDir: string, session: Session): void {
   const path = join(studioDir, 'session.json');
   const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(session)}\n`, { mode: 0o600, flag: 'w' });
+  rmSync(temp, { force: true }); // a link planted at the name is removed, never written through
+  writeFileSync(temp, `${JSON.stringify(session)}\n`, { mode: 0o600, flag: 'wx' });
   chmodSync(temp, 0o600);
   renameSync(temp, path);
 }

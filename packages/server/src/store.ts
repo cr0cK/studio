@@ -1,4 +1,12 @@
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  writeSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 /** An owner action, or a `ping`, as the art director receives it (LIV §4). */
@@ -27,17 +35,41 @@ type Record_ =
   | { type: 'item'; item: ChatItem }
   | { type: 'answer'; n: number; text: string; at: string };
 
+/** Opens a log without following a link and only when it is a regular file: studio never writes through one. */
+function openLog(file: string, flags: number): number {
+  const fd = openSync(file, flags | constants.O_NOFOLLOW, 0o600);
+  if (!fstatSync(fd).isFile()) {
+    closeSync(fd);
+    throw new Error(`${file} is not a regular file`);
+  }
+  return fd;
+}
+
+function appendLine(file: string, text: string): void {
+  const fd = openLog(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT);
+  try {
+    writeSync(fd, text);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function readLines<T>(file: string): T[] {
   let text: string;
   try {
-    text = readFileSync(file, 'utf8');
+    const fd = openLog(file, constants.O_RDONLY);
+    try {
+      text = readFileSync(fd, 'utf8');
+    } finally {
+      closeSync(fd);
+    }
   } catch (error) {
     // A log that exists and cannot be read must not restart the ids at 1.
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw error;
   }
   // A record cut short by a crash is ended, so the next one starts on its own line.
-  if (text !== '' && !text.endsWith('\n')) appendFileSync(file, '\n');
+  if (text !== '' && !text.endsWith('\n')) appendLine(file, '\n');
   const out: T[] = [];
   for (const line of text.split('\n')) {
     if (line === '') continue;
@@ -94,7 +126,7 @@ export class Store {
       ...(iteration === undefined ? {} : { iteration }),
       payload,
     };
-    appendFileSync(this.eventsFile, `${JSON.stringify(event)}\n`);
+    appendLine(this.eventsFile, `${JSON.stringify(event)}\n`);
     this.events.push(event);
     return event;
   }
@@ -107,7 +139,7 @@ export class Store {
   ack(id: number): boolean {
     if (!this.has(id)) return false;
     if (!this.acked.has(id)) {
-      appendFileSync(this.acksFile, `${JSON.stringify({ id, at: new Date().toISOString() })}\n`);
+      appendLine(this.acksFile, `${JSON.stringify({ id, at: new Date().toISOString() })}\n`);
       this.acked.add(id);
     }
     return true;
@@ -128,7 +160,7 @@ export class Store {
       at: new Date().toISOString(),
       ...item,
     };
-    appendFileSync(this.chatFile, `${JSON.stringify({ type: 'item', item: full })}\n`);
+    appendLine(this.chatFile, `${JSON.stringify({ type: 'item', item: full })}\n`);
     this.chat.push(full);
     return full;
   }
@@ -138,7 +170,7 @@ export class Store {
     const ask = this.chat.find((c) => c.n === n && c.kind === 'ask');
     if (!ask || ask.answer) return false;
     const at = new Date().toISOString();
-    appendFileSync(this.chatFile, `${JSON.stringify({ type: 'answer', n, text, at })}\n`);
+    appendLine(this.chatFile, `${JSON.stringify({ type: 'answer', n, text, at })}\n`);
     ask.answer = { text, at };
     return true;
   }

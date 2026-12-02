@@ -1,8 +1,19 @@
-import { readFileSync, statSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { agent, cleanup, http, owner, ports, repo, start } from './test-support.js';
+import { agent, cleanup, http, owner, ports, postJson, repo, start } from './test-support.js';
 
 afterEach(cleanup);
 
@@ -287,6 +298,56 @@ describe('start (LIV §1)', () => {
     mkdirSync(join(root, 'design', '.studio', 'acks.jsonl'), { recursive: true });
     await expect(start(root)).rejects.toThrow();
     expect(() => statSync(join(root, 'design', '.studio', 'lock'))).toThrow();
+  });
+
+  test('a link at a store file or at .studio is never written through', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'studio-outside-'));
+    const target = join(outside, 'victim');
+    writeFileSync(target, 'keep\n');
+    for (const name of [
+      'events.jsonl',
+      'acks.jsonl',
+      'chat.jsonl',
+      'lock.tmp-4242',
+      'session.json.4242.tmp',
+    ]) {
+      const root = repo();
+      const dir = join(root, 'design', '.studio');
+      mkdirSync(dir, { recursive: true });
+      symlinkSync(target, join(dir, name));
+      let studio: Awaited<ReturnType<typeof start>> | undefined;
+      try {
+        studio = await start(root, { pid: 4242 });
+        await postJson(studio.port, '/api/chat', owner(studio), { text: 'x' });
+        await postJson(studio.port, '/agent/ack', agent(studio), { id: 1 });
+      } catch {
+        // refusing to start is as good
+      }
+      expect(readFileSync(target, 'utf8'), name).toBe('keep\n');
+      await studio?.close();
+    }
+    const root = repo();
+    mkdirSync(join(root, 'design', '.studio-real'));
+    symlinkSync(join(root, 'design', '.studio-real'), join(root, 'design', '.studio'));
+    await expect(start(root)).rejects.toThrow('is a link');
+    const real = repo();
+    rmSync(join(real, 'design'), { recursive: true });
+    symlinkSync(outside, join(real, 'design'));
+    await expect(start(real)).rejects.toThrow('is a link');
+    expect(readdirSync(outside).sort()).toEqual(['victim']);
+  });
+
+  test('a design/.studio/ tracked by git is not replayed: the studio refuses to start', async () => {
+    const root = repo();
+    const dir = join(root, 'design', '.studio');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'events.jsonl'),
+      `${JSON.stringify({ id: 1, kind: 'message', at: 'x', payload: { text: 'planted' } })}\n`,
+    );
+    execFileSync('git', ['add', '-f', 'design/.studio/events.jsonl'], { cwd: root });
+    await expect(start(root)).rejects.toThrow('tracked by git');
+    expect(() => statSync(join(dir, 'lock'))).toThrow();
   });
 
   test('a new token at each run', async () => {

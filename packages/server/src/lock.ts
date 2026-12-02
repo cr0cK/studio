@@ -95,8 +95,11 @@ export async function acquireLock(dir: string, options: LockOptions = {}): Promi
   const guard = join(dir, 'lock.guard');
   const own = join(dir, `lock.tmp-${pid}`);
   const ownGuard = join(dir, `lock.guard-tmp-${pid}`);
-  await writeFile(own, `${pid}\n`);
-  await writeFile(ownGuard, `${pid}\n`);
+  // Created new (`wx`): a link planted at the name is removed, never written through.
+  for (const file of [own, ownGuard]) {
+    await unlink(file).catch(() => undefined);
+    await writeFile(file, `${pid}\n`, { flag: 'wx' });
+  }
 
   /** Takes the guard, waiting for a live holder; false when it stays taken. */
   const takeGuard = async (): Promise<boolean> => {
