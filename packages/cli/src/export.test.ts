@@ -286,6 +286,70 @@ describe('studio export refuses', () => {
     expect(existsSync(join(dir, 'out'))).toBe(false);
   });
 
+  test('a font the type roles need and the model lacks: exit 1, an asset error, nothing written', async () => {
+    const dir = project();
+    const before = await previous(dir);
+    edit(dir, 'design/tokens/type.json', (j) => {
+      j.type.family.sans.$extensions = { studio: { fontFiles: { 400: 'Sans-400.ttf' } } };
+    });
+    commit(dir);
+    const { code, out, err } = await run(dir, ['export', 'notes', '--out', 'out']);
+    expect(code).toBe(1);
+    expect(out).toContain('asset');
+    expect(out).toContain('the weight 700 of the family Inter');
+    expect(err).toContain('nothing was exported');
+    expect(tree(join(dir, 'out'))).toEqual(before);
+  });
+
+  test('a reference that does not check: exit 1, the findings, and the previous bundle intact', async () => {
+    const dir = project();
+    const before = await previous(dir);
+    edit(dir, 'design/pages/notes/notes-list.json', (j) => {
+      j.title = 'Second';
+    });
+    const critic: Critic = {
+      ...NO_BROWSER,
+      renderReferences: async () => ({
+        references: [],
+        findings: [
+          {
+            check: 'touch-target',
+            severity: 'error',
+            file: 'design/layout/app.json',
+            page: 'notes-list',
+            state: 'NOTES-LIST',
+            width: 768,
+            viewport: '768',
+            theme: 'light',
+            message: 'too small',
+          },
+        ],
+      }),
+    };
+    const { code, out, err } = await run(dir, ['export', 'notes', '--out', 'out'], { critic });
+    expect(code).toBe(1);
+    expect(out).toContain('touch-target');
+    expect(out).toContain('too small');
+    expect(err).toContain('references of notes do not check; nothing was exported');
+    expect(tree(join(dir, 'out'))).toEqual(before);
+    expect(leftovers(dir)).toEqual([]);
+  });
+
+  test('a browser that cannot start: exit 2, nothing written', async () => {
+    const dir = project();
+    const critic: Critic = {
+      ...NO_BROWSER,
+      renderReferences: async () => {
+        throw new BrowserUnavailable('cannot start Chromium');
+      },
+    };
+    const { code, err } = await run(dir, ['export', 'notes', '--out', 'out'], { critic });
+    expect(code).toBe(2);
+    expect(err).toContain('cannot start Chromium');
+    expect(existsSync(join(dir, 'out'))).toBe(false);
+    expect(leftovers(dir)).toEqual([]);
+  });
+
   test('a check error: exit 1, the findings, and the previous bundle intact', async () => {
     const dir = project();
     const before = await previous(dir);

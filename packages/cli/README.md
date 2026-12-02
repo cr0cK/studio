@@ -22,7 +22,18 @@ The `studio` command.
   `design/.export/<feature>/`. It needs `stage: pages`, runs the full check of the feature's pages as a gate
   (exit 1 on an error, 2 when it cannot run), builds the bundle beside the destination and swaps it in with two
   renames, under `<dir>.lock`. With `--commit` it extracts `design/` at that commit into a temporary directory
-  and exports from it alone. References and `compare` arrive with HOF-P2.
+  and exports from it alone. The bundle holds `reference/` (HOF §6): every state of the feature in both themes at
+  `375`, `768`, `1280` and its extra viewports, as `<STATE>.<theme>.<viewport>.html` and `.png` (scale factor 2),
+  with `manifest.json` and a contact sheet. The references are drawn by a worker with a fixed clock and seeded
+  randomness, and checked at their size: an error fails the export. An export needs the font files of every
+  weight the type roles use (`fontFiles`, `.ttf` or `.otf`): a missing one is an `asset` error.
+- `studio compare <bundle> <shots> [--states <ids>] [--themes <list>] [--viewports <ids>] [--max-diff <percent>]
+  [--json]`: compares screenshots named `<STATE>.<theme>.<viewport>.png` with the references of a bundle
+  (pixelmatch, threshold 0.1, anti-aliased pixels ignored, both images flattened over white). A shot passes when
+  at most `--max-diff` percent of its pixels differ, 5.1 by default (`evals/hof-prototype.md` says why). It needs
+  no `design/` and no repository. Exit 0 when every selected reference passes, 1 when one does not, 2 when it
+  cannot run (an unknown state, theme or viewport, an empty selection, a reference missing from the bundle, a
+  shot that is not a PNG).
 - `studio fixtures` (rewrites the derived fixture sets), `studio ia` (rewrites `design/IA.md`), `studio up`
   (arrives with LIV).
 

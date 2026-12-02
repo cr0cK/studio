@@ -1,5 +1,5 @@
 import { lstatSync, mkdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { COMPARE_DEFAULT_MAX_DIFF, THEMES } from '@studio/core';
 import pixelmatch from 'pixelmatch';
 import { PNG } from 'pngjs';
@@ -193,8 +193,8 @@ function readRegular(path: string): Buffer | undefined {
 export function runCompare(args: string[], io: Io): number {
   try {
     const p = parseArgs(args);
-    const bundle = join(io.cwd, p.bundle);
-    const shots = join(io.cwd, p.shots);
+    const bundle = resolve(io.cwd, p.bundle);
+    const shots = resolve(io.cwd, p.shots);
     const selected = select(readManifest(bundle), p);
     // Every reference file is read before anything is compared: a missing one stops the run.
     const references = selected.map((entry) => {

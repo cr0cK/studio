@@ -41,3 +41,86 @@ export function addDemoFonts(design: string): void {
   }
   writeFileSync(path, `${JSON.stringify(json, null, 2)}\n`);
 }
+
+/**
+ * The page of HOF-P2's prototype (`evals/hof-prototype.md`): two type roles, an icon, a primary
+ * button and a list of 20 rows with a status each, and a second state with a dialog open over it.
+ * `skip` leaves one row out.
+ */
+export function protoPage(options: { skip?: number } = {}): string {
+  const kinds = ['info', 'success', 'warning', 'danger'] as const;
+  const icons = { info: 'info', success: 'check', warning: 'warning', danger: 'error' };
+  const rows = Array.from({ length: 20 }, (_, i) => {
+    const kind = kinds[i % 4] as (typeof kinds)[number];
+    return {
+      type: 'ListItem',
+      props: { title: `Message ${i + 1}`, subtitle: 'From the team' },
+      slots: {
+        trailing: [
+          {
+            type: 'Status',
+            variant: { kind },
+            props: { label: kind[0]?.toUpperCase() + kind.slice(1), icon: icons[kind] },
+          },
+        ],
+      },
+    };
+  }).filter((_, i) => i !== options.skip);
+  const page = {
+    id: 'inbox',
+    archetype: 'settings',
+    title: 'Inbox',
+    route: '/inbox',
+    data: {},
+    states: [
+      { id: 'INBOX-LIST', label: 'Inbox', data: {} },
+      {
+        id: 'INBOX-DIALOG',
+        label: 'Dialog',
+        data: {},
+        overlay: {
+          type: 'Dialog',
+          props: { title: 'Archive all?' },
+          slots: {
+            body: [{ type: 'Text', props: { role: 'body', text: 'Twenty messages will move.' } }],
+            actions: [
+              {
+                type: 'Button',
+                variant: { kind: 'secondary' },
+                props: { label: 'Cancel', onPress: { kind: 'dismiss' } },
+              },
+              {
+                type: 'Button',
+                variant: { kind: 'destructive' },
+                props: { label: 'Archive', onPress: { kind: 'destructive' } },
+              },
+            ],
+          },
+        },
+      },
+    ],
+    tree: {
+      groups: [
+        {
+          type: 'Stack',
+          props: { gap: 'space.12' },
+          children: [
+            { type: 'Text', props: { role: 'title', text: 'Inbox' } },
+            { type: 'Text', props: { role: 'body', text: '20 messages waiting' } },
+            { type: 'Icon', props: { name: 'notifications' } },
+            {
+              type: 'Button',
+              variant: { kind: 'primary' },
+              props: { label: 'Compose', onPress: { kind: 'custom' } },
+            },
+          ],
+        },
+        { type: 'Stack', props: { gap: 'space.0' }, children: rows },
+      ],
+    },
+    intent: { summary: 'The page of the prototype.', patterns: [] },
+    sample: true,
+    provenance: { source: 'hand' },
+  };
+  return `${JSON.stringify(page, null, 2)}\n`;
+}

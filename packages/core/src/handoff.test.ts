@@ -3,9 +3,12 @@ import {
   type Bundle,
   buildBundle,
   buildFlows,
+  COMPARE_DEFAULT_MAX_DIFF,
   closureOf,
   generateTokenFiles,
   loadModel,
+  referenceManifest,
+  referencePlan,
   tokenMemberName,
 } from './index.js';
 import { demoFonts, editJson, type Json, notesModel, withDemoFontFiles } from './test-support.js';
@@ -653,5 +656,131 @@ describe('flows.json (HOF §5)', () => {
       via: 'actions.1',
       kind: 'navigate',
     });
+  });
+});
+
+describe('references (HOF §6)', () => {
+  const withTablet = () => {
+    const files = editJson(notesModel(), 'design/studio.json', (j: Json) => {
+      j.viewports = { tablet: { width: 900, height: 1200 }, unused: { width: 500, height: 500 } };
+    });
+    return editJson(files, 'design/pages/notes/notes-list.json', (j: Json) => {
+      j.states[0].viewports = ['tablet'];
+    });
+  };
+
+  test('every state of the feature, in both themes, at the three viewports', () => {
+    const plan = referencePlan(load(notesModel()), 'notes');
+    const states = new Set(plan.map((r) => r.state));
+    expect([...states].sort()).toEqual(
+      [
+        'NOTES-DELETE-CONFIRM',
+        'NOTES-EMPTY',
+        'NOTES-ERROR',
+        'NOTES-LIST',
+        'NOTES-LOADING',
+        'NOTES-SELECTED',
+        'NOTES-SORT',
+        'NOTE-EDIT',
+        'NOTE-EDIT-ERROR',
+        'NOTE-EDIT-INVALID',
+        'NOTE-EDIT-LOADING',
+        'NOTE-EDIT-MENU',
+      ].sort(),
+    );
+    expect(plan).toHaveLength(states.size * 6);
+    const sizes = Object.fromEntries(plan.map((r) => [r.viewport, [r.width, r.height]]));
+    expect(sizes).toEqual({ '375': [375, 812], '768': [768, 1024], '1280': [1280, 800] });
+    expect(new Set(plan.map((r) => r.theme))).toEqual(new Set(['light', 'dark']));
+    // another feature's states are not in it
+    expect(referencePlan(load(notesModel()), 'settings').map((r) => r.state)).not.toContain(
+      'NOTES-LIST',
+    );
+  });
+
+  test('sorted by state, theme and viewport, as the manifest lists them', () => {
+    const plan = referencePlan(load(withTablet()), 'notes');
+    const key = (r: { state: string; theme: string; viewport: string }) => [
+      r.state,
+      r.theme,
+      r.viewport,
+    ];
+    const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+    const sorted = [...plan].sort((a, b) => {
+      const [x, y] = [key(a), key(b)];
+      return (
+        cmp(x[0] as string, y[0] as string) ||
+        cmp(x[1] as string, y[1] as string) ||
+        cmp(x[2] as string, y[2] as string)
+      );
+    });
+    expect(plan.map(key)).toEqual(sorted.map(key));
+    const manifest = JSON.parse(referenceManifest(plan));
+    expect(manifest).toHaveLength(plan.length);
+    expect(manifest[0]).toEqual({
+      state: 'NOTE-EDIT',
+      theme: 'dark',
+      viewport: '1280',
+      width: 1280,
+      height: 800,
+    });
+    expect(Object.keys(manifest[0])).toEqual(['state', 'theme', 'viewport', 'width', 'height']);
+  });
+
+  test('a state adds the extra viewports it lists, and only those', () => {
+    const plan = referencePlan(load(withTablet()), 'notes');
+    const tablet = plan.filter((r) => r.viewport === 'tablet');
+    expect(tablet.map((r) => `${r.state}.${r.theme}`)).toEqual([
+      'NOTES-LIST.dark',
+      'NOTES-LIST.light',
+    ]);
+    expect(tablet.every((r) => r.width === 900 && r.height === 1200)).toBe(true);
+    expect(plan.some((r) => r.viewport === 'unused')).toBe(false);
+  });
+
+  test('the bundle lists them: the manifest, the contact sheet, and links in HANDOFF.md', () => {
+    const text = textOf(withTablet());
+    const manifest = JSON.parse(text['reference/manifest.json'] as string) as {
+      state: string;
+      theme: string;
+      viewport: string;
+    }[];
+    expect(manifest.length).toBe(12 * 6 + 2);
+    const sheet = text['reference/index.html'] as string;
+    expect(sheet).toContain('<html lang="en">');
+    expect(sheet).toContain('<img src="NOTES-LIST.light.tablet.png"');
+    expect(sheet).toContain('<a href="NOTE-EDIT.dark.1280.html">');
+    expect(sheet).toContain('NOTES-DELETE-CONFIRM <small>Delete confirmation</small>');
+    const handoff = text['HANDOFF.md'] as string;
+    expect(handoff).toContain('[light tablet](reference/NOTES-LIST.light.tablet.png)');
+    expect(handoff).toContain('`tablet` 900 by 1200');
+    // an extra viewport is drawn only for the state that lists it
+    expect(handoff).not.toContain('NOTES-EMPTY.light.tablet');
+  });
+
+  test('HANDOFF.md states the capture conditions, a snippet for each platform and the compare command', () => {
+    const handoff = textOf(notesModel())['HANDOFF.md'] as string;
+    for (const needle of [
+      'the viewport only, scrolled to the top, with no device frame',
+      'the device scale factor is 2',
+      'in the locale `en`',
+      '2026-01-01T12:00:00Z',
+      'anchored to the viewport',
+      'tester.view.devicePixelRatio = 2',
+      'toImage(pixelRatio: 2)',
+      'FontLoader',
+      'ImageRenderer',
+      'renderer.scale = 2',
+      'deviceScaleFactor: 2',
+      "animations: 'disabled'",
+      'studio compare <bundle> <shots>',
+      `at most ${COMPARE_DEFAULT_MAX_DIFF} percent`,
+      '`<shots>/compare/<STATE>.<theme>.<viewport id>.diff.png`',
+    ]) {
+      expect(handoff, needle).toContain(needle);
+    }
+    // the section order of the spec: references, then the acceptance, then the pages
+    expect(handoff.indexOf('## References')).toBeLessThan(handoff.indexOf('## Acceptance'));
+    expect(handoff.indexOf('## Acceptance')).toBeLessThan(handoff.indexOf('## Pages and states'));
   });
 });
