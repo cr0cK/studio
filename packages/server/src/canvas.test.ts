@@ -5,13 +5,32 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { afterEach, expect, test } from 'vitest';
-import type { DesignEvent } from './canvas.js';
-import { cleanup, http, owner, type Reply, repo, type Sse, sse, start } from './test-support.js';
+import { fileURLToPath } from 'node:url';
+import type { Finding } from '@studio/core';
+import { KitWorker } from '@studio/critic';
+import { afterEach, expect, test, vi } from 'vitest';
+import { Canvas, type DesignEvent } from './canvas.js';
+import type { FindingsSnapshot } from './findings.js';
+import * as iterationGit from './iteration-git.js';
+import type { StartOptions } from './studio.js';
+import {
+  agent,
+  cleanup,
+  git,
+  http,
+  owner,
+  postJson,
+  type Reply,
+  repo,
+  type Sse,
+  sse,
+  start,
+} from './test-support.js';
 
 const CSP = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:";
 const OVERVIEW = 'design/pages/home/overview.json';
@@ -34,8 +53,12 @@ function demo() {
   return root;
 }
 
-async function open(root: string) {
-  const studio = await start(root, { agent: false });
+async function open(root: string, options: Partial<StartOptions> = {}) {
+  const studio = await start(root, {
+    agent: false,
+    ...(!options.entry && { checkRunner: async () => [] }),
+    ...options,
+  });
   const headers = owner(studio);
   return {
     studio,
@@ -259,10 +282,26 @@ test('reuses the worker for model and CSS edits, restarts for code, kit names an
 
     writeFileSync(component, 'export default function Button(){ process.exit(23) }');
     version = (await changed(feed, version)).version;
+    const failure = await feed.wait(
+      ({ event, data }) =>
+        event === 'snapshot' &&
+        (data as { findings: FindingsSnapshot }).findings.findings.some(
+          ({ check, message }) => check === 'render' && message.includes('render worker'),
+        ),
+    );
+    expect(JSON.parse((await get('/api/model')).body).errors).toEqual([]);
     expect(await check(get(path), 500)).toContain('render worker');
     writeFileSync(component, source);
     await changed(feed, version);
     await draw('Original');
+    await feed.wait(
+      (message) =>
+        feed.messages.indexOf(message) > feed.messages.indexOf(failure) &&
+        message.event === 'snapshot' &&
+        (message.data as { findings: FindingsSnapshot }).findings.findings.every(
+          ({ check }) => check !== 'render',
+        ),
+    );
   } finally {
     feed.close();
   }
@@ -348,3 +387,362 @@ test('an empty model draws its layout if present and closes its real watcher and
   await feed.closed;
   await expect.poll(count).toBe(before);
 });
+
+function committedDemo(): string {
+  const root = demo();
+  writeFileSync(join(root, 'design/.gitignore'), '/.studio/\n/.render/\n');
+  git(root, 'add', 'design');
+  git(root, 'commit', '-qm', 'demo');
+  return root;
+}
+
+test('reports a file-system refresh failure as a render finding and clears it on recovery', async () => {
+  const root = committedDemo();
+  const { get } = await open(root);
+  const path = '/draw/state/OVERVIEW';
+  const original = await check(get(path), 200);
+  const fonts = join(root, 'design/fonts');
+  writeFileSync(fonts, 'a file where the renderer expects a directory');
+  const findings = async () => JSON.parse((await get('/api/state')).body).findings.findings;
+  await expect.poll(findings).toEqual([
+    expect.objectContaining({
+      check: 'render',
+      severity: 'error',
+      message: expect.stringContaining('ENOTDIR'),
+    }),
+  ]);
+  expect(JSON.parse((await get('/api/model')).body).errors).toEqual([]);
+  expect(await check(get(path), 200)).toBe(original);
+  rmSync(fonts);
+  await expect.poll(findings).toEqual([]);
+});
+
+function diagnostic(finding: Finding): string {
+  const query = new URLSearchParams();
+  for (const key of ['page', 'state', 'width', 'viewport', 'theme', 'fixture'] as const) {
+    if (finding[key] !== undefined) query.set(key, String(finding[key]));
+  }
+  for (const node of finding.nodes ?? []) query.append('node', node);
+  return `/draw/diagnostic?${query}`;
+}
+
+test('draws a 1280 diagnostic with the nodes reported by the real background quick check', async () => {
+  const root = committedDemo();
+  const css = join(root, 'design/kit/web/Progress.css');
+  writeFileSync(
+    css,
+    `${readFileSync(css, 'utf8')}
+@media (min-width: 1000px) { .progress { width: 1800px !important; min-width: 1800px; } }
+`,
+  );
+  const entry = fileURLToPath(new URL('../../cli/dist/bin.js', import.meta.url));
+  const { get, subscribe } = await open(root, { entry });
+  const feed = await subscribe();
+  try {
+    const { data } = await feed.wait(
+      ({ event, data }) =>
+        event === 'snapshot' && (data as { findings: FindingsSnapshot }).findings.snapshot !== null,
+      45_000,
+    );
+    const result = (data as { findings: FindingsSnapshot }).findings;
+    expect(result.error).toBeUndefined();
+    expect(result.outdated).toBe(false);
+    const finding = result.findings.find(
+      ({ check, page, state, width, nodes }) =>
+        check === 'overflow' && page && state && width === 1280 && nodes?.length,
+    );
+    expect(finding, JSON.stringify(result.findings)).toBeDefined();
+    if (!finding) throw new Error('Expected the desktop overflow');
+    const html = await check(get(diagnostic(finding)), 200);
+    expect(html).toContain(`<title>${finding.state}</title>`);
+    expect(html).toMatch(/\[data-studio-node="[^"]+"\] \{ outline: 2px solid/);
+    expect(html).not.toContain('<div class="studio-device-page">');
+  } finally {
+    feed.close();
+  }
+});
+
+test('draws an injected 599 diagnostic with the long fixture, theme, critic height and outline', async () => {
+  const root = committedDemo();
+  writeFileSync(join(root, 'design/IA.md'), '# Work in progress');
+  const finding: Finding = {
+    check: 'overflow',
+    severity: 'error',
+    file: 'design/pages/notes/notes-list.json',
+    message: 'Injected long text issue',
+    page: 'notes-list',
+    state: 'NOTES-LIST',
+    width: 599,
+    theme: 'dark',
+    fixture: 'long',
+    nodes: ['page'],
+  };
+  const { get, studio } = await open(root, { checkRunner: async () => [finding] });
+  await expect
+    .poll(async () => JSON.parse((await get('/api/state')).body).findings)
+    .toMatchObject({ outdated: false, findings: [finding] });
+  const path = diagnostic(finding);
+  await check(http(studio.port, { path }), 401);
+  await check(get(`${path}&theme=light`), 400);
+  await check(get(`${path}&anything=1`), 400);
+  await check(get(`${path}&viewport=1280`), 400);
+  await check(get(path.replace('fixture=long', 'fixture=bad')), 400);
+  await check(get(path.replace('NOTES-LIST', 'OVERVIEW')), 404);
+  const html = await check(get(path), 200);
+  expect(html).toContain('data-studio-theme="dark"');
+  expect(html).toContain('Groceries-Groceries-Groceries-Groceries-Groceries');
+  expect(html).toContain('[data-studio-node="page"] { outline:');
+  expect(html).toMatch(/<[^>]+data-studio-node="page"/);
+  expect(html).not.toContain('<div class="studio-device-page">');
+  expect(html).toContain('min-height:812px');
+});
+
+test('checkpoint links serve IA as text and the FND direction sample in a sandbox', async () => {
+  const root = committedDemo();
+  const { studio, get } = await open(root, { agent: true });
+  const call = async (tool: string, body: unknown) => {
+    const result = await postJson(studio.port, `/agent/${tool}`, agent(studio), body);
+    expect(result.status, result.body).toBe(200);
+    return JSON.parse(result.body);
+  };
+  const { iteration } = await call('plan', {
+    level: 'page',
+    targets: ['notes-list'],
+    reason: 'Checkpoint',
+  });
+  const markdown = '# IA\n<script>alert(1)</script>';
+  writeFileSync(join(root, 'design/IA.md'), markdown);
+  const { id } = await call('checkpoint', {
+    iteration,
+    step: 'IA',
+    artifacts: [{ label: 'IA', path: 'design/IA.md' }],
+  });
+  const ia = await get(`/draw/checkpoint/${id}/1`);
+  expect(ia).toMatchObject({
+    status: 200,
+    body: markdown,
+    headers: { 'content-type': 'text/plain; charset=utf-8' },
+  });
+  const accepted = await postJson(studio.port, '/api/checkpoint-answer', owner(studio), {
+    checkpoint: id,
+    action: 'accept',
+  });
+  expect(accepted.status, accepted.body).toBe(200);
+  const directionPlan = await call('plan', {
+    level: 'page',
+    targets: ['notes-list'],
+    reason: 'Direction checkpoint',
+  });
+  const dir = join(root, 'design/.render/direction-2');
+  mkdirSync(dir, { recursive: true });
+  const sheet = 'design/.render/direction-2/index.html';
+  writeFileSync(join(root, sheet), '<title>Contact sheet</title>');
+  const sample = join(dir, 'NOTES-LIST.light.1280.html');
+  writeFileSync(sample, '<title>Sample</title><style>:root{--accent:#123456}</style>');
+  await call('checkpoint', {
+    iteration: directionPlan.iteration,
+    step: 'Direction',
+    artifacts: [{ label: 'Blue', path: sheet }],
+  });
+  const snapshot = JSON.parse((await get('/api/state')).body);
+  expect(snapshot.chat).toContainEqual(
+    expect.objectContaining({
+      checkpoint: expect.objectContaining({
+        artifacts: [{ label: 'Blue', path: sheet, choice: 2, href: '/draw/direction/2' }],
+      }),
+    }),
+  );
+  const direction = await get('/draw/direction/2');
+  expect(direction.status).toBe(200);
+  expect(direction.body).toContain('--accent:#123456');
+  expect(direction.headers['content-security-policy']).toContain("default-src 'none'");
+  expect(direction.headers['content-security-policy']).toContain('sandbox allow-same-origin');
+  expect((await get('/draw/direction/2?other=1')).status).toBe(400);
+  rmSync(sample);
+  symlinkSync(join(root, 'design/IA.md'), sample);
+  expect((await get('/draw/direction/2')).status).toBe(404);
+});
+
+test('iteration drawings carry the immutable before and after trees for the current review', async () => {
+  const root = demo();
+  git(root, 'add', '--', 'design');
+  git(root, 'commit', '-qm', 'initial');
+  const baseline = git(root, 'rev-parse', 'HEAD:design');
+  const { get, studio } = await open(root, { agent: true, mode: 'inbox' });
+  const plan = await postJson(studio.port, '/agent/plan', agent(studio), {
+    level: 'page',
+    targets: ['overview'],
+    reason: 'Update the overview',
+  });
+  expect(plan.status, plan.body).toBe(200);
+  const { iteration } = JSON.parse(plan.body);
+  const file = join(root, OVERVIEW);
+  const original = readFileSync(file, 'utf8');
+  writeFileSync(file, original.replace('Storage used', 'Space remaining'));
+  const done = await postJson(studio.port, '/agent/ready', agent(studio), {
+    iteration,
+    summary: 'Updated overview',
+  });
+  expect(done.status, done.body).toBe(200);
+  const { snapshot } = JSON.parse((await get('/api/state')).body).iteration;
+  expect(snapshot).not.toBe(baseline);
+  const query = new URLSearchParams({ iteration: String(iteration), snapshot });
+  const manifest = await get(`/api/iteration/review?${query}`);
+  expect(manifest.status, manifest.body).toBe(200);
+  expect(JSON.parse(manifest.body)).toMatchObject({
+    snapshot,
+    states: expect.arrayContaining([{ id: 'OVERVIEW', label: 'Overview' }]),
+  });
+
+  const draw = (side: string, hash = snapshot) =>
+    get(`/draw/iteration/${iteration}/${side}/state%3AOVERVIEW?snapshot=${hash}&viewport=375`);
+  const [before, after] = await Promise.all([
+    check(draw('before'), 200),
+    check(draw('after'), 200),
+  ]);
+  expect(before).toContain(`<meta name="studio-snapshot" content="${baseline}">`);
+  expect(before).toContain('Storage used');
+  expect(after).toContain(`<meta name="studio-snapshot" content="${snapshot}">`);
+  expect(after).toContain('Space remaining');
+  await check(draw('after', baseline), 409);
+  expect(git(root, 'diff', '--cached', '--name-only')).toBe('');
+  expect(readFileSync(file, 'utf8')).toContain('Space remaining');
+  await studio.close();
+  expect(readFileSync(file, 'utf8')).toContain('Space remaining');
+});
+
+async function openReview() {
+  const root = committedDemo();
+  const { get, studio } = await open(root, { agent: true, mode: 'inbox' });
+  const plan = await postJson(studio.port, '/agent/plan', agent(studio), {
+    level: 'page',
+    targets: ['overview'],
+    reason: 'Update the overview',
+  });
+  expect(plan.status, plan.body).toBe(200);
+  const { iteration } = JSON.parse(plan.body);
+  const file = join(root, OVERVIEW);
+  writeFileSync(file, readFileSync(file, 'utf8').replace('Storage used', 'Space remaining'));
+  const done = await postJson(studio.port, '/agent/ready', agent(studio), {
+    iteration,
+    summary: 'Updated overview',
+  });
+  expect(done.status, done.body).toBe(200);
+  const { snapshot } = JSON.parse((await get('/api/state')).body).iteration;
+  const draw = (side: string) =>
+    get(`/draw/iteration/${iteration}/${side}/state%3AOVERVIEW?snapshot=${snapshot}`);
+  return { get, studio, iteration, snapshot, draw };
+}
+
+test('returns 409 when a review is retired while its designs are loading', async () => {
+  const { studio, iteration, snapshot, draw } = await openReview();
+  let resume: () => void = () => undefined;
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const extract = iterationGit.extractDesign;
+  const load = vi.spyOn(iterationGit, 'extractDesign').mockImplementation(async (...args) => {
+    await paused;
+    return extract(...args);
+  });
+  const pending = draw('after');
+  try {
+    await expect.poll(() => load.mock.calls.length).toBe(2);
+    const result = await postJson(studio.port, '/api/iteration/accept', owner(studio), {
+      iteration,
+      snapshot,
+    });
+    expect(result.status, result.body).toBe(200);
+    expect(JSON.parse(result.body)).toEqual({ applied: true });
+    resume();
+    expect(await check(pending, 409)).toContain('The review changed');
+  } finally {
+    resume();
+    await pending.catch(() => undefined);
+    load.mockRestore();
+  }
+});
+
+test('returns 500 for a render failure while the review stays current', async () => {
+  const { draw } = await openReview();
+  const render = vi.spyOn(KitWorker.prototype, 'render');
+  try {
+    render.mockRejectedValueOnce(new Error('injected render failure'));
+    expect(await check(draw('after'), 500)).toContain('Could not draw: injected render failure');
+    await check(draw('after'), 200);
+  } finally {
+    render.mockRestore();
+  }
+});
+
+test('returns 409 for a review drawing requested after the canvas closes', async () => {
+  const canvas = new Canvas(repo(), () => undefined);
+  await canvas.close();
+  const drawing = await canvas.drawReview(
+    {
+      id: 1,
+      request: 'New design',
+      annotations: [],
+      branch: null,
+      baseline: null,
+      started: '2026-01-01T00:00:00Z',
+      ready: '2026-01-01T00:00:01Z',
+      summary: 'New design',
+      snapshot: null,
+      outcome: 'ready',
+      ended: null,
+    },
+    'before',
+    'empty',
+    new URL('http://localhost/draw/iteration/1/before/empty?snapshot='),
+  );
+  expect(drawing).toEqual({ status: 409, html: 'The review changed' });
+});
+
+test.each(['accept', 'refuse', 'abandon'])(
+  'closes both review workers and returns 409 for a pending drawing after %s',
+  async (action) => {
+    const { get, studio, iteration, snapshot, draw } = await openReview();
+
+    const render = vi.spyOn(KitWorker.prototype, 'render');
+    const close = vi.spyOn(KitWorker.prototype, 'close');
+    const startWorker = KitWorker.prototype.start;
+    const startRender = vi.spyOn(KitWorker.prototype, 'start');
+    let resume: () => void = () => undefined;
+    const paused = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    let pending: Promise<Reply> | undefined;
+    try {
+      await Promise.all([check(draw('before'), 200), check(draw('after'), 200)]);
+      const workers = [...new Set(render.mock.contexts)];
+      expect(workers).toHaveLength(2);
+      const closedWorkers = () => workers.filter((worker) => close.mock.contexts.includes(worker));
+      expect(closedWorkers()).toHaveLength(0);
+
+      startRender.mockClear().mockImplementationOnce(async function (this: KitWorker) {
+        await paused;
+        return startWorker.call(this);
+      });
+      pending = draw('after');
+      await expect.poll(() => startRender.mock.calls.length).toBe(1);
+      if (action === 'abandon') studio.agentEnded();
+      const result = await postJson(studio.port, `/api/iteration/${action}`, owner(studio), {
+        iteration,
+        ...(action !== 'abandon' && { snapshot }),
+      });
+      expect(result.status, result.body).toBe(200);
+      expect(JSON.parse(result.body)).toEqual({ applied: true });
+      await expect.poll(() => closedWorkers().length).toBe(2);
+      resume();
+      expect(await check(pending, 409)).toContain('The review changed');
+      expect((await get('/api/state')).status).toBe(200);
+    } finally {
+      resume();
+      await pending?.catch(() => undefined);
+      startRender.mockRestore();
+      render.mockRestore();
+      close.mockRestore();
+    }
+  },
+);

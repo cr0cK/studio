@@ -56,7 +56,10 @@ function resolve(value: PropValue | undefined, ctx: Ctx): unknown {
 }
 
 function attrsOf(c: CNode, ctx: Ctx, kind: 'primitive' | 'kit'): Record<string, string> {
-  const name = nodeName(c.origin, c.id);
+  const drawing = ctx.page.id;
+  const sheetNode = drawing.startsWith('@kit:') || (drawing.startsWith('@entity:') && !ctx.record);
+  // Generated sheet paths repeat across sheets. Record view nodes keep their model identities.
+  const name = `${sheetNode ? `${drawing}/` : ''}${nodeName(c.origin, c.id)}`;
   ctx.origins.set(name, c.origin);
   const attrs: Record<string, string> = {
     'data-studio-page': ctx.page.id,
@@ -258,12 +261,25 @@ function drawPrimitive(c: CNode, ctx: Ctx): ReactNode {
           {...attrs}
         />
       );
-    case 'Entity':
+    case 'Entity': {
+      const bind = c.props.bind;
+      const record = ctx.page.id.startsWith('@entity:') ? c.children[0]?.record : undefined;
+      const fixture =
+        record && typeof bind === 'string'
+          ? own(ctx.page.page.states[0]?.data, bind)?.split('/', 1)[0]
+          : undefined;
       return (
-        <div className="studio-entity" {...attrs} data-studio-entity={entityOf(c, ctx)}>
+        <div
+          className="studio-entity"
+          {...attrs}
+          data-studio-entity={entityOf(c, ctx)}
+          data-studio-record={record ? String(record.data.id) : attrs['data-studio-record']}
+          data-studio-fixture={fixture}
+        >
           {drawList(c.children, ctx)}
         </div>
       );
+    }
     case 'Collection': {
       const layout = c.props.layout === 'grid' ? 'grid' : 'stack';
       return (

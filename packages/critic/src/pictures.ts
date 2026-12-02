@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { Finding, Model, PageEntry } from '@studio/core';
 import { describeThrown, sizeClassOf } from '@studio/renderer-web';
 import { openBrowser } from './browser.js';
+import { criticHeight } from './checks.js';
 import { KitWorker } from './worker-client.js';
 
 /** The pictures' viewports (FND §3). */
@@ -47,9 +48,19 @@ export function planPictures(options: PictureOptions): Picture[] {
   for (const { page, stateIndex } of options.targets) {
     page.page.states.forEach((state, index) => {
       if (stateIndex !== undefined && stateIndex !== index) return;
-      for (const viewport of ['375', '768', '1280', ...(state.viewports ?? [])]) {
+      const standard = ['375', '768', '1280', ...(state.viewports ?? [])];
+      const custom =
+        options.viewport && /^[1-9][0-9]*$/.test(options.viewport)
+          ? Number(options.viewport)
+          : undefined;
+      const viewports =
+        custom && custom <= 16384 && options.viewport ? [options.viewport] : standard;
+      for (const viewport of viewports) {
         if (options.viewport !== undefined && options.viewport !== viewport) continue;
-        const size = STANDARD[viewport] ?? model.studio?.viewports[viewport];
+        const size =
+          STANDARD[viewport] ??
+          model.studio?.viewports[viewport] ??
+          (custom && custom <= 16384 ? { width: custom, height: criticHeight(custom) } : undefined);
         if (!size) continue;
         for (const theme of ['light', 'dark'] as const) {
           if (options.theme !== undefined && options.theme !== theme) continue;

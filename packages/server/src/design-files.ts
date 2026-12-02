@@ -33,8 +33,9 @@ export function readFonts(root: string): Record<string, string> {
     let entries: Dirent[];
     try {
       entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
+    } catch (error) {
+      if (dir === base && (error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
     }
     for (const entry of entries) {
       const full = join(dir, entry.name);

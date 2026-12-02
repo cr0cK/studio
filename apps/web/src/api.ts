@@ -10,13 +10,139 @@ export interface ChatItem {
   answer?: { text: string; at: string };
 }
 
+export type Revision = { head: string | null; dirty: boolean };
+
+export interface AnnotationTarget {
+  page: string | null;
+  state: string | null;
+  layout?: true;
+  node: string;
+  type: string;
+  component?: string;
+  variant?: Record<string, string>;
+  entity?: string;
+  record?: string;
+  fixture?: 'typical' | 'long';
+  width: number;
+  theme: 'light' | 'dark';
+}
+
+export interface Annotation extends AnnotationTarget {
+  id: number;
+  revision: Revision;
+  comment: string;
+  queued: boolean;
+  iteration: number | null;
+}
+
+export interface CheckpointArtifact {
+  label: string;
+  path: string;
+  href?: string;
+  choice?: number;
+}
+
+export type CheckpointAnswer =
+  | { action: 'accept' }
+  | { action: 'choose'; choice: number }
+  | { action: 'refuse'; comment: string };
+
+export interface CheckpointItem extends Omit<ChatItem, 'kind'> {
+  kind: 'checkpoint';
+  checkpoint: {
+    id: number;
+    iteration: number;
+    step: 'IA' | 'Direction';
+    active: boolean;
+    artifacts: CheckpointArtifact[];
+    answer?: CheckpointAnswer & { at: string };
+  };
+}
+
+export type IterationState =
+  | 'planned'
+  | 'working'
+  | 'ready'
+  | 'failed'
+  | 'accepting'
+  | 'refusing'
+  | 'accepted'
+  | 'refused'
+  | 'abandoned';
+
+export interface Iteration {
+  id: number;
+  state: IterationState;
+  request: string;
+  snapshot: string | null;
+  summary: string | null;
+  started: string;
+  ready: string | null;
+  baselineMoved?: boolean;
+  error?: { code: string; message: string };
+  checkpoint?: { id: number; answer?: CheckpointAnswer };
+  plan?: { level: string; targets: string[]; reason: string };
+  activity?: {
+    worker: string;
+    file: string;
+    state: 'running' | 'passed' | 'failed';
+    at: string;
+    errors?: number;
+  }[];
+}
+
+export interface DirtyDesign {
+  files: string[];
+  canDiscard: boolean;
+  iteration: null;
+}
+
+export interface Finding {
+  check: string;
+  severity: 'error' | 'warning';
+  message: string;
+  file: string;
+  pointer?: string;
+  line?: number;
+  page?: string;
+  state?: string;
+  component?: string;
+  width?: number;
+  viewport?: string;
+  theme?: 'light' | 'dark';
+  fixture?: string;
+  nodes?: string[];
+}
+
+export interface FindingsSnapshot {
+  snapshot: string | null;
+  outdated: boolean;
+  findings: Finding[];
+  noChange?: boolean;
+  error?: string;
+}
+
+export type Side = 'before' | 'after';
+export interface Review {
+  snapshot: string | null;
+  states: { id: string; label: string }[];
+  viewports: Record<Side, ModelSnapshot['viewports']>;
+}
+
 export interface Snapshot {
   product: string;
   branch: string | null;
   warnings: string[];
   agent: { state: 'none' | 'waiting' | 'connected' | 'ended'; mode: 'channel' | 'inbox' };
   delivery: 'ok' | 'failing';
-  chat: ChatItem[];
+  chat: (ChatItem | CheckpointItem)[];
+  annotations: Annotation[];
+  annotationAsks: Record<number, ChatItem[]>;
+  revision: Revision | null;
+  iteration: Iteration | null;
+  recentIterations: Iteration[];
+  dirtyDesign: DirtyDesign | null;
+  findings: FindingsSnapshot;
 }
 
 export interface DesignEvent {
@@ -144,5 +270,21 @@ export async function post(path: string, body: unknown): Promise<boolean> {
     return res.ok;
   } catch {
     return false;
+  }
+}
+
+/** Git and persistence failures have actionable messages in the response envelope. */
+export async function postDecision(path: string, body: unknown): Promise<string | undefined> {
+  try {
+    const res = await fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const result = await res.json();
+    if (!res.ok) return result.error?.message ?? `Studio answered ${res.status}.`;
+    if (result.applied === false) return 'This action is no longer available.';
+  } catch {
+    return 'Couldn’t confirm the action with studio.';
   }
 }

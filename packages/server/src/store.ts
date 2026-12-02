@@ -2,6 +2,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  ftruncateSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -12,7 +13,7 @@ import { join } from 'node:path';
 /** An owner action, or a `ping`, as the art director receives it (LIV §4). */
 export interface StudioEvent {
   id: number;
-  kind: 'message' | 'answer' | 'ping';
+  kind: 'message' | 'answer' | 'annotation' | 'checkpoint' | 'ping' | 'iteration';
   at: string;
   iteration?: number;
   payload: Record<string, unknown>;
@@ -37,28 +38,43 @@ type Record_ =
 
 /** Opens a log without following a link and only when it is a regular file: studio never writes through one. */
 function openLog(file: string, flags: number): number {
-  const fd = openSync(file, flags | constants.O_NOFOLLOW, 0o600);
-  const stats = fstatSync(fd);
-  if (!stats.isFile()) {
-    closeSync(fd);
+  const fd = openSync(file, flags | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  try {
+    const stats = fstatSync(fd);
+    if (stats.isFile()) return fd;
     throw Object.assign(new Error(`${file} is not a regular file`), {
       code: stats.isDirectory() ? 'EISDIR' : undefined,
       path: file,
     });
+  } catch (error) {
+    closeSync(fd);
+    throw error;
   }
-  return fd;
 }
 
-function appendLine(file: string, text: string): void {
+export function appendLine(file: string, text: string): void {
   const fd = openLog(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT);
   try {
-    writeSync(fd, text);
+    const start = fstatSync(fd).size;
+    const bytes = Buffer.from(text);
+    let written = 0;
+    try {
+      while (written < bytes.length) {
+        const count = writeSync(fd, bytes, written, bytes.length - written);
+        if (count === 0) throw new Error(`could not append to ${file}`);
+        written += count;
+      }
+    } catch (error) {
+      // Studio holds the checkout lock and is the log's only writer.
+      if (written > 0) ftruncateSync(fd, start);
+      throw error;
+    }
   } finally {
     closeSync(fd);
   }
 }
 
-function readLines<T>(file: string): T[] {
+export function readLines<T>(file: string): T[] {
   let text: string;
   try {
     const fd = openLog(file, constants.O_RDONLY);
@@ -97,6 +113,7 @@ export class Store {
   private readonly eventsFile: string;
   private readonly acksFile: string;
   private readonly chatFile: string;
+  private lastChatId = 0;
 
   constructor(dir: string) {
     mkdirSync(dir, { recursive: true });
@@ -106,11 +123,27 @@ export class Store {
     this.events = readLines<StudioEvent>(this.eventsFile);
     this.acked = new Set(readLines<{ id: number }>(this.acksFile).map((a) => a.id));
     for (const record of readLines<Record_>(this.chatFile)) {
-      if (record.type === 'item') this.chat.push(record.item);
-      else {
+      if (record.type === 'item') {
+        this.chat.push(record.item);
+        this.lastChatId = record.item.n;
+      } else {
         const ask = this.chat.find((c) => c.n === record.n);
         if (ask && !ask.answer) ask.answer = { text: record.text, at: record.at };
       }
+    }
+    const scopedAsks = new Map(
+      this.chat
+        .filter((item) => item.kind === 'ask' && item.annotation !== undefined)
+        .map((item) => [item.n, item]),
+    );
+    for (const event of this.events) {
+      if (event.kind !== 'answer') continue;
+      const { ask: id, annotation, answer } = event.payload;
+      if (typeof id !== 'number' || typeof annotation !== 'number' || typeof answer !== 'string') {
+        continue;
+      }
+      const ask = scopedAsks.get(id);
+      if (ask && ask.annotation === annotation) ask.answer ??= { text: answer, at: event.at };
     }
   }
 
@@ -158,9 +191,17 @@ export class Store {
     return this.events.filter((e) => !this.acked.has(e.id));
   }
 
+  observeChatId(id: number): void {
+    this.lastChatId = Math.max(this.lastChatId, id);
+  }
+
+  reserveChatId(): number {
+    return ++this.lastChatId;
+  }
+
   addChat(item: Omit<ChatItem, 'n' | 'at'>): ChatItem {
     const full: ChatItem = {
-      n: (this.chat.at(-1)?.n ?? 0) + 1,
+      n: this.reserveChatId(),
       at: new Date().toISOString(),
       ...item,
     };

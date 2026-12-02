@@ -9,6 +9,7 @@ export function watchDesign(
   onChange: (change: DesignChange) => void,
   onError: (error: Error) => void,
   watchFs = watch,
+  onWrite?: () => void,
 ): { close(): void } {
   const files = new Set<string>();
   let ambiguous = false;
@@ -35,6 +36,7 @@ export function watchDesign(
       if (OUTPUT_DIRS.has(relative.split('/')[0] ?? '')) return;
       files.add(relative);
     } else ambiguous = true;
+    onWrite?.();
     clearTimeout(timer);
     timer = setTimeout(() => {
       timer = undefined;

@@ -68,11 +68,6 @@ select {
 .segments button + button {
   border-left: 1px solid #8884;
 }
-.segments button[aria-pressed="true"],
-.tree-item[aria-current="true"] {
-  background: #5485d637;
-  font-weight: 600;
-}
 .segments button:focus-visible {
   outline-offset: -2px;
 }
@@ -120,6 +115,11 @@ select {
 .segments button:hover {
   background-color: #8883;
 }
+.segments button[aria-pressed="true"],
+.tree-item[aria-current="true"] {
+  background: #5485d637;
+  font-weight: 600;
+}
 .canvas {
   display: flex;
   flex-direction: column;
@@ -152,10 +152,16 @@ select {
   font-weight: 600;
 }
 .drawing-viewport {
-  overflow: hidden;
+  position: relative;
   background: Canvas;
   border-radius: 0.35rem;
   box-shadow: 0 0 0 1px #8884;
+}
+.drawing-frame {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
 }
 .drawing-viewport iframe {
   display: block;
@@ -169,13 +175,10 @@ select {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 0 1rem 1rem;
-  border-left: 1px solid #8884;
+  flex: 1;
+  padding: 0 0.75rem 0.75rem;
 }
-.chat h2 {
-  font-size: 1rem;
-}
-.chat ol {
+.chat > ol {
   flex: 1;
   overflow-y: auto;
   margin: 0;
@@ -206,10 +209,430 @@ select {
   gap: 0.25rem;
   margin: 0.5rem 0;
 }
-.chat form {
+.chat > form {
   display: flex;
   gap: 0.25rem;
 }
-.chat form input {
+.question input,
+.chat > form input {
   flex: 1;
+  min-width: 0;
+}
+.annotation-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.45rem 1rem;
+  border-bottom: 1px solid #8884;
+}
+.annotation-toolbar > button[type="button"],
+.annotation-popover button[type],
+.question button[type] {
+  padding: 0.3rem 0.5rem;
+  border: 1px solid #8887;
+  border-radius: 0.35rem;
+  background: Canvas;
+  font-size: 0.8rem;
+}
+.annotation-toolbar button[aria-pressed="true"],
+.question button[aria-pressed="true"] {
+  border-color: #2563eb;
+  background: #2563eb22;
+}
+.annotation-toolbar kbd {
+  padding: 0 0.2rem;
+  border: 1px solid #8886;
+  border-radius: 0.2rem;
+}
+.annotation-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.annotation-outline {
+  position: absolute;
+  box-sizing: border-box;
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+  background: #2563eb14;
+}
+.annotation-outline span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: min(20rem, 45vw);
+  padding: 0.15rem 0.35rem;
+  border-radius: 0.25rem;
+  background: #1d4ed8;
+  color: #fff;
+  font:
+    0.75rem ui-monospace,
+    monospace;
+  overflow-wrap: anywhere;
+}
+.annotation-pin {
+  position: absolute;
+  display: flex;
+  width: max-content;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.pin-number {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  box-sizing: border-box;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #2563eb;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.pin-queued {
+  display: inline-block;
+  margin-inline: 0.2rem;
+  padding: 0.12rem 0.35rem;
+  border-radius: 1rem;
+  border: 1px solid #8a4b00;
+  background: #fff1d6;
+  color: #8a4b00;
+  font-size: 0.7rem;
+}
+.annotation-popover {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 0.65rem;
+  border: 1px solid #8887;
+  border-radius: 0.5rem;
+  background: Canvas;
+  color: CanvasText;
+  box-shadow: 0 5px 16px #0003;
+  font-size: 0.83rem;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+.annotation-popover-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+.annotation-popover button.popover-close {
+  padding: 0 0.35rem;
+}
+.annotation-popover p {
+  margin: 0.4rem 0;
+  white-space: pre-wrap;
+}
+.annotation-popover textarea {
+  display: block;
+  width: 100%;
+  min-height: 4rem;
+  box-sizing: border-box;
+  margin-bottom: 0.4rem;
+  font: inherit;
+  resize: vertical;
+}
+.annotation-popover button.annotation-send {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #fff;
+}
+.annotation-popover button.annotation-send:disabled {
+  opacity: 0.55;
+}
+.annotation-popover .question + .question {
+  margin-top: 0.65rem;
+}
+.question form {
+  display: flex;
+  gap: 0.25rem;
+}
+.right-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border-left: 1px solid #8884;
+}
+.panel-tabs {
+  display: flex;
+  gap: 0.15rem;
+  padding-inline: 0.5rem;
+  border-bottom: 1px solid #8884;
+}
+.panel-tabs button[role="tab"] {
+  flex: 1;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 0.55rem 0.2rem;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.panel-tabs button[aria-selected="true"] {
+  border-bottom-color: #5485d6;
+  font-weight: 650;
+}
+.panel-body:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.panel-content {
+  padding: 0.65rem 0.75rem;
+  overflow: auto;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.panel-content > p:first-child {
+  margin-top: 0;
+}
+.panel-note {
+  font-size: 0.75rem;
+  opacity: 0.8;
+}
+.review-card {
+  padding: 0.65rem;
+  border: 1px solid #8885;
+  border-radius: 0.45rem;
+  background: Canvas;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.review-card + .review-card {
+  margin-top: 0.65rem;
+}
+.review-card h3,
+.review-card h4 {
+  margin: 0;
+  font-size: inherit;
+}
+.ia-markdown {
+  margin-block: 0.55rem;
+  padding: 0.5rem 0.65rem;
+  max-height: 19rem;
+  overflow: auto;
+  background: #8881;
+  border-radius: 0.25rem;
+}
+.ia-markdown > * {
+  margin-block: 0.35rem;
+}
+.review-card .ia-markdown ul,
+.review-card .ia-markdown ol {
+  padding-left: 1.15rem;
+}
+.ia-markdown table {
+  border-collapse: collapse;
+}
+.ia-markdown :is(th, td) {
+  padding: 0.2rem 0.4rem;
+  border: 1px solid #8885;
+  text-align: left;
+}
+.card-actions,
+.review-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.review-card .card-actions {
+  margin-top: 0.55rem;
+  justify-content: flex-end;
+}
+.card-actions button[type],
+.directions button[type],
+.preview-toolbar button[type] {
+  padding: 0.25rem 0.5rem;
+  border: 1px solid #8887;
+  border-radius: 0.35rem;
+  background: Canvas;
+  font-size: 0.8rem;
+}
+.card-actions button.primary {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #fff;
+}
+.card-actions button.primary:disabled {
+  opacity: 0.5;
+}
+.review-form textarea,
+.iteration-actions input[aria-label] {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 0.45rem;
+  font: inherit;
+}
+.review-form textarea {
+  min-height: 4rem;
+  resize: vertical;
+}
+.directions,
+.workers,
+.finding-list {
+  margin: 0.45rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.directions li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-block: 0.25rem;
+  gap: 0.5rem;
+}
+.status-chip {
+  display: inline-block;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.8rem;
+  background: #8882;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+.status-chip.ready,
+.status-chip.passed,
+.status-chip.accepted {
+  background: #35a05b33;
+}
+.status-chip.warning,
+.status-chip.working,
+.status-chip.running {
+  background: #f5c84250;
+}
+.status-chip.error,
+.status-chip.failed {
+  background: #e04d513d;
+}
+.activity-plan {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 0.55rem;
+  margin-block: 0.55rem;
+}
+.activity-plan dd {
+  margin: 0;
+}
+.activity-plan dt {
+  font-weight: 600;
+}
+.workers li {
+  border-top: 1px solid #8884;
+  padding-block: 0.35rem;
+}
+.workers time {
+  font-size: 0.75rem;
+}
+.outdated {
+  padding: 0.45rem;
+  background: #f5c84230;
+  border-radius: 0.3rem;
+}
+.finding-list li + li {
+  margin-top: 0.35rem;
+}
+.finding {
+  box-sizing: border-box;
+  display: grid;
+  width: 100%;
+  gap: 0.22rem;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid #8885;
+  border-radius: 0.35rem;
+  color: inherit;
+  background: Canvas;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+  text-align: left;
+  text-decoration: none;
+}
+a.finding:hover,
+button.finding:hover,
+.finding[aria-current="true"] {
+  border-color: #5485d6;
+  background: #5485d621;
+}
+.finding-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.finding small {
+  opacity: 0.8;
+}
+.iteration-bar,
+.preview-toolbar {
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid #8884;
+  background: Canvas;
+  font-size: 0.85rem;
+}
+.iteration-bar {
+  max-height: 42%;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.iteration-heading,
+.iteration-actions,
+.preview-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.iteration-summary,
+.iteration-error,
+.iteration-warning {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.iteration-actions {
+  margin-top: 0.4rem;
+}
+.iteration-actions > .card-actions,
+.preview-toolbar > button[type] {
+  margin-inline-start: auto;
+}
+.iteration-actions input[aria-label] {
+  flex: 1 1 12rem;
+  margin: 0;
+}
+.review-switch select {
+  max-width: min(18rem, 100%);
+}
+.iteration-warning,
+.iteration-error {
+  margin-block: 0.35rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.25rem;
+  background: #f5c84230;
+}
+.iteration-error {
+  background: #e04d512b;
+}
+.iteration-findings,
+.dirty-files {
+  margin-block: 0.5rem;
+}
+.iteration-findings > .status-chip {
+  margin-left: 0.35rem;
+}
+.diagnostic-drawing .drawing-viewport,
+.diagnostic-drawing .drawing-frame {
+  border-radius: 0;
+  box-shadow: none;
 }

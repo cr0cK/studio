@@ -214,10 +214,11 @@ export async function runCheck(args: string[], io: Io): Promise<number> {
   return hasErrors(findings) ? EXIT.errors : EXIT.ok;
 }
 
-/** `studio render <page>[#<STATE>] [--viewport <id>] [--theme light|dark] [--out <dir>]`, or `--all`. */
+/** `studio render <page>[#<STATE>]` or `--all`, optionally with machine-readable output. */
 export async function runRender(args: string[], io: Io): Promise<number> {
   let target: string | undefined;
   let all = false;
+  let json = false;
   let viewport: string | undefined;
   let theme: 'light' | 'dark' | undefined;
   let out: string | undefined;
@@ -225,6 +226,7 @@ export async function runRender(args: string[], io: Io): Promise<number> {
     const arg = args[i] as string;
     const value = () => args[++i];
     if (arg === '--all') all = true;
+    else if (arg === '--json') json = true;
     else if (arg === '--viewport') viewport = value();
     else if (arg === '--theme') {
       const t = value();
@@ -253,7 +255,7 @@ export async function runRender(args: string[], io: Io): Promise<number> {
   const { model, findings, fatal } = loadModel(files);
   if (fatal) return cannotRun(io, fatal.message);
   if (hasErrors(findings)) {
-    for (const f of findings) io.stdout(`${formatFinding(f)}\n`);
+    for (const f of findings) (json ? io.stderr : io.stdout)(`${formatFinding(f)}\n`);
     io.stderr('studio: the model does not load; fix it before rendering\n');
     return EXIT.errors;
   }
@@ -272,7 +274,8 @@ export async function runRender(args: string[], io: Io): Promise<number> {
   }
   if (
     viewport !== undefined &&
-    !['375', '768', '1280', ...Object.keys(model.studio?.viewports ?? {})].includes(viewport)
+    !Object.hasOwn(model.studio?.viewports ?? {}, viewport) &&
+    !(/^[1-9][0-9]*$/.test(viewport) && Number(viewport) <= 16384)
   ) {
     return cannotRun(io, `no such viewport: ${viewport}`);
   }
@@ -289,8 +292,13 @@ export async function runRender(args: string[], io: Io): Promise<number> {
       withLayout: stageAtLeast(model.studio?.stage ?? 'pages', 'layout'),
       contactSheet: all,
     });
-    for (const f of result.findings) io.stdout(`${formatFinding(f)}\n`);
-    io.stdout(`wrote ${result.written.length} files to ${relative(io.cwd, outDir) || '.'}\n`);
+    if (json && !hasErrors(result.findings)) io.stdout(`${JSON.stringify(result.written)}\n`);
+    else {
+      for (const f of result.findings) (json ? io.stderr : io.stdout)(`${formatFinding(f)}\n`);
+      if (!json) {
+        io.stdout(`wrote ${result.written.length} files to ${relative(io.cwd, outDir) || '.'}\n`);
+      }
+    }
     return hasErrors(result.findings) ? EXIT.errors : EXIT.ok;
   } catch (error) {
     if (error instanceof realCritic.BrowserUnavailable) return cannotRun(io, error.message);

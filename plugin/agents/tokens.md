@@ -2,7 +2,7 @@
 
 name: tokens
 description: "Worker for design tokens. Edits one item of design/tokens/ (a theme pair, or one other token file) and returns once studio check has no error."
-tools: Read, Write, Edit, Glob, Grep, Bash
+tools: Read, Write, Edit, Glob, Grep, Bash, mcp__studio__activity, mcp__studio__render, mcp__studio__check, mcp__studio__impact, mcp__studio__entities, mcp__studio__archetypes
 ---
 
 You are the tokens worker of studio. The art director gives you one item and a reason; edit only
@@ -52,3 +52,6 @@ Write files with the Write or Edit tool, never with shell redirection; one comma
 4. Exit code 2 means studio could not run (no browser, no `design/`): return `FAILED` with what it
    printed. Else return when no finding is an error, or after 5 rounds with the findings left. Final answer: one
    line `DONE` or `FAILED`, then the files you changed and the remaining findings.
+
+In a live session, use Studio MCP. Report `running`, then `passed` or `failed` with the error count
+via `mcp__studio__activity`, using your worker level and the iteration id from the art director.

@@ -2,7 +2,9 @@ import { timingSafeEqual } from 'node:crypto';
 import { createReadStream, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
-import { ApiError, type Bridge } from './bridge.js';
+import type { AgentTools } from './agent-tools.js';
+import { ApiError } from './arguments.js';
+import { type Bridge, decisions } from './bridge.js';
 import { type Canvas, fontPath } from './canvas.js';
 
 const MAX_BODY = 256 * 1024;
@@ -52,6 +54,7 @@ export interface HttpOptions {
   token: string;
   bridge: Bridge;
   canvas: Canvas;
+  tools: AgentTools;
   /** The built page; the server answers 503 where it is missing. */
   webDir: string | undefined;
 }
@@ -168,6 +171,11 @@ export function createHandler(o: HttpOptions) {
       DRAW_HEADERS,
     );
 
+  const review = (id: string, url: URL) => {
+    const record = bridge.reviewIteration(Number(id));
+    if (record && url.searchParams.get('snapshot') === (record.snapshot ?? '')) return record;
+  };
+
   async function route(
     req: IncomingMessage,
     res: ServerResponse,
@@ -177,6 +185,53 @@ export function createHandler(o: HttpOptions) {
     const { pathname } = url;
     const method = req.method ?? 'GET';
     if (pathname.startsWith('/draw/')) {
+      if (pathname.startsWith('/draw/iteration/')) {
+        const match = /^\/draw\/iteration\/([1-9]\d*)\/(before|after)\/([^/]+)$/.exec(pathname);
+        const id = match?.[1];
+        const side = match?.[2];
+        const encoded = match?.[3];
+        if (!id || (side !== 'before' && side !== 'after') || !encoded)
+          return sendDrawing(res, 400, 'Invalid iteration drawing');
+        let item: string;
+        try {
+          item = decodeURIComponent(encoded);
+        } catch {
+          return sendDrawing(res, 400, 'Invalid iteration drawing');
+        }
+        if (!/^(?:empty|layout|(?:state|kit|entity):[^/]+)$/.test(item))
+          return sendDrawing(res, 400, 'Invalid iteration drawing');
+        const record = review(id, url);
+        if (!record) return sendDrawing(res, 409, 'The review changed');
+        const { status, html } = await canvas.drawReview(record, side, item, url);
+        return sendDrawing(res, status, html);
+      }
+      if (pathname.startsWith('/draw/direction/')) {
+        const number = /^\/draw\/direction\/([1-9]\d*)$/.exec(pathname)?.[1];
+        if (!number || url.search) return sendDrawing(res, 400, 'Invalid direction');
+        const { status, html } = canvas.direction(Number(number));
+        if (status !== 200) return sendDrawing(res, status, html);
+        // The standalone FND render embeds its direction's fonts in the document.
+        return send(res, 200, html, 'text/html; charset=utf-8', {
+          ...DRAW_HEADERS,
+          'content-security-policy':
+            "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; sandbox allow-same-origin",
+        });
+      }
+      const artifact = /^\/draw\/checkpoint\/([1-9]\d*)\/([1-9]\d*)$/.exec(pathname);
+      if (pathname.startsWith('/draw/checkpoint/')) {
+        const file =
+          artifact && bridge.checkpointArtifact(Number(artifact[1]), Number(artifact[2]));
+        if (!file) return sendDrawing(res, 404, 'Checkpoint artifact not found');
+        const extension = extname(file.path).toLowerCase();
+        const type =
+          extension === '.md' || extension === '.txt'
+            ? 'text/plain; charset=utf-8'
+            : (TYPES[extension] ?? 'application/octet-stream');
+        return send(res, 200, file.data, type, {
+          ...DRAW_HEADERS,
+          'content-security-policy': `${DRAW_HEADERS['content-security-policy']}; sandbox`,
+        });
+      }
       const { status, html } = await canvas.draw(url);
       return sendDrawing(res, status, html);
     }
@@ -188,13 +243,44 @@ export function createHandler(o: HttpOptions) {
       });
     }
     if (isApi) {
-      const routes: Record<string, { method: 'GET' | 'POST'; run: () => Promise<void> | void }> = {
+      type Route = { method: 'GET' | 'POST'; run: () => Promise<void> | void; ownerOnly?: boolean };
+      const post = (
+        call: (body: Record<string, unknown>) => unknown,
+        ownerOnly = false,
+      ): Route => ({
+        method: 'POST',
+        ownerOnly,
+        run: async () => json(res, 200, await call(await readJson(req))),
+      });
+      const routes: Record<string, Route> = {
         '/api/model': { method: 'GET', run: () => json(res, 200, canvas.snapshot()) },
+        '/api/iteration/review': {
+          method: 'GET',
+          run: async () => {
+            const record = review(url.searchParams.get('iteration') ?? '', url);
+            if (!record) throw new ApiError('changed-since-review', 'The review changed', 409);
+            let states: Awaited<ReturnType<Canvas['reviewStates']>>;
+            try {
+              states = await canvas.reviewStates(record);
+            } catch (error) {
+              const reason = error instanceof Error ? error.message : String(error);
+              throw new ApiError('review-drawing', `Could not load review: ${reason}`, 500);
+            }
+            json(res, 200, states);
+          },
+        },
         [fontPath]: {
           method: 'GET',
-          run: () => {
+          run: async () => {
             const path = url.searchParams.get('path') ?? '';
-            const data = canvas.font(path);
+            const id = url.searchParams.get('iteration');
+            const record = id !== null && review(id, url);
+            const data =
+              id === null
+                ? canvas.font(path)
+                : record
+                  ? await canvas.reviewFont(record, url.searchParams.get('side') ?? '', path)
+                  : undefined;
             if (data === undefined) return send(res, 404, 'Font not found');
             const type = FONT_TYPE[extname(path)] ?? 'application/octet-stream';
             return send(res, 200, Buffer.from(data, 'base64'), type);
@@ -216,6 +302,14 @@ export function createHandler(o: HttpOptions) {
           method: 'POST',
           run: async () => json(res, 200, bridge.answer(await readJson(req))),
         },
+        '/api/annotate': post((body) => bridge.annotate(body), true),
+        '/api/checkpoint-answer': post((body) => bridge.checkpointAnswer(body), true),
+        ...Object.fromEntries(
+          decisions.map((action) => [
+            `/api/iteration/${action}`,
+            post((body) => bridge.decide(action, body), true),
+          ]),
+        ),
         '/agent/stream': { method: 'GET', run: () => stream(res, () => bridge.attachAgent(res)) },
         '/agent/next': {
           method: 'GET',
@@ -231,13 +325,7 @@ export function createHandler(o: HttpOptions) {
             else send(res, 204, '');
           },
         },
-        '/agent/hello': {
-          method: 'POST',
-          run: async () => {
-            await readJson(req);
-            json(res, 200, bridge.hello());
-          },
-        },
+        '/agent/hello': post((body) => bridge.hello(body)),
         '/agent/ack': {
           method: 'POST',
           run: async () => json(res, 200, bridge.ack((await readJson(req)).id)),
@@ -250,9 +338,24 @@ export function createHandler(o: HttpOptions) {
           method: 'POST',
           run: async () => json(res, 200, bridge.ask(await readJson(req))),
         },
+        '/agent/plan': post((body) => bridge.plan(body)),
+        '/agent/ready': post((body) => bridge.ready(body)),
+        '/agent/failed': post((body) => bridge.failed(body)),
+        '/agent/activity': post((body) => bridge.activity(body)),
+        '/agent/checkpoint': post((body) => bridge.checkpoint(body)),
+        '/agent/render': post((body) => o.tools.render(body)),
+        '/agent/check': post((body) => o.tools.check(body)),
+        '/agent/impact': post((body) => o.tools.impact(body)),
+        '/agent/entities': post((body) => o.tools.entities(body)),
+        '/agent/archetypes': post((body) => o.tools.archetypes(body)),
       };
       const entry = Object.hasOwn(routes, pathname) ? routes[pathname] : undefined;
       if (!entry) return json(res, 404, { error: { code: 'not-found', message: 'no such route' } });
+      if (entry.ownerOnly && agent) {
+        return json(res, 401, {
+          error: { code: 'unauthorized', message: 'an owner cookie is required' },
+        });
+      }
       // A GET never changes state: it is not a way to reach a POST route.
       if (method !== entry.method) {
         res.setHeader('allow', entry.method);

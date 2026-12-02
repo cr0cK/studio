@@ -74,6 +74,7 @@ async function handle(message: WorkerRequest): Promise<void> {
     kit,
     fonts,
     ...(message.fontUrls ? { fontUrls: message.fontUrls } : {}),
+    ...(message.outlineNodes ? { outlineNodes: message.outlineNodes } : {}),
     withLayout: message.withLayout,
     ...(message.frame ? { frame: true } : {}),
     ...(message.reference ? { reference: true } : {}),

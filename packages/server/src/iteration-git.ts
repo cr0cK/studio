@@ -1,0 +1,472 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { devNull, tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+export interface GitError {
+  code: 'git' | 'changed-since-review' | 'log';
+  message: string;
+}
+
+export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitError };
+
+export interface GitHead {
+  head: string | null;
+  branch: string | null;
+}
+
+export interface DesignTree {
+  tree: string;
+  snapshot: string | null;
+  previous: string | null;
+}
+
+export interface AcceptIntent extends GitHead {
+  commit: string;
+}
+
+export interface GitOptions {
+  signal?: AbortSignal;
+}
+
+export const changedSinceReview: GitError = {
+  code: 'changed-since-review',
+  message: 'design/ changed since review',
+};
+
+// The server's private files stay out of the index even while someone is editing .gitignore.
+const paths = ['design/', ':(exclude)design/.studio'];
+export const resetDesignCommand = 'git reset -q -- design/';
+
+class GitFailure extends Error {
+  constructor(
+    readonly error: GitError,
+    readonly exit?: number,
+  ) {
+    super(error.message);
+  }
+}
+
+async function result<T>(operation: () => Promise<T>): Promise<GitResult<T>> {
+  try {
+    return { ok: true, value: await operation() };
+  } catch (error) {
+    return {
+      ok: false,
+      error:
+        error instanceof GitFailure
+          ? error.error
+          : { code: 'git', message: error instanceof Error ? error.message : String(error) },
+    };
+  }
+}
+
+function git(root: string, args: string[], options: GitOptions, index?: string): Promise<string> {
+  const env: NodeJS.ProcessEnv = { ...process.env, LC_ALL: 'C' };
+  for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE'])
+    delete env[key];
+  if (index !== undefined) env.GIT_INDEX_FILE = index;
+  return new Promise((resolve, reject) => {
+    let output: string;
+    let failure: GitFailure | undefined;
+    const child = execFile(
+      'git',
+      ['-c', `core.hooksPath=${devNull}`, '-c', 'core.fsmonitor=false', ...args],
+      {
+        cwd: root,
+        env,
+        timeout: 30_000,
+        killSignal: 'SIGKILL',
+        ...(options.signal && { signal: options.signal }),
+      },
+      (error, stdout, stderr) => {
+        if (!error) {
+          output = stdout;
+          return;
+        }
+        const detail = stderr.trim() || error.message;
+        failure = new GitFailure(
+          { code: 'git', message: `git ${args[0]}: ${detail}` },
+          typeof error.code === 'number' ? error.code : undefined,
+        );
+      },
+    );
+    // Abort and spawn errors can call back before the child closes its streams.
+    child.once('close', () => {
+      if (failure) reject(failure);
+      else resolve(output);
+    });
+    child.stdin?.end();
+  });
+}
+
+async function readHead(root: string, options: GitOptions): Promise<GitHead> {
+  let ref: string | null;
+  try {
+    ref = (await git(root, ['symbolic-ref', '-q', 'HEAD'], options)).trim();
+  } catch (error) {
+    if (!(error instanceof GitFailure) || error.exit !== 1) throw error;
+    ref = null;
+  }
+  if (ref !== null && !ref.startsWith('refs/heads/')) {
+    throw new GitFailure({ code: 'git', message: `HEAD points outside refs/heads/: ${ref}` });
+  }
+  const branch = ref?.slice('refs/heads/'.length) ?? null;
+  try {
+    const head = (
+      await git(root, ['rev-parse', '--verify', '--quiet', `${ref ?? 'HEAD'}^{commit}`], options)
+    ).trim();
+    return { head, branch };
+  } catch (error) {
+    if (ref === null || !(error instanceof GitFailure) || error.exit !== 1) throw error;
+    // Only a missing ref is unborn. A malformed ref or one pointing at a non-commit is an error.
+    try {
+      await git(root, ['show-ref', '--exists', ref], options);
+    } catch (missing) {
+      if (missing instanceof GitFailure && missing.exit === 2) return { head: null, branch };
+      throw missing;
+    }
+    throw error;
+  }
+}
+
+export const gitHead = (root: string, options: GitOptions = {}): Promise<GitResult<GitHead>> =>
+  result(() => readHead(root, options));
+
+/** Materialize a design tree without touching the checkout or its index. */
+export async function extractDesign(
+  root: string,
+  source: { commit: string | null } | { snapshot: string | null },
+  destination: string,
+  options: GitOptions,
+): Promise<string | null> {
+  const tree = 'commit' in source ? await entry(root, source.commit, options) : source.snapshot;
+  if (tree === null) return null;
+  const index = join(destination, 'index');
+  await git(root, ['read-tree', tree], options, index);
+  await git(
+    root,
+    ['checkout-index', '--all', `--prefix=${join(destination, 'design')}/`],
+    options,
+    index,
+  );
+  return tree;
+}
+
+async function entry(
+  root: string,
+  tree: string | null,
+  options: GitOptions,
+): Promise<string | null> {
+  if (tree === null) return null;
+  const line = await git(root, ['ls-tree', '-z', tree, '--', 'design'], options);
+  if (line === '') return null;
+  const match = /^040000 tree ([a-f0-9]+)\tdesign\0$/.exec(line);
+  if (!match?.[1]) throw new GitFailure({ code: 'git', message: 'design is not a Git tree' });
+  return match[1];
+}
+
+export function matchesBaseline(
+  root: string,
+  baseline: GitHead,
+  current: GitHead,
+  options: GitOptions = {},
+): Promise<GitResult<boolean>> {
+  return result(async () => {
+    if (baseline.branch !== current.branch) return false;
+    if (baseline.head === current.head) return true;
+    if (baseline.head === null || current.head === null) {
+      // The design tree of an unborn branch is empty.
+      return (await entry(root, baseline.head ?? current.head, options)) === null;
+    }
+    try {
+      await git(
+        root,
+        ['diff', '--quiet', '--no-ext-diff', baseline.head, current.head, '--', 'design/'],
+        options,
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof GitFailure && error.exit === 1) return false;
+      throw error;
+    }
+  });
+}
+
+export function designChanges(
+  root: string,
+  options: GitOptions = {},
+): Promise<GitResult<string[]>> {
+  return result(async () => {
+    const status = await git(
+      root,
+      [
+        '--no-optional-locks',
+        'status',
+        '--porcelain',
+        '-z',
+        '--untracked-files=all',
+        '--no-renames',
+        '--',
+        ...paths,
+      ],
+      options,
+    );
+    return status
+      .split('\0')
+      .filter(Boolean)
+      .map((entry) => entry.slice(3));
+  });
+}
+
+export async function designDirty(
+  root: string,
+  options: GitOptions = {},
+): Promise<GitResult<boolean>> {
+  const changes = await designChanges(root, options);
+  return changes.ok ? { ok: true, value: changes.value.length > 0 } : changes;
+}
+
+/** Freeze the whole commit tree and extract the design entry from that same tree. */
+export function designTree(
+  root: string,
+  head: string | null,
+  options: GitOptions = {},
+): Promise<GitResult<DesignTree>> {
+  return result(async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'studio-index-'));
+    const index = join(dir, 'index');
+    try {
+      await git(root, ['read-tree', head ?? '--empty'], options, index);
+      // Supplying only eligible paths keeps private logs out even if .gitignore changes. Adding
+      // design/ with an exclude pathspec can make Git reject the ignored directory explicitly.
+      const files = await git(
+        root,
+        ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...paths],
+        options,
+        index,
+      );
+      if (files !== '') {
+        const pathspec = join(dir, 'paths');
+        await writeFile(pathspec, files);
+        await git(
+          root,
+          [
+            '--literal-pathspecs',
+            'add',
+            '-A',
+            `--pathspec-from-file=${pathspec}`,
+            '--pathspec-file-nul',
+          ],
+          options,
+          index,
+        );
+      }
+      const tree = (await git(root, ['write-tree'], options, index)).trim();
+      return {
+        tree,
+        snapshot: await entry(root, tree, options),
+        previous: await entry(root, head, options),
+      };
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+function commitMessage(summary: string): string {
+  const line = summary.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ').trim();
+  return [...`design: ${line}`].slice(0, 72).join('').trimEnd();
+}
+
+async function stillAt(root: string, expected: GitHead, options: GitOptions): Promise<void> {
+  const current = await readHead(root, options);
+  if (current.branch !== expected.branch || current.head !== expected.head) {
+    throw new GitFailure({ code: 'git', message: 'HEAD moved while applying the decision' });
+  }
+}
+
+/** Update only the recorded ref. The frozen tree never rereads the working tree. */
+export function acceptDesign(
+  root: string,
+  head: GitHead,
+  tree: DesignTree,
+  reviewed: string | null,
+  summary: string,
+  options: GitOptions & { beforeUpdate?: (intent: AcceptIntent) => GitResult<void> } = {},
+): Promise<GitResult<{ commit?: string }>> {
+  return result(async () => {
+    if (tree.snapshot !== reviewed) throw new GitFailure(changedSinceReview);
+    await stillAt(root, head, options);
+    if (tree.snapshot === tree.previous) return {};
+    const commit = (
+      await git(
+        root,
+        [
+          'commit-tree',
+          tree.tree,
+          ...(head.head === null ? [] : ['-p', head.head]),
+          '-m',
+          commitMessage(summary),
+        ],
+        options,
+      )
+    ).trim();
+    const saved = options.beforeUpdate?.({ ...head, commit });
+    if (saved && !saved.ok) throw new GitFailure(saved.error);
+    await stillAt(root, head, options);
+    await git(
+      root,
+      [
+        'update-ref',
+        ...(head.branch === null ? ['--no-deref', 'HEAD'] : [`refs/heads/${head.branch}`]),
+        commit,
+        head.head ?? '',
+      ],
+      options,
+    );
+    return { commit };
+  });
+}
+
+/** A reset failure after the ref moved is a warning, with the command for manual recovery. */
+export function resetDesignIndex(
+  root: string,
+  expected: GitHead,
+  options: GitOptions = {},
+): Promise<GitResult<void>> {
+  return result(async () => {
+    try {
+      await stillAt(root, expected, options);
+      await git(root, ['reset', '-q', '--', ...paths], options);
+    } catch (error) {
+      throw new GitFailure({
+        code: 'git',
+        message: `${String(error)}. Run \`${resetDesignCommand}\` to update the index.`,
+      });
+    }
+  });
+}
+
+/** Check the target ref rather than HEAD, which may have been switched after the update. */
+export function acceptedIntent(
+  root: string,
+  intent: AcceptIntent,
+  options: GitOptions = {},
+): Promise<GitResult<boolean>> {
+  return result(async () => {
+    if (intent.branch === null) {
+      const current = await readHead(root, options);
+      return current.branch === null && current.head === intent.commit;
+    }
+    const ref = `refs/heads/${intent.branch}`;
+    try {
+      await git(root, ['show-ref', '--exists', ref], options);
+    } catch (error) {
+      if (error instanceof GitFailure && error.exit === 2) return false;
+      throw error;
+    }
+    try {
+      await git(root, ['merge-base', '--is-ancestor', intent.commit, ref], options);
+      return true;
+    } catch (error) {
+      if (error instanceof GitFailure && error.exit === 1) return false;
+      throw error;
+    }
+  });
+}
+
+function cleanPattern(path: string): string {
+  return `/${path.replace(/[\\*?[\] ]/g, '\\$&')}`;
+}
+
+/** Restore only design/. For an unborn baseline clear its staged entries, then clean untracked files. */
+export function refuseDesign(
+  root: string,
+  baseline: string | null,
+  expected: GitHead,
+  options: GitOptions & {
+    protectedPaths?: string[];
+    beforeRestore?: (protectedPaths: string[]) => GitResult<void>;
+  } = {},
+): Promise<GitResult<void>> {
+  return result(async () => {
+    const listed = (output: string) => output.split('\0').filter(Boolean);
+    const ignored = listed(
+      await git(
+        root,
+        [
+          'ls-files',
+          '-z',
+          '--others',
+          '--ignored',
+          '--exclude-standard',
+          '--directory',
+          '--',
+          ...paths,
+        ],
+        options,
+      ),
+    );
+    const preserve = [...new Set([...(options.protectedPaths ?? []), ...ignored])];
+    let restore: string[] | undefined;
+    if (baseline === null) {
+      restore = ['rm', '-rf', '--cached', '--ignore-unmatch', '--', ...paths];
+    } else {
+      const staged = listed(await git(root, ['ls-files', '-z', '--', ...paths], options));
+      const tracked = listed(
+        await git(root, ['ls-tree', '-r', '-z', '--name-only', baseline, '--', 'design/'], options),
+      );
+      const restoredFiles = [...staged, ...tracked];
+      for (const path of preserve) {
+        const name = path.replace(/\/$/, '');
+        if (
+          restoredFiles.some(
+            (file) => file === name || name.startsWith(`${file}/`) || file.startsWith(`${name}/`),
+          )
+        ) {
+          throw new GitFailure({
+            code: 'git',
+            message: `Restoring design/ would overwrite ignored path ${JSON.stringify(name)}`,
+          });
+        }
+      }
+      if (staged.length > 0 || tracked.length > 0) {
+        restore = ['restore', `--source=${baseline}`, '--staged', '--worktree', '--', ...paths];
+      }
+    }
+    const saved = options.beforeRestore?.(preserve);
+    if (saved && !saved.ok) throw new GitFailure(saved.error);
+    if (restore) {
+      await stillAt(root, expected, options);
+      await git(root, restore, options);
+    }
+    await stillAt(root, expected, options);
+    const clean = [
+      'clean',
+      '-fd',
+      '-e',
+      '/design/.studio/',
+      ...preserve.flatMap((path) => ['-e', cleanPattern(path)]),
+      '--',
+      'design/',
+    ];
+    await git(root, clean, options);
+    // A single force flag can silently skip nested repositories. Without --directory, ls-files
+    // lists those entries with a trailing slash. Leave the repository and keep Refuse retryable.
+    const remaining = listed(
+      await git(
+        root,
+        ['ls-files', '-z', '--others', '--exclude-standard', '--', ...paths],
+        options,
+      ),
+    );
+    const skipped = remaining.find(
+      (path) =>
+        path.endsWith('/') &&
+        !preserve.some((ignored) => ignored.endsWith('/') && path.startsWith(ignored)),
+    );
+    if (skipped)
+      throw new GitFailure({ code: 'git', message: `git clean skipped repository ${skipped}` });
+  });
+}

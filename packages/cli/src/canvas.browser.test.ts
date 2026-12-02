@@ -1,120 +1,36 @@
 /// <reference lib="dom" />
-import { execFileSync } from 'node:child_process';
-import {
-  cpSync,
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { openBrowser } from '@studio/critic';
-import { type RunningStudio, startStudio } from '@studio/server';
-import { afterAll, afterEach, beforeAll, expect, test } from 'vitest';
+import { startStudio } from '@studio/server';
+import { expect, test } from 'vitest';
+import { ports } from './bridge-support.js';
+import {
+  browserSuite,
+  button,
+  chooseOverview,
+  edit,
+  FRAME,
+  frame,
+  OVERVIEW,
+  type Page,
+  state,
+  WEB_DIST,
+} from './browser-test-support.js';
 import { addDemoFonts } from './test-support.js';
 
-const WORKSPACE = fileURLToPath(new URL('../../../', import.meta.url));
-const WEB = join(WORKSPACE, 'apps/web');
-const FIXTURE = new URL('../../core/fixtures/notes/design', import.meta.url);
-const OVERVIEW = 'design/pages/home/overview.json';
-const FRAME = 'iframe[sandbox]';
-
-type Browser = Awaited<ReturnType<typeof openBrowser>>;
-type Page = Parameters<Parameters<Browser['withPage']>[0]>[0];
-let browser: Browser;
-const repos: string[] = [];
-const studios: RunningStudio[] = [];
-const firstPort = 29000 + Math.floor(Math.random() * 100) * 10;
-let nextPort = firstPort;
-
-function newestSource(path: string): number {
-  return Math.max(
-    statSync(path).mtimeMs,
-    ...readdirSync(path, { withFileTypes: true }).map((entry) => {
-      const file = join(path, entry.name);
-      return entry.isDirectory() ? newestSource(file) : statSync(file).mtimeMs;
-    }),
-  );
-}
-
-beforeAll(async () => {
-  const built = join(WEB, 'dist/index.html');
-  if (
-    !existsSync(built) ||
-    statSync(built).mtimeMs <
-      Math.max(newestSource(join(WEB, 'src')), statSync(join(WEB, 'index.html')).mtimeMs)
-  ) {
-    execFileSync('pnpm', ['--filter', '@studio/web', 'build'], { cwd: WORKSPACE, stdio: 'pipe' });
-  }
-  browser = await openBrowser();
-}, 60_000);
-
-afterEach(async () => {
-  if (browser) {
-    await browser.withPage(async (page) => {
-      await page.unrouteAll({ behavior: 'wait' });
-      await page.goto('about:blank');
-    });
-  }
-  for (const studio of studios.splice(0)) await studio.close();
-  for (const root of repos.splice(0)) rmSync(root, { force: true, recursive: true });
-});
-
-afterAll(async () => browser?.close());
-
-function demo(): string {
-  const root = mkdtempSync(join(tmpdir(), 'studio-canvas-browser-'));
-  repos.push(root);
-  execFileSync('git', ['init', '-q'], { cwd: root });
-  cpSync(FIXTURE, join(root, 'design'), { recursive: true });
-  return root;
-}
-
-function edit(path: string, before: string, after: string) {
-  const input = readFileSync(path, 'utf8');
-  expect(input).toContain(before);
-  writeFileSync(path, input.replace(before, after));
-}
+const { demo, track, withPage } = browserSuite();
 
 async function setup(root: string) {
-  const first = nextPort;
-  nextPort += 10;
   const studio = await startStudio({
     root,
     agent: false,
     mode: 'channel',
     entry: '/nowhere/studio/bin.js',
-    webDir: join(WEB, 'dist'),
-    ports: { first, last: first + 9 },
+    webDir: WEB_DIST,
+    ports: ports(10),
   });
-  studios.push(studio);
+  track(studio.close);
   return studio;
-}
-
-function button(page: Page, name: string) {
-  return page.getByRole('button', { name, exact: true });
-}
-
-function frame(page: Page) {
-  return page.frameLocator(FRAME);
-}
-
-async function state(page: Page, id: string, viewport: string, theme = 'light') {
-  await frame(page).locator(`.studio-screen[data-studio-state="${id}"]`).waitFor();
-  expect(await page.locator(FRAME).getAttribute('src')).toBe(
-    `/draw/state/${id}?viewport=${viewport}&theme=${theme}`,
-  );
-}
-
-async function chooseOverview(page: Page) {
-  await button(page, 'OVERVIEW Overview').click();
-  await state(page, 'OVERVIEW', '1280');
 }
 
 test('the real canvas shows each tab, size, theme, sheet and inline overlay; links select the target', async () => {
@@ -132,7 +48,7 @@ test('the real canvas shows each tab, size, theme, sheet and inline overlay; lin
   );
   addDemoFonts(join(root, 'design'));
   const studio = await setup(root);
-  await browser.withPage(async (page) => {
+  await withPage(async (page) => {
     await page.route('**/draw/state/OVERVIEW?*', async (route) => {
       const response = await route.fetch();
       const html = (await response.text()).replace(
@@ -270,7 +186,7 @@ test('writes, atomic saves and deletes redraw within 1000 ms, preserving the doc
   writeFileSync(file, original);
   const studio = await setup(root);
 
-  await browser.withPage(async (page) => {
+  await withPage(async (page) => {
     await page.goto(studio.url);
     await chooseOverview(page);
     await frame(page)
@@ -371,7 +287,7 @@ test('the error banner stands alone at an invalid start and an empty model falls
   const studioJson = readFileSync(file, 'utf8');
   writeFileSync(file, '{invalid');
   const studio = await setup(root);
-  await browser.withPage(async (page) => {
+  await withPage(async (page) => {
     await page.goto(studio.url);
     await page.getByText('design/ has errors', { exact: true }).waitFor();
     expect(await page.locator('.design-errors').textContent()).toContain('design/studio.json');

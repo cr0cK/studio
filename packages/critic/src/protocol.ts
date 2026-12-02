@@ -27,6 +27,7 @@ export type WorkerRequest =
       theme: 'light' | 'dark';
       /** A stress set drawn in place of `typical`. */
       fixture?: string | undefined;
+      outlineNodes?: string[];
       withLayout: boolean;
       frame?: boolean | undefined;
       /** A reference of a handoff bundle (HOF §6). */

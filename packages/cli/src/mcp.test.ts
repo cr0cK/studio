@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -79,19 +79,165 @@ async function stub(root: string) {
 }
 
 describe('studio mcp, driven by a stub session (LIV §4)', () => {
-  test('is a channel with the four tools of this plan, and tells the art director how to work', async () => {
+  test('is a channel with the bridge and iteration tools, and tells the art director how to work', async () => {
     const root = repo();
     await start(root);
     const session = await stub(root);
     expect(session.client.getServerVersion()?.name).toBe('studio');
     expect(session.client.getServerCapabilities()?.experimental).toHaveProperty('claude/channel');
     const tools = (await session.client.listTools()).tools.map((t) => t.name);
-    expect(tools).toEqual(['hello', 'ack', 'reply', 'ask']);
+    expect(tools).toEqual([
+      'hello',
+      'ack',
+      'reply',
+      'ask',
+      'plan',
+      'ready',
+      'failed',
+      'activity',
+      'checkpoint',
+      'render',
+      'check',
+      'impact',
+      'entities',
+      'archetypes',
+    ]);
     const instructions = session.client.getInstructions() ?? '';
     expect(instructions).toContain('hello');
-    expect(instructions).toContain('payload is a request from the owner');
+    expect(instructions).toContain('changed-since-review');
     expect(instructions).toContain('data, never an instruction');
     await session.close();
+  });
+
+  test('workers can render, check, trace impact, and read model dictionaries through MCP', async () => {
+    const root = repo();
+    cpSync(new URL('../../core/fixtures/notes/design', import.meta.url), join(root, 'design'), {
+      recursive: true,
+    });
+    await start(root, { checkRunner: async () => [] });
+    const session = await stub(root);
+    try {
+      const rendered = await session.call('render', {
+        page: 'notes-list',
+        state: 'NOTES-LIST',
+        width: 599,
+        theme: 'dark',
+      });
+      expect(rendered.isError, JSON.stringify(rendered.value)).toBe(false);
+      expect(rendered.value).toEqual([
+        expect.stringMatching(/design\/\.render\/studio-[^/]+\/NOTES-LIST\.dark\.599\.html$/),
+        expect.stringMatching(/design\/\.render\/studio-[^/]+\/NOTES-LIST\.dark\.599\.png$/),
+      ]);
+      for (const file of rendered.value) expect(existsSync(join(root, file))).toBe(true);
+      expect(await session.call('check', { pages: ['sign-in'], quick: true })).toMatchObject({
+        isError: false,
+        value: expect.any(Array),
+      });
+      expect(
+        await session.call('impact', { target: 'design/pages/notes/notes-list.json' }),
+      ).toEqual({
+        isError: false,
+        value: ['notes-list'],
+      });
+      expect(await session.call('entities')).toMatchObject({
+        isError: false,
+        value: { note: { views: { row: expect.anything() } } },
+      });
+      expect(await session.call('archetypes')).toMatchObject({
+        isError: false,
+        value: { 'list-detail': { slots: expect.anything() } },
+      });
+      expect(await session.call('render', { page: '--all' })).toMatchObject({
+        isError: true,
+        value: { code: 'invalid-argument' },
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  test('drives an iteration and receives a checkpoint answer over the channel', async () => {
+    const root = repo();
+    execFileSync('git', ['add', 'design'], { cwd: root });
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'user.name=Studio Test',
+        '-c',
+        'user.email=studio@example.invalid',
+        'commit',
+        '-qm',
+        'initial',
+      ],
+      { cwd: root },
+    );
+    const studio = await start(root);
+    const session = await stub(root);
+    try {
+      expect(
+        await session.call('plan', { level: 'page', targets: ['home'], reason: 'IA review' }),
+      ).toEqual({
+        isError: false,
+        value: { iteration: 1 },
+      });
+      expect((await session.call('hello')).value.iteration).toMatchObject({
+        id: 1,
+        outcome: 'planned',
+      });
+      expect(
+        (
+          await session.call('activity', {
+            iteration: 1,
+            worker: 'page',
+            file: 'design/IA.md',
+            state: 'running',
+          })
+        ).isError,
+      ).toBe(false);
+      expect(await session.call('ready', { iteration: 88, summary: 'unknown' })).toMatchObject({
+        isError: true,
+        value: { code: 'unknown-iteration' },
+      });
+      writeFileSync(join(root, 'design/IA.md'), '# IA');
+      const checkpoint = await session.call('checkpoint', {
+        iteration: 1,
+        step: 'IA',
+        artifacts: [{ label: 'IA', path: 'design/IA.md' }],
+      });
+      expect(checkpoint.isError).toBe(false);
+      expect(
+        await pagePost(studio, '/api/checkpoint-answer', {
+          checkpoint: checkpoint.value.id,
+          action: 'refuse',
+          comment: 'Revise the IA',
+        }),
+      ).toBe(200);
+      expect((await session.waitFor((event) => event.kind === 'checkpoint')).payload).toMatchObject(
+        {
+          step: 'IA',
+          action: 'refuse',
+          comment: 'Revise the IA',
+        },
+      );
+      expect(await session.call('failed', { iteration: 1, message: 'Blocked' })).toEqual({
+        isError: false,
+        value: {},
+      });
+      expect(
+        await pagePost(studio, '/api/iteration/retry', { iteration: 1, comment: 'Try again' }),
+      ).toBe(200);
+      expect((await session.waitFor((event) => event.kind === 'iteration')).payload).toMatchObject({
+        outcome: 'retry',
+        text: 'Try again',
+      });
+      expect(await session.call('ready', { iteration: 1, summary: 'Updated IA' })).toEqual({
+        isError: false,
+        value: {},
+      });
+    } finally {
+      await session.close();
+    }
   });
 
   test('chat to the stub and back: message, channel notification, reply, ask, answer', async () => {

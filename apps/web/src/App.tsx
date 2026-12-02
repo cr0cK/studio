@@ -1,10 +1,18 @@
-import { useState } from 'react';
-import type { ModelSnapshot, Snapshot } from './api';
-import { Chat } from './Chat';
-import { Drawing, SIZES, type Size, type Theme } from './Drawing';
+import { useCallback, useState } from 'react';
+import { Activity } from './Activity';
+import { AnnotateButton } from './AnnotationOverlay';
+import { pinItem } from './annotations';
+import type { Annotation, ModelSnapshot, Side, Snapshot } from './api';
+import { Chat, useAnswers } from './Chat';
+import { Drawing, frameIds, PreviewDrawing, SIZES, type Size, type Theme } from './Drawing';
 import { useStudio } from './design';
+import { type FindingControls, FindingsPanel, type Preview } from './Findings';
+import { DirtyDesignCard, IterationCard } from './Iteration';
+import { useReview } from './review';
 
 export const TABS = ['Pages', 'Kit', 'Layout'] as const;
+const PANELS = ['Chat', 'Activity', 'Findings'] as const;
+const NO_PINS: readonly Annotation[] = [];
 export type Tab = (typeof TABS)[number];
 
 /** The banners of LIV §1, §3.8 and §4, from what the server and the stream say. */
@@ -95,6 +103,7 @@ function PanelTree({
 
 export function App() {
   const [tab, setTab] = useState<Tab>('Pages');
+  const [panel, setPanel] = useState<(typeof PANELS)[number]>('Chat');
   const [choice, setChoice] = useState<string>();
   const [size, setSize] = useState<Size>('1280');
   const [theme, setTheme] = useState<Theme>('light');
@@ -117,20 +126,132 @@ export function App() {
       : tree?.hasLayout
         ? 'layout'
         : undefined;
+  const iteration = snapshot?.iteration ?? undefined;
+  const comparing =
+    iteration &&
+    !iteration.checkpoint &&
+    !iteration.baselineMoved &&
+    (iteration.state === 'ready' ||
+      iteration.state === 'accepting' ||
+      iteration.state === 'refusing')
+      ? iteration
+      : undefined;
+  const { identity: reviewId, result: reviewResult, reload } = useReview(comparing, connected);
+  const review = reviewResult?.review;
+  const [comparison, setComparison] = useState<{ reviewId: string; side: Side; item?: string }>();
+  const [opened, setOpened] = useState<{ preview: Preview; reviewId: string | undefined }>();
+  const preview = opened?.reviewId === reviewId ? opened?.preview : undefined;
+  const comparisonChoice = comparison?.reviewId === reviewId ? comparison : undefined;
+  const touched = review?.states ?? [];
+  const firstTouched = touched[0];
+  const defaultTouched = touched.find(({ id }) => `state:${id}` === selected) ?? firstTouched;
+  const reviewItem =
+    review &&
+    (comparisonChoice?.item ??
+      (defaultTouched ? `state:${defaultTouched.id}` : (selected ?? 'empty')));
+  const reviewingTouched = touched.some(({ id }) => `state:${id}` === reviewItem);
+  const side = reviewingTouched ? (comparisonChoice?.side ?? 'after') : 'after';
+  const reviewState = states.find(({ id }) => reviewItem === `state:${id}`);
   const activeState = state ?? (selected?.startsWith('state:') ? states[0] : undefined);
-  const extraChoices = (activeState?.viewports ?? Object.keys(model?.viewports ?? {})).filter(
-    (id) => model && Object.hasOwn(model.viewports, id),
-  );
+  const viewports =
+    review && !preview
+      ? { ...review.viewports[side === 'after' ? 'before' : 'after'], ...review.viewports[side] }
+      : (model?.viewports ?? {});
+  const extraChoices = (
+    (review && side === 'before' ? undefined : review ? reviewState : activeState)?.viewports ??
+    Object.keys(viewports)
+  ).filter((id) => Object.hasOwn(viewports, id));
   const viewport = extraChoices.includes(extra) ? extra : '';
+  const drawingKey =
+    !preview && reviewId && reviewItem
+      ? JSON.stringify([reviewId, reviewItem, side, size, viewport, theme])
+      : undefined;
+  const [frames, setFrames] = useState<{
+    key: string | undefined;
+    drawn: Map<string, string | null | undefined>;
+  }>({ key: undefined, drawn: new Map() });
+  if (frames.key !== drawingKey) setFrames({ key: drawingKey, drawn: new Map() });
+  const reviewed =
+    !!drawingKey &&
+    side === 'after' &&
+    frames.key === drawingKey &&
+    frameIds(size, viewport).every(
+      (id) => frames.drawn.has(id) && frames.drawn.get(id) === review?.snapshot,
+    );
+  const drawingFailed =
+    !!drawingKey &&
+    frames.key === drawingKey &&
+    [...frames.drawn.values()].some(
+      (marker) => marker === undefined || (side === 'after' && marker !== review?.snapshot),
+    );
   const errors = model?.errors ?? [];
   const revision = selected && design ? Math.max(design.all, design.items.get(selected) ?? 0) : 0;
   const agent = snapshot?.agent.state;
   const chatOff = !connected || agent === 'none' || agent === 'ended' || agent === undefined;
+  const answers = useAnswers(chatOff);
+  const [unattached, setUnattached] = useState<ReadonlySet<number>>(new Set());
+  const reportPins = useCallback((resolved: readonly number[], orphaned: readonly number[]) => {
+    setUnattached((current) => {
+      if (resolved.every((id) => !current.has(id)) && orphaned.every((id) => current.has(id))) {
+        return current;
+      }
+      const next = new Set(current);
+      for (const id of resolved) next.delete(id);
+      for (const id of orphaned) next.add(id);
+      return next;
+    });
+  }, []);
+  const pins = snapshot?.annotations ?? NO_PINS;
+  const drawable = new Set([
+    ...states.map(({ id }) => `state:${id}`),
+    ...(tree?.hasLayout ? ['layout'] : []),
+    ...(tree?.kit.map(({ name }) => `kit:${name}`) ?? []),
+    ...(tree?.entities.map(({ name }) => `entity:${name}`) ?? []),
+  ]);
+  const orphaned = pins.filter((pin) => {
+    if (pin.iteration !== null) return false;
+    const item = pinItem(pin);
+    return (
+      unattached.has(pin.id) || (!!tree && errors.length === 0 && !!item && !drawable.has(item))
+    );
+  });
+
+  function setReviewSide(next: Side) {
+    if (reviewId) setComparison({ reviewId, side: next, ...(reviewItem && { item: reviewItem }) });
+  }
 
   function choose(item: string) {
+    setOpened(undefined);
     setChoice(item);
+    if (reviewId) setComparison({ reviewId, side, item });
     setExtra('');
   }
+
+  function selectItem(item: string) {
+    setTab(item === 'layout' ? 'Layout' : item.startsWith('state:') ? 'Pages' : 'Kit');
+    choose(item);
+  }
+
+  function openPreview(preview: Preview) {
+    setOpened({ preview, reviewId });
+  }
+
+  const findingControls: FindingControls = {
+    tree,
+    viewports: model?.viewports,
+    activeHref: preview?.href,
+    openPreview,
+    selectItem,
+  };
+  const annotations = {
+    enabled: !chatOff && snapshot?.revision != null,
+    revision: snapshot?.revision,
+    pins,
+    asks: snapshot?.annotationAsks,
+    answers,
+    reportPins,
+  };
+  const item = reviewItem ?? selected;
 
   return (
     <div className="studio">
@@ -138,7 +259,7 @@ export function App() {
         <strong>{model?.product ?? snapshot?.product ?? 'studio'}</strong>
         <span>{snapshot ? (snapshot.branch ?? 'detached HEAD') : ''}</span>
         <div className="drawing-controls">
-          <fieldset className="segments" aria-label="Size class">
+          <fieldset className="segments" aria-label="Size class" disabled={!!preview}>
             {[...SIZES, { id: 'all', label: 'All' }].map(({ id, label }) => (
               <button
                 key={id}
@@ -156,7 +277,7 @@ export function App() {
           <select
             aria-label="Extra viewport"
             value={viewport}
-            disabled={extraChoices.length === 0}
+            disabled={!!preview || extraChoices.length === 0}
             onChange={(event) => setExtra(event.target.value)}
           >
             <option value="">Extra viewport</option>
@@ -166,7 +287,7 @@ export function App() {
               </option>
             ))}
           </select>
-          <fieldset className="segments" aria-label="Theme">
+          <fieldset className="segments" aria-label="Theme" disabled={!!preview}>
             {(['light', 'dark'] as const).map((value) => (
               <button
                 key={value}
@@ -197,7 +318,9 @@ export function App() {
               </button>
             ))}
           </fieldset>
-          {tree && model?.stage && <PanelTree {...{ tab, tree, selected }} select={choose} />}
+          {tree && model?.stage && (
+            <PanelTree {...{ tab, tree }} selected={preview ? undefined : item} select={choose} />
+          )}
         </nav>
         <section className="canvas" aria-label="Canvas">
           {errors.length > 0 && (
@@ -214,26 +337,192 @@ export function App() {
               </ul>
             </div>
           )}
-          {selected && model ? (
+          {snapshot?.dirtyDesign && (
+            <DirtyDesignCard dirty={snapshot.dirtyDesign} disabled={!connected} />
+          )}
+          {iteration && (
+            <IterationCard
+              key={iteration.id}
+              {...{ iteration, reviewed, connected, findingControls }}
+              agentAvailable={!chatOff}
+              sessionEnded={agent === 'ended'}
+              findings={snapshot?.findings}
+              reviewControls={
+                !preview &&
+                firstTouched && (
+                  <div className="review-switch">
+                    <select
+                      aria-label="Touched state"
+                      value={reviewingTouched ? reviewItem : ''}
+                      onChange={(event) => selectItem(event.target.value)}
+                    >
+                      {!reviewingTouched && (
+                        <option value="" disabled>
+                          Touched states
+                        </option>
+                      )}
+                      {touched.map(({ id, label }) => (
+                        <option key={id} value={`state:${id}`}>
+                          {id} {label}
+                        </option>
+                      ))}
+                    </select>
+                    <fieldset
+                      className="segments"
+                      aria-label="Before or After"
+                      disabled={!reviewingTouched}
+                    >
+                      {(['before', 'after'] as const).map((value) => (
+                        <button
+                          key={value}
+                          type="button"
+                          aria-pressed={side === value}
+                          onClick={() => setReviewSide(value)}
+                        >
+                          {value === 'before' ? 'Before' : 'After'}
+                        </button>
+                      ))}
+                    </fieldset>
+                  </div>
+                )
+              }
+            />
+          )}
+          {drawingFailed && (
+            <div className="banner" role="alert">
+              Couldn’t draw the review.{' '}
+              <button type="button" onClick={reload}>
+                Reload review
+              </button>
+            </div>
+          )}
+          {preview ? (
+            <PreviewDrawing
+              key={preview.href}
+              {...{ preview, annotations }}
+              back={() => setOpened(undefined)}
+            />
+          ) : comparing && !review ? (
+            <div className="empty-drawing">
+              {reviewResult?.error ? (
+                <>
+                  <p role="alert">{reviewResult.error}</p>
+                  <button type="button" onClick={reload}>
+                    Reload review
+                  </button>
+                </>
+              ) : (
+                <p role="status">Loading review…</p>
+              )}
+            </div>
+          ) : item && (review || model) ? (
             <Drawing
-              item={selected}
-              size={size}
+              key={drawingKey ?? 'live'}
+              {...{ item, size, viewports, theme, revision, annotations }}
               extra={viewport}
-              viewports={model.viewports}
-              theme={theme}
-              revision={revision}
               valid={errors.length === 0}
+              review={
+                review && comparing && drawingKey
+                  ? {
+                      id: comparing.id,
+                      snapshot: review.snapshot,
+                      side,
+                      onFrameLoad: (id, marker) =>
+                        setFrames((current) => {
+                          if (current.key !== drawingKey) return current;
+                          return { key: drawingKey, drawn: new Map(current.drawn).set(id, marker) };
+                        }),
+                    }
+                  : undefined
+              }
               navigate={(id) => {
-                if (!states.some((state) => state.id === id)) return;
-                setTab('Pages');
-                choose(`state:${id}`);
+                if (states.some((state) => state.id === id)) selectItem(`state:${id}`);
               }}
             />
           ) : (
-            model && errors.length === 0 && <p className="empty-drawing">Nothing to draw yet</p>
+            <>
+              <AnnotateButton disabled />
+              {model && errors.length === 0 && <p className="empty-drawing">Nothing to draw yet</p>}
+            </>
           )}
         </section>
-        <Chat items={snapshot?.chat ?? []} disabled={chatOff} />
+        <aside className="right-panel">
+          <div className="panel-tabs" role="tablist" aria-label="Studio panels">
+            {PANELS.map((name, index) => (
+              <button
+                id={`tab-${name}`}
+                key={name}
+                type="button"
+                role="tab"
+                aria-selected={panel === name}
+                aria-controls={`panel-${name}`}
+                tabIndex={panel === name ? 0 : -1}
+                onClick={() => setPanel(name)}
+                onKeyDown={(event) => {
+                  const delta = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+                  const next =
+                    event.key === 'Home'
+                      ? PANELS[0]
+                      : event.key === 'End'
+                        ? PANELS.at(-1)
+                        : delta
+                          ? PANELS[(index + delta + PANELS.length) % PANELS.length]
+                          : undefined;
+                  if (!next) return;
+                  event.preventDefault();
+                  setPanel(next);
+                  document.getElementById(`tab-${next}`)?.focus();
+                }}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+          <div
+            id="panel-Chat"
+            className="panel-body"
+            role="tabpanel"
+            aria-labelledby="tab-Chat"
+            hidden={panel !== 'Chat'}
+          >
+            <Chat
+              items={snapshot?.chat ?? []}
+              disabled={chatOff}
+              {...{ answers, orphaned }}
+              checkpointsDisabled={
+                chatOff ||
+                !!iteration?.baselineMoved ||
+                iteration?.error?.code === 'changed-since-review'
+              }
+              openDirection={(href, label) =>
+                openPreview({ href, title: label, width: 1280, height: 800 })
+              }
+            />
+          </div>
+          <div
+            id="panel-Activity"
+            className="panel-body"
+            role="tabpanel"
+            aria-labelledby="tab-Activity"
+            hidden={panel !== 'Activity'}
+          >
+            <Activity
+              iterations={[
+                ...(iteration ? [iteration] : []),
+                ...(snapshot?.recentIterations ?? []),
+              ]}
+            />
+          </div>
+          <div
+            id="panel-Findings"
+            className="panel-body"
+            role="tabpanel"
+            aria-labelledby="tab-Findings"
+            hidden={panel !== 'Findings'}
+          >
+            <FindingsPanel result={snapshot?.findings} controls={findingControls} />
+          </div>
+        </aside>
       </main>
     </div>
   );
