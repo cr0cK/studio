@@ -49,6 +49,8 @@ adapt, layer, examples?, provenance }`.
 
 ## Loop
 
+Write files with the Write or Edit tool, never with shell redirection; one command per Bash call (no `&&`, pipe or `cd`): run `studio` from the repository root.
+
 1. Read the contract, implementation, `design/patterns/<kebab-name>.md`, the tokens it uses.
 2. Edit. Run `studio check <pages from studio impact <Name>> --json` (no argument if none).
 3. Fix every `error` finding (`file` + `pointer` or `line`), rerun; the `nodes` of a render finding

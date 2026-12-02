@@ -41,6 +41,8 @@ git.
 
 ## Loop
 
+Write files with the Write or Edit tool, never with shell redirection; one command per Bash call (no `&&`, pipe or `cd`): run `studio` from the repository root.
+
 1. Read the item and the reason (and `design/extract/` when the brief says brownfield).
 2. Edit. Run `studio check --json` (whole model; add the pages from `studio impact <token path>`
    when the model has pages, they are then checked too).

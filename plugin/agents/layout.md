@@ -31,6 +31,8 @@ product at stage `ia`, the app skeleton at stage `layout`, or a change). You own
 
 ## Loop
 
+Write files with the Write or Edit tool, never with shell redirection; one command per Bash call (no `&&`, pipe or `cd`): run `studio` from the repository root.
+
 1. Read `layout/app.json`, `design/studio.json` (stage), `studio ia` output (`design/IA.md`), the
    kit contracts you use, `design/DESIGN.md`.
 2. Edit. Run `studio check --json` (everything the stage checks; the layout reaches every page).

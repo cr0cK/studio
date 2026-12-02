@@ -38,6 +38,8 @@ and never run git.
 
 ## Loop
 
+Write files with the Write or Edit tool, never with shell redirection; one command per Bash call (no `&&`, pipe or `cd`): run `studio` from the repository root.
+
 1. Read `entities.json`, the kit contracts you use, `design/DESIGN.md`.
 2. Edit; run `studio fixtures`, then `studio check --json` (add the pages of `studio impact <entity>`
    when they exist).

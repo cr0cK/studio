@@ -63,6 +63,8 @@ say so in your answer.
 
 ## Loop
 
+Write files with the Write or Edit tool, never with shell redirection; one command per Bash call (no `&&`, pipe or `cd`): run `studio` from the repository root.
+
 1. Write the page. 2. `studio check <page id> --json` (from the repo root). 3. Fix each `error`
    (its `pointer` points into your file; the `nodes` of a render finding are `data-studio-node`
    values; `studio render <page>#<STATE> --viewport 375` writes a picture you can read) and rerun.

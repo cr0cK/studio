@@ -23,6 +23,8 @@ owner what is missing (`studio` is built with `pnpm build` and linked with `pnpm
 - Agents (`subagent_type`): `studio:tokens`, `studio:entities`, `studio:kit`, `studio:layout`,
   `studio:page`, and `studio:visual-critic` (it reads screenshots, nothing else).
 
+One command per Bash call (no `&&`, pipe, `cd` or heredoc); run `studio` and `git` from the repository root.
+
 ## Change plan
 
 Turn each request into `{ level, targets, reason }`: `level` is `token`, `entity`, `component`,
