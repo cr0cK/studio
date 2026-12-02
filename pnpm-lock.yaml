@@ -54,6 +54,9 @@ importers:
       '@studio/critic':
         specifier: workspace:*
         version: link:../critic
+      '@studio/renderer-web':
+        specifier: workspace:*
+        version: link:../renderer-web
       '@studio/server':
         specifier: workspace:*
         version: link:../server

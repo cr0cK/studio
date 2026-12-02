@@ -1,0 +1,520 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { BrowserUnavailable } from '@studio/critic';
+import { afterEach, describe, expect, test } from 'vitest';
+import { type Critic, type Io, main } from './index.js';
+
+const FIXTURE = fileURLToPath(new URL('../../core/fixtures/notes/design', import.meta.url));
+const DIST = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+const made: string[] = [];
+
+afterEach(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const NO_BROWSER: Critic = {
+  runRenderChecks: async () => [],
+  renderPictures: async () => ({ written: [], findings: [] }),
+};
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+
+/** A git repository holding the demo model, committed. */
+function project(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'studio-xp-'));
+  made.push(dir);
+  cpSync(FIXTURE, join(dir, 'design'), { recursive: true });
+  writeFileSync(join(dir, 'design', '.gitignore'), '/.render/\n/.export/\n');
+  git(dir, 'init', '-q');
+  git(dir, 'config', 'user.email', 'a@b.c');
+  git(dir, 'config', 'user.name', 'a');
+  commit(dir);
+  return dir;
+}
+
+function commit(dir: string) {
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', 'x');
+}
+
+/** Every file under a directory, as a map of relative paths to contents (base64 for binary). */
+function tree(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (current: string) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else out[relative(dir, full)] = readFileSync(full).toString('base64');
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+async function run(cwd: string, argv: string[], extra: Partial<Io> = {}) {
+  let out = '';
+  let err = '';
+  const code = await main(argv, {
+    cwd,
+    critic: NO_BROWSER,
+    stdout: (t) => {
+      out += t;
+    },
+    stderr: (t) => {
+      err += t;
+    },
+    ...extra,
+  });
+  return { code, out, err };
+}
+
+// biome-ignore lint/suspicious/noExplicitAny: tests edit JSON files freely
+const edit = (dir: string, path: string, fn: (json: any) => void) => {
+  const file = join(dir, path);
+  const json = JSON.parse(readFileSync(file, 'utf8'));
+  fn(json);
+  writeFileSync(file, `${JSON.stringify(json, null, 2)}\n`);
+};
+
+/** What an export leaves next to `<dir>`: its lock and its two siblings. */
+const leftovers = (dir: string, name = 'out') =>
+  readdirSync(dir).filter((n) => n.startsWith(`${name}.`));
+
+describe('studio export', () => {
+  test('writes the bundle of a feature into design/.export/<feature>/, and ignores it', async () => {
+    const dir = project();
+    const { code, out } = await run(dir, ['export', 'notes']);
+    expect(code).toBe(0);
+    const dest = join(dir, 'design', '.export', 'notes');
+    expect(out).toContain(`exported notes to ${dest}`);
+    const files = Object.keys(tree(dest));
+    expect(files).toContain('HANDOFF.md');
+    expect(files).toContain('flows.json');
+    expect(files).toContain('pages/notes-list.md');
+    expect(files.some((f) => f.startsWith('reference'))).toBe(false);
+    const bundle = JSON.parse(readFileSync(join(dest, 'bundle.json'), 'utf8'));
+    expect(bundle).toEqual({
+      format: 1,
+      feature: 'notes',
+      studioVersion: '0.1.0',
+      head: git(dir, 'rev-parse', 'HEAD'),
+      dirty: false,
+    });
+    // `/.export/` was already listed: the file is unchanged and git sees a clean tree.
+    expect(git(dir, 'status', '--porcelain')).toBe('');
+    // Nothing is left beside the bundle.
+    expect(readdirSync(join(dest, '..'))).toEqual(['notes']);
+  });
+
+  test('adds /.export/ to design/.gitignore when it is missing', async () => {
+    const dir = project();
+    writeFileSync(join(dir, 'design', '.gitignore'), '/.render/');
+    commit(dir);
+    expect((await run(dir, ['export', 'notes'])).code).toBe(0);
+    expect(readFileSync(join(dir, 'design', '.gitignore'), 'utf8')).toBe('/.render/\n/.export/\n');
+    // A second export keeps the one line.
+    expect((await run(dir, ['export', 'notes'])).code).toBe(0);
+    expect(readFileSync(join(dir, 'design', '.gitignore'), 'utf8')).toBe('/.render/\n/.export/\n');
+  });
+
+  test('two exports of the same inputs are byte-identical', async () => {
+    const dir = project();
+    expect((await run(dir, ['export', 'notes', '--out', 'one'])).code).toBe(0);
+    expect((await run(dir, ['export', 'notes', '--out', 'two'])).code).toBe(0);
+    expect(tree(join(dir, 'one'))).toEqual(tree(join(dir, 'two')));
+  });
+
+  test('dirty is recorded: design/ differing from HEAD', async () => {
+    const dir = project();
+    edit(dir, 'design/pages/notes/notes-list.json', (j) => {
+      j.title = 'All notes';
+    });
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+    const bundle = JSON.parse(readFileSync(join(dir, 'out', 'bundle.json'), 'utf8'));
+    expect(bundle.dirty).toBe(true);
+    expect(readFileSync(join(dir, 'out', 'pages', 'notes-list.md'), 'utf8')).toContain(
+      '# All notes',
+    );
+  });
+
+  test('in a repository with no commit, head is null and dirty is true', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studio-xp-'));
+    made.push(dir);
+    cpSync(FIXTURE, join(dir, 'design'), { recursive: true });
+    git(dir, 'init', '-q');
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+    const bundle = JSON.parse(readFileSync(join(dir, 'out', 'bundle.json'), 'utf8'));
+    expect(bundle.head).toBeNull();
+    expect(bundle.dirty).toBe(true);
+  });
+
+  test('--commit exports a commit while the work tree differs, and leaves design/ untouched', async () => {
+    const dir = project();
+    const first = git(dir, 'rev-parse', 'HEAD');
+    edit(dir, 'design/pages/notes/notes-list.json', (j) => {
+      j.title = 'Changed later';
+    });
+    commit(dir);
+    edit(dir, 'design/pages/notes/notes-list.json', (j) => {
+      j.title = 'Not committed';
+    });
+    writeFileSync(join(dir, 'design', 'stray.txt'), 'x');
+    const before = tree(join(dir, 'design'));
+    const temps = readdirSync(tmpdir()).filter((n) => n.startsWith('studio-export-'));
+    const { code } = await run(dir, [
+      'export',
+      'notes',
+      '--commit',
+      first.slice(0, 10),
+      '--out',
+      'out',
+    ]);
+    expect(code).toBe(0);
+    const bundle = JSON.parse(readFileSync(join(dir, 'out', 'bundle.json'), 'utf8'));
+    expect(bundle).toMatchObject({ head: first, dirty: false });
+    expect(readFileSync(join(dir, 'out', 'pages', 'notes-list.md'), 'utf8')).toContain('# Notes\n');
+    expect(tree(join(dir, 'design'))).toEqual(before);
+    // The temporary directory is gone.
+    expect(readdirSync(tmpdir()).filter((n) => n.startsWith('studio-export-'))).toEqual(temps);
+  });
+
+  test('--commit with an unknown commit exits 2, and writes nothing', async () => {
+    const dir = project();
+    const { code, err } = await run(dir, [
+      'export',
+      'notes',
+      '--commit',
+      'deadbeef',
+      '--out',
+      'out',
+    ]);
+    expect(code).toBe(2);
+    expect(err).toContain('unknown commit');
+    expect(existsSync(join(dir, 'out'))).toBe(false);
+  });
+
+  test('--commit takes a full hash, and writes nothing under design/', async () => {
+    const dir = project();
+    const commitRef = git(dir, 'rev-parse', 'HEAD');
+    const { code } = await run(dir, ['export', 'notes', '--commit', commitRef, '--out', 'out']);
+    expect(code).toBe(0);
+    expect(existsSync(join(dir, 'design', '.export'))).toBe(false);
+  });
+});
+
+describe('studio export refuses', () => {
+  const previous = async (dir: string) => {
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+    return tree(join(dir, 'out'));
+  };
+
+  test('a stage before pages, naming the stage', async () => {
+    const dir = project();
+    edit(dir, 'design/studio.json', (j) => {
+      j.stage = 'layout';
+    });
+    const { code, err } = await run(dir, ['export', 'notes', '--out', 'out']);
+    expect(code).toBe(2);
+    expect(err).toContain('stage layout');
+    expect(existsSync(join(dir, 'out'))).toBe(false);
+  });
+
+  test('a check error: exit 1, the findings, and the previous bundle intact', async () => {
+    const dir = project();
+    const before = await previous(dir);
+    edit(dir, 'design/pages/notes/note-edit.json', (j) => {
+      j.tree.actions[0].variant.kind = 'secondary';
+    });
+    const { code, out } = await run(dir, ['export', 'notes', '--out', 'out']);
+    expect(code).toBe(1);
+    expect(out).toContain('primary-action');
+    expect(tree(join(dir, 'out'))).toEqual(before);
+    expect(leftovers(dir)).toEqual([]);
+  });
+
+  test('an error on a page of another feature does not stop the feature', async () => {
+    const dir = project();
+    edit(dir, 'design/pages/settings/settings.json', (j) => {
+      j.title = 7;
+    });
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+  });
+
+  test('a check that cannot run: exit 2, nothing written', async () => {
+    const dir = project();
+    const critic: Critic = {
+      ...NO_BROWSER,
+      runRenderChecks: async () => {
+        throw new BrowserUnavailable('cannot start Chromium');
+      },
+    };
+    const { code, err } = await run(dir, ['export', 'notes', '--out', 'out'], { critic });
+    expect(code).toBe(2);
+    expect(err).toContain('Chromium');
+    expect(existsSync(join(dir, 'out'))).toBe(false);
+  });
+
+  test('an unknown feature', async () => {
+    const dir = project();
+    const { code, err } = await run(dir, ['export', 'nope', '--out', 'out']);
+    expect(code).toBe(2);
+    expect(err).toContain('unknown feature nope');
+    expect(existsSync(join(dir, 'out'))).toBe(false);
+  });
+
+  test.each(['Tablet', '375', 'a/b', 'wide_screen', '1280'])(
+    'an extra viewport named %s',
+    async (name) => {
+      const dir = project();
+      edit(dir, 'design/studio.json', (j) => {
+        j.viewports[name] = { width: 900, height: 600 };
+      });
+      const { code, err } = await run(dir, ['export', 'notes', '--out', 'out']);
+      expect(code).toBe(2);
+      expect(err).toContain('cannot name files');
+      expect(existsSync(join(dir, 'out'))).toBe(false);
+    },
+  );
+
+  test('an extra viewport with a good name is fine', async () => {
+    const dir = project();
+    edit(dir, 'design/studio.json', (j) => {
+      j.viewports['tablet-2'] = { width: 900, height: 600 };
+    });
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+  });
+
+  test('bad arguments', async () => {
+    const dir = project();
+    for (const argv of [
+      ['export'],
+      ['export', 'notes', 'extra'],
+      ['export', 'notes', '--out'],
+      ['export', 'notes', '--commit'],
+      ['export', 'notes', '--what'],
+    ]) {
+      expect((await run(dir, argv)).code).toBe(2);
+    }
+  });
+
+  describe('a destination', () => {
+    test.each([
+      ['design/ itself', (d: string) => join(d, 'design')],
+      ['inside design/', (d: string) => join(d, 'design', 'pages', 'out')],
+      ['design/.export itself', (d: string) => join(d, 'design', '.export')],
+      ['the directory holding design/', (d: string) => d],
+      ['a parent of design/', (d: string) => join(d, '..')],
+    ])('%s', async (_, where) => {
+      const dir = project();
+      const before = tree(join(dir, 'design'));
+      const { code, err } = await run(dir, ['export', 'notes', '--out', where(dir)]);
+      expect(code).toBe(2);
+      expect(err).toMatch(/design\//);
+      expect(tree(join(dir, 'design'))).toEqual(before);
+    });
+
+    test('a link to design/, however it is named', async () => {
+      const dir = project();
+      symlinkSync(join(dir, 'design'), join(dir, 'link'));
+      const before = tree(join(dir, 'design'));
+      for (const out of ['link', 'link/x', 'link/.export/y']) {
+        const { code } = await run(dir, ['export', 'notes', '--out', out]);
+        // only a directory under design/.export/ is allowed inside design/
+        expect(code).toBe(out === 'link/.export/y' ? 0 : 2);
+      }
+      expect(
+        Object.keys(tree(join(dir, 'design'))).filter((p) => !p.startsWith('.export')),
+      ).toEqual(Object.keys(before));
+    });
+
+    test('a directory under design/.export/ is allowed', async () => {
+      const dir = project();
+      const { code } = await run(dir, [
+        'export',
+        'notes',
+        '--out',
+        join(dir, 'design/.export/mine'),
+      ]);
+      expect(code).toBe(0);
+      expect(existsSync(join(dir, 'design/.export/mine/HANDOFF.md'))).toBe(true);
+    });
+
+    test('a file', async () => {
+      const dir = project();
+      writeFileSync(join(dir, 'out'), 'x');
+      expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(2);
+      expect(readFileSync(join(dir, 'out'), 'utf8')).toBe('x');
+    });
+
+    test('a directory that is not empty and not a bundle', async () => {
+      const dir = project();
+      mkdirSync(join(dir, 'out'));
+      writeFileSync(join(dir, 'out', 'mine.txt'), 'keep');
+      const { code, err } = await run(dir, ['export', 'notes', '--out', 'out']);
+      expect(code).toBe(2);
+      expect(err).toContain('not a bundle');
+      expect(readFileSync(join(dir, 'out', 'mine.txt'), 'utf8')).toBe('keep');
+    });
+
+    test('a bundle of another feature', async () => {
+      const dir = project();
+      expect((await run(dir, ['export', 'settings', '--out', 'out'])).code).toBe(0);
+      const before = tree(join(dir, 'out'));
+      expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(2);
+      expect(tree(join(dir, 'out'))).toEqual(before);
+    });
+
+    test('a previous bundle that holds a file the export would not write', async () => {
+      const dir = project();
+      const before = await previous(dir);
+      writeFileSync(join(dir, 'out', 'my-notes.txt'), 'mine');
+      const { code, err } = await run(dir, ['export', 'notes', '--out', 'out']);
+      expect(code).toBe(2);
+      expect(err).toContain('my-notes.txt');
+      expect(tree(join(dir, 'out'))).toEqual({
+        ...before,
+        'my-notes.txt': Buffer.from('mine').toString('base64'),
+      });
+    });
+
+    test('an empty directory, and a previous bundle of the feature, are replaced', async () => {
+      const dir = project();
+      mkdirSync(join(dir, 'out'));
+      expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+      edit(dir, 'design/pages/notes/notes-list.json', (j) => {
+        j.title = 'Second';
+      });
+      expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+      expect(readFileSync(join(dir, 'out', 'pages', 'notes-list.md'), 'utf8')).toContain(
+        '# Second',
+      );
+      expect(leftovers(dir)).toEqual([]);
+    });
+  });
+
+  describe('the lock', () => {
+    test('a live process holds it: exit 2, the previous bundle intact', async () => {
+      const dir = project();
+      const before = await previous(dir);
+      writeFileSync(join(dir, 'out.lock'), `${process.pid}\n`);
+      const { code, err } = await run(dir, ['export', 'notes', '--out', 'out']);
+      expect(code).toBe(2);
+      expect(err).toContain('held by another export');
+      expect(tree(join(dir, 'out'))).toEqual(before);
+      expect(readFileSync(join(dir, 'out.lock'), 'utf8')).toBe(`${process.pid}\n`);
+    });
+
+    test('a dead pid, or an old empty file, is stale and taken over', async () => {
+      const dir = project();
+      const dead = spawnSync(process.execPath, ['-e', '0']).pid;
+      writeFileSync(join(dir, 'out.lock'), `${dead}\n`);
+      expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+      expect(existsSync(join(dir, 'out.lock'))).toBe(false);
+      writeFileSync(join(dir, 'out.lock'), '');
+      const old = new Date(Date.now() - 60_000);
+      utimesSync(join(dir, 'out.lock'), old, old);
+      expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+      expect(existsSync(join(dir, 'out.lock'))).toBe(false);
+    });
+
+    test('an empty file younger than 10 s is not stale', async () => {
+      const dir = project();
+      writeFileSync(join(dir, 'out.lock'), '');
+      expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(2);
+    });
+  });
+});
+
+describe('the atomic publication', () => {
+  test('a failure between the two renames leaves the previous bundle at <dir>', async () => {
+    const dir = project();
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+    const before = tree(join(dir, 'out'));
+    edit(dir, 'design/pages/notes/notes-list.json', (j) => {
+      j.title = 'Second';
+    });
+    const { code, err } = await run(dir, ['export', 'notes', '--out', 'out'], {
+      exportHooks: {
+        betweenRenames: () => {
+          // At that moment `<dir>` is missing and the previous bundle is at `<dir>.old-<pid>`.
+          expect(existsSync(join(dir, 'out'))).toBe(false);
+          expect(existsSync(join(dir, `out.old-${process.pid}`))).toBe(true);
+          throw new Error('injected');
+        },
+      },
+    });
+    expect(code).toBe(2);
+    expect(err).toContain('injected');
+    expect(tree(join(dir, 'out'))).toEqual(before);
+    expect(leftovers(dir)).toEqual([]);
+  });
+
+  test('a run killed there leaves it at <dir>.old-<pid>, and the next export restores, then replaces it', async () => {
+    const dir = project();
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+    const before = tree(join(dir, 'out'));
+    edit(dir, 'design/pages/notes/notes-list.json', (j) => {
+      j.title = 'Second';
+    });
+    const script = `
+      import { main } from ${JSON.stringify(DIST)};
+      await main(['export', 'notes', '--out', 'out'], {
+        cwd: ${JSON.stringify(dir)},
+        critic: { runRenderChecks: async () => [], renderPictures: async () => ({ written: [], findings: [] }) },
+        stdout: () => {},
+        stderr: () => {},
+        exportHooks: { betweenRenames: () => process.kill(process.pid, 'SIGKILL') },
+      });
+    `;
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      encoding: 'utf8',
+    });
+    expect(child.signal).toBe('SIGKILL');
+    const left = readdirSync(dir).filter((n) => n.startsWith('out'));
+    expect(existsSync(join(dir, 'out'))).toBe(false);
+    const old = left.find((n) => n.startsWith('out.old-'));
+    expect(old).toBeDefined();
+    expect(tree(join(dir, old as string))).toEqual(before);
+    // The killed run's lock names a dead pid and its tmp directory a bundle of the feature.
+    expect(left).toContain('out.lock');
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+    expect(readFileSync(join(dir, 'out', 'pages', 'notes-list.md'), 'utf8')).toContain('# Second');
+    expect(leftovers(dir)).toEqual([]);
+  });
+
+  test('the restore alone: a missing <dir> and a failing export bring the old bundle back', async () => {
+    const dir = project();
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+    const before = tree(join(dir, 'out'));
+    renameSync(join(dir, 'out'), join(dir, 'out.old-999999'));
+    // A bundle that is not a feature of the export is never restored.
+    mkdirSync(join(dir, 'out.old-999998'));
+    writeFileSync(join(dir, 'out.old-999998', 'bundle.json'), '{"format":1,"feature":"other"}');
+    const { code } = await run(dir, ['export', 'notes', '--out', 'out'], {
+      exportHooks: {
+        betweenRenames: () => {
+          throw new Error('injected');
+        },
+      },
+    });
+    expect(code).toBe(2);
+    expect(tree(join(dir, 'out'))).toEqual(before);
+    expect(existsSync(join(dir, 'out.old-999998'))).toBe(true);
+  });
+});

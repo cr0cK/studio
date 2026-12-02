@@ -146,6 +146,88 @@ export function fontFaceCss(model: Model, fonts: Record<string, string>): string
   return rules.join('\n');
 }
 
+/** One measure of the studio renderer, per size class (HOF §3 "the measures"). */
+export interface Measure {
+  name: string;
+  compact: string;
+  medium: string;
+  expanded: string;
+}
+
+/** A space step as `space.<n> (<n> px)`, the nearest to a target, as `nearestSpace` picks it. */
+function spaceText(model: Model, target: number): string {
+  const steps = spaceValues(model).filter((v) => v > 0);
+  if (steps.length === 0) return '0';
+  const best = steps.reduce((a, b) => (Math.abs(b - target) < Math.abs(a - target) ? b : a));
+  return `space.${best} (${best} px)`;
+}
+
+/** A token of the `size` scale as `<path> (<n> px)`, or its fallback when the model has none. */
+function sizeText(model: Model, path: string, fallback: number): string {
+  const value = dimensionPx(model.tokens?.light.get(path)?.value);
+  return value === undefined ? `${fallback} px` : `${path} (${value} px)`;
+}
+
+/**
+ * The measures `shellCss` gives primitives and archetypes, from the same constants, for
+ * `HANDOFF.md` (HOF §3): paddings, gaps, heading type roles, the "More" disclosure, pane widths.
+ */
+export function shellMeasures(model: Model): Measure[] {
+  const same = (name: string, value: string): Measure => ({
+    name,
+    compact: value,
+    medium: value,
+    expanded: value,
+  });
+  const gap = spaceText(model, 16);
+  const gapSm = spaceText(model, 8);
+  const more = model.studio?.copy.more ?? 'More';
+  const rows: Measure[] = [
+    same('Page padding, and gap between the title and the slots', gap),
+    same('Gap between the nodes of a slot, a `Section`, a `Collection` and a group', gapSm),
+    same('Page title (`h1`)', 'type role `title`'),
+    same('`Section` heading (`h2`, then one level deeper per nesting)', 'type role `heading`'),
+    same('`Text` maximum width (`code`: none)', '65ch'),
+    same('`Grid` column minimum, when no `minColumn` is given', '240 px'),
+    same('`Collection` grid column minimum', sizeText(model, 'size.column.md', 240)),
+    same(
+      `"${more}" disclosure: summary height`,
+      `\`minTarget\` (${model.studio?.minTarget ?? 44} px)`,
+    ),
+  ];
+  const panes = (c: SizeClass) =>
+    Object.values(model.archetypes).some((a) => a.archetype.adapt[c]?.panes === 2)
+      ? `two panes, list 1fr and detail 2fr, gap ${gap}`
+      : 'one pane';
+  rows.push({
+    name: 'Panes of a `list-detail` archetype',
+    compact: panes('compact'),
+    medium: panes('medium'),
+    expanded: panes('expanded'),
+  });
+  rows.push(
+    same('Overlay: padding around its body', gap),
+    same('Modal width', `at most ${sizeText(model, 'size.column.lg', 480)}, centered`),
+    {
+      name: 'Drawer',
+      compact: 'full width, at the bottom',
+      medium: 'full width, at the bottom',
+      expanded: `${sizeText(model, 'size.column.md', 320)} wide, at the end, full height`,
+    },
+    same('Popover', 'top, at the end'),
+    same('Toast', 'bottom, centered'),
+    same('Tooltip', 'top, centered'),
+  );
+  const nav = (c: SizeClass) => model.layout?.adapt[c] ?? 'none';
+  rows.push({
+    name: 'Navigation form of the layout',
+    compact: nav('compact'),
+    medium: nav('medium'),
+    expanded: nav('expanded'),
+  });
+  return rows;
+}
+
 const TYPE_ROLES = ['display', 'title', 'heading', 'body', 'label', 'caption', 'code'];
 
 /** Studio's own stylesheet: the reset, the primitives, the archetypes and the layers. */

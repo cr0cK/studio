@@ -7,6 +7,9 @@ The design model: zod schemas for every file of `design/`, the token resolver, t
 - `loadModel(files)`: parses and validates every file; a file that fails is reported once, as a `schema` finding.
 - `renderIA(model)`: the text of `design/IA.md`.
 - `deriveFixtureSets(entity, typical)`, `renderFixtureFile(entity, sets)`: the derived fixture sets of FND §2.4.
+- `buildBundle({ model, fonts, feature, ... })`: the files of a feature's handoff bundle (HOF §2) as a map of bundle
+  paths to contents: the closure (`closureOf`), `flows.json` (`buildFlows`), the tokens for CSS, Dart and Swift
+  (`generateTokenFiles`), `HANDOFF.md` and the page intents. No file system: `studio export` writes it.
 - `initFiles(seed, product)`: the files `studio init` writes, from the seed catalog.
 
 `seed/` is the seed catalog (16 kit components, icons, 5 archetypes, patterns, layers, a layout, placeholder

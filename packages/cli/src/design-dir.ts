@@ -3,6 +3,7 @@ import {
   closeSync,
   fchmodSync,
   lstatSync,
+  mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -228,4 +229,57 @@ export function readHeadFiles(root: string): Record<string, string> {
     files[path] = TEXT.test(path) ? git(root, ['show', `HEAD:${prefix}${path}`]) : '';
   }
   return files;
+}
+
+/** The commit `rev` names, as a full hash, or undefined when it names none. */
+export function resolveCommit(root: string, rev: string): string | undefined {
+  try {
+    const out = execFileSync(
+      'git',
+      ['rev-parse', '--verify', '-q', '--end-of-options', `${rev}^{commit}`],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
+    ).trim();
+    return out === '' ? undefined : out;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The files of `design/` at a commit, written under `dest` (no git needed to read them after). */
+export function extractDesignAt(root: string, commit: string, dest: string): number {
+  const entries = execFileSync('git', ['ls-tree', '-r', '-z', commit, '--', 'design'], {
+    cwd: root,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    maxBuffer: 1 << 28,
+  })
+    .toString('utf8')
+    .split('\0')
+    .filter(Boolean);
+  const prefix = execFileSync('git', ['rev-parse', '--show-prefix'], {
+    cwd: root,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).replace(/\n$/, '');
+  let count = 0;
+  for (const entry of entries) {
+    const m = /^(\d+) (\w+) ([0-9a-f]+)\t([\s\S]*)$/.exec(entry);
+    // A file only: a link or a submodule of `design/` is not read.
+    if (m?.[2] !== 'blob' || m[1] === '120000') continue;
+    const name = m[4] as string;
+    const path = name.startsWith(prefix) ? name.slice(prefix.length) : name;
+    const content = execFileSync('git', ['cat-file', 'blob', m[3] as string], {
+      cwd: root,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer: 1 << 28,
+    });
+    const full = join(dest, path);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, content);
+    count++;
+  }
+  return count;
 }

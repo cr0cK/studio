@@ -23,10 +23,10 @@ React 19 + Vite, zod.
 
 | Path                    | Role                                                  |
 | ----------------------- | ----------------------------------------------------- |
-| `packages/core`         | Design model schemas (zod) and the composition linter |
+| `packages/core`         | Design model schemas (zod), linter, handoff bundle    |
 | `packages/critic`       | Render worker, Chromium, axe and the render checks    |
 | `packages/server`       | Studio server: dev server host, SSE, MCP, channel     |
-| `packages/cli`          | `studio init` / `studio up`                           |
+| `packages/cli`          | The `studio` commands: init, check, render, export... |
 | `packages/renderer-web` | Static web drawing of a page state                    |
 | `apps/web`              | The studio UI                                         |
 | `design/`               | (in a product repo, not here) the design model        |

@@ -16,6 +16,11 @@ export {
   renderFixtureFile,
   withoutDerivedSets,
 } from './fixtures.js';
+export { type Bundle, type BundleInput, buildBundle } from './handoff/bundle.js';
+export { type Closure, closureOf, pageClosure } from './handoff/closure.js';
+export { buildFlows, type FlowEdge, type Flows } from './handoff/flows.js';
+export type { MeasureRow } from './handoff/markdown.js';
+export { generateTokenFiles, type TokenOutputs, tokenMemberName } from './handoff/tokens-out.js';
 export { renderIA } from './ia.js';
 export { type ImpactTarget, impactOf, impactOfFiles } from './impact.js';
 export { initFiles } from './init.js';
@@ -32,6 +37,7 @@ export {
   stageAtLeast,
   walkNodes,
 } from './model.js';
+export { nodeName } from './names.js';
 export { own } from './own.js';
 export { SIZE_CLASSES, type SizeClass } from './schema/common.js';
 export type { DataRecord, Entity, Kit, Page, State, Studio } from './schema/files.js';

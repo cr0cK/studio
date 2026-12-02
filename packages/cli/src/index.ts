@@ -8,6 +8,7 @@ import {
   runRender,
   runUp,
 } from './commands.js';
+import { runExport } from './export.js';
 
 export type { Critic, Io } from './commands.js';
 export { EXIT, formatFinding } from './commands.js';
@@ -24,6 +25,8 @@ Commands:
   impact <target> [--json]     The pages that use a component, token, entity, archetype,
                                pattern, the layout, or a file of design/
   ia                           Rewrite design/IA.md from the model
+  export <feature> [--out <dir>] [--commit <sha>]
+                               Write the handoff bundle of a feature (default design/.export/<feature>/)
 `;
 
 /** Runs a studio command and returns its exit code. */
@@ -44,6 +47,8 @@ export async function main(argv: string[], io: Io): Promise<number> {
       return runUp(io);
     case 'ia':
       return runIa(args, io);
+    case 'export':
+      return runExport(args, io);
     default:
       (command === undefined || command === '--help' || command === 'help' ? io.stdout : io.stderr)(
         HELP,
