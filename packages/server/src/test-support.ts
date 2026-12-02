@@ -13,6 +13,9 @@ export function repo(): string {
   const dir = mkdtempSync(join(tmpdir(), 'studio-server-'));
   made.push(dir);
   execFileSync('git', ['init', '-q'], { cwd: dir });
+  // Studio's Git subprocesses also need an identity when they commit in these repositories.
+  git(dir, 'config', '--local', 'user.name', 'Studio Test');
+  git(dir, 'config', '--local', 'user.email', 'studio@example.invalid');
   mkdirSync(join(dir, 'design'));
   writeFileSync(join(dir, 'design', 'studio.json'), '{"product":"Acme"}\n');
   return dir;

@@ -69,6 +69,7 @@ export interface BridgeOptions {
   root: string;
   product: () => string;
   findings?: () => FindingsSnapshot;
+  onIterationChange?: (review: IterationRecord | undefined) => void;
 }
 
 export const decisions = ['accept', 'refuse', 'retry', 'abandon', 'commit', 'discard'] as const;
@@ -129,6 +130,7 @@ export class Bridge {
     this.iterations = new Iterations(options.root, store, {
       sessionEnded: () => this.ended,
       onChange: (event) => {
+        options.onIterationChange?.(this.reviewIteration());
         if (event) this.deliver(event);
         this.flushAnnotations();
         this.changed();
@@ -409,12 +411,7 @@ export class Bridge {
   }
 
   async decide(action: (typeof decisions)[number], body: Record<string, unknown>) {
-    if (
-      action === 'commit' ||
-      action === 'discard' ||
-      (action === 'retry' && this.iterations.current?.outcome !== 'refusing')
-    )
-      this.requireAgent();
+    if (action === 'retry' && this.iterations.current?.outcome !== 'refusing') this.requireAgent();
     if (action === 'commit' || action === 'discard') {
       fields(body, ['iteration']);
       // The dirty baseline has no open iteration and is presented with a null id.
@@ -443,9 +440,13 @@ export class Bridge {
     return value(await this.iterations[action](id, snapshot));
   }
 
-  reviewIteration(id: number): IterationRecord | undefined {
+  reviewIteration(id?: number): IterationRecord | undefined {
     const record = this.iterations.current;
-    if (record?.id === id && ['ready', 'accepting', 'refusing'].includes(record.outcome)) {
+    if (
+      record &&
+      (id === undefined || record.id === id) &&
+      ['ready', 'accepting', 'refusing'].includes(record.outcome)
+    ) {
       return record;
     }
   }

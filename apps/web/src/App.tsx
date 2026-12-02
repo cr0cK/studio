@@ -338,7 +338,7 @@ export function App() {
             </div>
           )}
           {snapshot?.dirtyDesign && (
-            <DirtyDesignCard dirty={snapshot.dirtyDesign} disabled={chatOff} />
+            <DirtyDesignCard dirty={snapshot.dirtyDesign} disabled={!connected} />
           )}
           {iteration && (
             <IterationCard

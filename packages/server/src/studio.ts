@@ -150,6 +150,7 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
   const commands = new Commands(o.root, o.entry, o.commandTimeoutMs);
   const tools = new AgentTools(o.root, commands);
   let bridge: Bridge;
+  let canvas: Canvas;
   const findings = new Findings(o.root, o.checkRunner ?? (() => tools.checkChanged()), () =>
     bridge.findingsChanged(),
   );
@@ -160,6 +161,7 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
       root: o.root,
       product: () => productOf(o.root),
       findings: () => findings.snapshot(),
+      onIterationChange: (review) => canvas?.iterationChanged(review),
       ...(o.pingDelayMs === undefined ? {} : { pingDelayMs: o.pingDelayMs }),
       ...(o.pingTimeoutMs === undefined ? {} : { pingTimeoutMs: o.pingTimeoutMs }),
     });
@@ -173,7 +175,7 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
       { cause },
     );
   }
-  const canvas = new Canvas(
+  canvas = new Canvas(
     o.root,
     (event) => bridge.designChanged(event),
     () => bridge.designWritten(),
@@ -241,7 +243,8 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
       if (stop.signal.aborted || (await lock.holds())) return;
       await delay(100, undefined, { signal: stop.signal }).catch(() => undefined);
       if (stop.signal.aborted || (await lock.holds()) || stop.signal.aborted) return;
-      await close();
+      // The timer has no caller to receive a rejection. Explicit close() still reports it.
+      await close().catch(() => undefined);
       o.onLockLost?.();
     })();
   }, o.lockCheckMs ?? 2000);

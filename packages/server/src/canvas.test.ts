@@ -12,7 +12,8 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import type { Finding } from '@studio/core';
-import { afterEach, expect, test } from 'vitest';
+import { KitWorker } from '@studio/critic';
+import { afterEach, expect, test, vi } from 'vitest';
 import type { DesignEvent } from './canvas.js';
 import type { FindingsSnapshot } from './findings.js';
 import type { StartOptions } from './studio.js';
@@ -608,3 +609,55 @@ test('iteration drawings carry the immutable before and after trees for the curr
   await studio.close();
   expect(readFileSync(file, 'utf8')).toContain('Space remaining');
 });
+
+test.each(['accept', 'refuse', 'abandon'])(
+  'closes both review workers after %s while the studio stays open',
+  async (action) => {
+    const root = committedDemo();
+    const { get, studio } = await open(root, { agent: true, mode: 'inbox' });
+    const plan = await postJson(studio.port, '/agent/plan', agent(studio), {
+      level: 'page',
+      targets: ['overview'],
+      reason: 'Update the overview',
+    });
+    expect(plan.status, plan.body).toBe(200);
+    const { iteration } = JSON.parse(plan.body);
+    const file = join(root, OVERVIEW);
+    writeFileSync(file, readFileSync(file, 'utf8').replace('Storage used', 'Space remaining'));
+    const done = await postJson(studio.port, '/agent/ready', agent(studio), {
+      iteration,
+      summary: 'Updated overview',
+    });
+    expect(done.status, done.body).toBe(200);
+    const { snapshot } = JSON.parse((await get('/api/state')).body).iteration;
+
+    const render = vi.spyOn(KitWorker.prototype, 'render');
+    const close = vi.spyOn(KitWorker.prototype, 'close');
+    try {
+      await Promise.all(
+        ['before', 'after'].map((side) =>
+          check(
+            get(`/draw/iteration/${iteration}/${side}/state%3AOVERVIEW?snapshot=${snapshot}`),
+            200,
+          ),
+        ),
+      );
+      const workers = [...new Set(render.mock.contexts)];
+      expect(workers).toHaveLength(2);
+      const closedWorkers = () => workers.filter((worker) => close.mock.contexts.includes(worker));
+      expect(closedWorkers()).toHaveLength(0);
+      if (action === 'abandon') studio.agentEnded();
+      const result = await postJson(studio.port, `/api/iteration/${action}`, owner(studio), {
+        iteration,
+        ...(action !== 'abandon' && { snapshot }),
+      });
+      expect(result.status, result.body).toBe(200);
+      expect(JSON.parse(result.body)).toEqual({ applied: true });
+      await expect.poll(() => closedWorkers().length).toBe(2);
+      expect((await get('/api/state')).status).toBe(200);
+    } finally {
+      render.mockRestore();
+      close.mockRestore();
+    }
+  },
+);

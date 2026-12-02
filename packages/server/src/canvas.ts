@@ -455,6 +455,13 @@ export class Canvas {
     );
   }
 
+  iterationChanged(record: IterationRecord | undefined): void {
+    const review = this.review;
+    if (review && (review.id !== record?.id || review.snapshot !== record.snapshot)) {
+      this.retireReview();
+    }
+  }
+
   private async reviewDesigns(record: IterationRecord) {
     if (this.closed) throw new Error('The studio is closing');
     let review = this.review;
@@ -476,7 +483,7 @@ export class Canvas {
     try {
       const designs = await review.designs;
       review.abort.signal.throwIfAborted();
-      return designs;
+      return { designs, review };
     } catch (error) {
       if (this.review === review) this.retireReview();
       throw error;
@@ -484,7 +491,9 @@ export class Canvas {
   }
 
   async reviewStates(record: IterationRecord) {
-    const { before, after } = await this.reviewDesigns(record);
+    const {
+      designs: { before, after },
+    } = await this.reviewDesigns(record);
     const changed = [
       ...changedKeys(before.files, after.files),
       ...changedKeys(before.fonts, after.fonts).map((path) => `design/fonts/${path}`),
@@ -513,7 +522,8 @@ export class Canvas {
 
   async reviewFont(record: IterationRecord, side: string, name: string) {
     if (side !== 'before' && side !== 'after') return;
-    return own((await this.reviewDesigns(record))[side].fonts, name);
+    const { designs } = await this.reviewDesigns(record);
+    return own(designs[side].fonts, name);
   }
 
   async drawReview(
@@ -523,7 +533,7 @@ export class Canvas {
     url: URL,
   ): Promise<Drawing> {
     try {
-      const designs = await this.reviewDesigns(record);
+      const { designs, review } = await this.reviewDesigns(record);
       const { model, fonts, snapshot, error } = designs[side];
       if (error) return { status: 409, html: `Could not draw: ${error}` };
       const colon = item.indexOf(':');
@@ -555,8 +565,7 @@ export class Canvas {
         return { status: 400, html: 'Unknown viewport or theme' };
       const design = designs[side];
       // The extracted files have been read into memory. The worker needs only those bytes.
-      if (this.closed || this.review?.snapshot !== record.snapshot || this.review.id !== record.id)
-        return { status: 409, html: 'The review changed' };
+      if (this.closed || this.review !== review) return { status: 409, html: 'The review changed' };
       design.worker ??= new KitWorker(design.files, fonts, 10_000);
       const { html } = await design.worker.render({
         ...job,

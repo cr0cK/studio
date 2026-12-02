@@ -60,6 +60,44 @@ test('accepts only design, preserves outside staging, and ignores duplicate and 
   ]);
 });
 
+test('processes activity, ready and owner decisions in the order they arrive', async () => {
+  const root = iterationRepo();
+  const { iterations } = open(root);
+  const id = value(await iterations.plan({ request: 'Change the design' }));
+  write(root, 'design/keep.txt', 'reviewed\n');
+
+  const results = await Promise.all([
+    iterations.activity(id, { worker: 'page', file: 'design/keep.txt', state: 'passed' }),
+    iterations.ready(id, 'Change the design'),
+    iterations.accept(id),
+    iterations.accept(id),
+    iterations.plan({ request: 'Next change' }),
+  ]);
+  expect(results).toEqual([
+    { ok: true, value: undefined },
+    { ok: true, value: undefined },
+    { ok: true, value: { applied: true } },
+    { ok: true, value: { applied: false } },
+    { ok: true, value: id + 1 },
+  ]);
+  expect(iterations.list()).toMatchObject([
+    { id, outcome: 'accepted', activity: [{ state: 'passed' }] },
+    { id: id + 1, outcome: 'planned' },
+  ]);
+});
+
+test('processes Abandon after activity when the session has ended', async () => {
+  const root = iterationRepo();
+  const { iterations } = open(root, { sessionEnded: () => true });
+  const id = value(await iterations.plan({ request: 'Change the design' }));
+  write(root, 'design/keep.txt', 'draft\n');
+
+  const [activity, abandon] = await Promise.all([iterations.activity(id), iterations.abandon(id)]);
+  value(activity);
+  expect(value(abandon)).toEqual({ applied: true });
+  expect(readFileSync(join(root, 'design/keep.txt'), 'utf8')).toBe('baseline\n');
+});
+
 test('refuses new, changed, and deleted files and leaves ignored files alone', async () => {
   const root = iterationRepo();
   const { iterations } = open(root);

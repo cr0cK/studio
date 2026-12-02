@@ -27,8 +27,6 @@ afterEach(cleanup);
 
 async function fixture() {
   const root = iterationRepo();
-  git(root, 'config', 'user.name', 'Studio Test');
-  git(root, 'config', 'user.email', 'studio@example.invalid');
   return { root, studio: await start(root, { mode: 'inbox' }) };
 }
 
@@ -235,6 +233,20 @@ test('plan reports dirty and busy, and baseline Commit and Discard use the dirty
   expect(busy.status).toBe(409);
   expect(JSON.parse(busy.body).error.code).toBe('busy');
   expect((await worker('hello')).iteration).toMatchObject({ id: 1, outcome: 'planned' });
+});
+
+test('the owner can Commit and Discard dirty design after the art director session ends', async () => {
+  const { root, studio } = await fixture();
+  const { page, state } = api(studio);
+  studio.agentEnded();
+  expect((await state()).agent.state).toBe('ended');
+
+  const file = join(root, 'design/keep.txt');
+  writeFileSync(file, 'new baseline\n');
+  expect(await page('iteration/commit', { iteration: null })).toMatchObject({ applied: true });
+  writeFileSync(file, 'draft\n');
+  expect(await page('iteration/discard', { iteration: null })).toEqual({ applied: true });
+  expect(readFileSync(file, 'utf8')).toBe('new baseline\n');
 });
 
 test('IA Accept commits and Direction Choose and Refuse retain the work and deliver answers', async () => {

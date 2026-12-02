@@ -13,8 +13,8 @@ import {
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, test } from 'vitest';
-import { StudioStartError } from './studio.js';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { StudioStartError, startStudio } from './studio.js';
 import { agent, cleanup, http, owner, ports, postJson, repo, start } from './test-support.js';
 
 afterEach(cleanup);
@@ -511,5 +511,36 @@ describe('start (LIV §1)', () => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(lost).toBe(true);
     expect((await http(studio.port, { path: '/' }).catch(() => ({ status: 0 }))).status).toBe(0);
+  });
+
+  test('notifies the owner of lock loss even if a service fails to close', async () => {
+    const root = repo();
+    const onLockLost = vi.fn();
+    // Close explicitly below since cleanup would rethrow the injected failure.
+    const studio = await startStudio({
+      root,
+      mode: 'inbox',
+      agent: false,
+      entry: '/nowhere/studio/bin.js',
+      ports: ports(),
+      lockCheckMs: 20,
+      onLockLost,
+    });
+    const failure = new Error('injected close failure');
+    const closeBridge = studio.bridge.close.bind(studio.bridge);
+    const close = vi.spyOn(studio.bridge, 'close').mockImplementation(async () => {
+      await closeBridge();
+      throw failure;
+    });
+    try {
+      const lock = join(root, 'design', '.studio', 'lock');
+      rmSync(lock);
+      writeFileSync(lock, '999999\n');
+      await expect.poll(() => onLockLost.mock.calls.length).toBe(1);
+      expect((await http(studio.port, {}).catch(() => ({ status: 0 }))).status).toBe(0);
+    } finally {
+      await expect(studio.close()).rejects.toBe(failure);
+      close.mockRestore();
+    }
   });
 });

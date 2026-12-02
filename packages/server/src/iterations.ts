@@ -189,7 +189,6 @@ export class Iterations {
   private readonly events: PendingEvent[] = [];
   private readonly controller = new AbortController();
   private task: Promise<unknown> | undefined;
-  private checkingDesign = false;
   private pendingRecord: IterationRecord | undefined;
   private currentRecord: IterationRecord | null = null;
   private problem: IterationError | undefined;
@@ -378,29 +377,19 @@ export class Iterations {
     return sent;
   }
 
-  private run<T>(
-    action: () => Promise<IterationResult<T>>,
-    whenBusy: IterationResult<T>,
-    checkingDesign = false,
-  ): Promise<IterationResult<T>> {
+  private run<T>(action: () => Promise<IterationResult<T>>): Promise<IterationResult<T>> {
     if (this.closed) return Promise.resolve(fail('closed', 'iterations are closed'));
-    if (this.task) {
-      if (this.checkingDesign) {
-        return this.task.then(() => this.run(action, whenBusy, checkingDesign));
-      }
-      return Promise.resolve(whenBusy);
-    }
-    const task = Promise.resolve().then(async () => {
+    const execute = async () => {
       if (this.closed) return fail('closed', 'iterations are closed');
       const flushed = this.flush();
       if (!flushed.ok) return flushed;
       return action();
-    });
+    };
+    // Let each action check the state left by the preceding one, even if it failed.
+    const task = (this.task ?? Promise.resolve()).then(execute, execute);
     this.task = task;
-    this.checkingDesign = checkingDesign;
     return task.finally(() => {
-      this.task = undefined;
-      this.checkingDesign = false;
+      if (this.task === task) this.task = undefined;
     });
   }
 
@@ -418,7 +407,7 @@ export class Iterations {
 
   /** Recheck a prior operation when the startup recovery itself was blocked. */
   resume(): Promise<IterationResult<void>> {
-    return this.run(async () => this.recover(), busy());
+    return this.run(() => this.recover());
   }
 
   private async recoverAccept(
@@ -480,7 +469,7 @@ export class Iterations {
       this.indexWarning = undefined;
       const saved = this.save(record);
       return saved.ok ? { ok: true, value: record.id } : saved;
-    }, busy());
+    });
   }
 
   private agentIteration(id: number): IterationResult<IterationRecord> {
@@ -493,7 +482,6 @@ export class Iterations {
   }
 
   async activity(id: number, entry?: Omit<WorkerActivity, 'at'>): Promise<IterationResult<void>> {
-    while (this.task) await this.task;
     return this.run(async () => {
       const iteration = this.agentIteration(id);
       if (!iteration.ok) return iteration;
@@ -505,31 +493,23 @@ export class Iterations {
         return this.save({ ...record, outcome: 'working', activity });
       }
       return record.outcome === 'planned' ? this.save({ ...record, outcome: 'working' }) : success;
-    }, busy());
+    });
   }
 
   /** Called by the design watcher, including changes that do not require a redraw. */
   async designChanged(): Promise<IterationResult<void>> {
-    // The watcher may see a change during snapshot creation. Check again after that operation.
-    while (this.task) await this.task;
-    if (!this.currentRecord || !['planned', 'ready'].includes(this.currentRecord.outcome))
+    return this.run(async () => {
+      const record = this.currentRecord;
+      if (record?.outcome === 'planned') {
+        const dirty = await designDirty(this.root, this.controller);
+        if (!dirty.ok) return this.recordError(dirty.error);
+        if (dirty.value) return this.save({ ...record, outcome: 'working' });
+      } else if (record?.outcome === 'ready') {
+        const checked = await this.review(record);
+        if (!checked.ok) return this.invalidate(record, checked.error);
+      }
       return success;
-    return this.run(
-      async () => {
-        const record = this.currentRecord;
-        if (record?.outcome === 'planned') {
-          const dirty = await designDirty(this.root, this.controller);
-          if (!dirty.ok) return this.recordError(dirty.error);
-          if (dirty.value) return this.save({ ...record, outcome: 'working' });
-        } else if (record?.outcome === 'ready') {
-          const checked = await this.review(record);
-          if (!checked.ok) return this.invalidate(record, checked.error);
-        }
-        return success;
-      },
-      success,
-      true,
-    );
+    });
   }
 
   /** Checkpoint creation uses the same transition and snapshot as ready. */
@@ -550,7 +530,7 @@ export class Iterations {
         summary,
         snapshot: tree.value.snapshot,
       });
-    }, busy());
+    });
   }
 
   failed(id: number, message: string): Promise<IterationResult<void>> {
@@ -558,7 +538,7 @@ export class Iterations {
       const found = this.agentIteration(id);
       if (!found.ok) return found;
       return this.save({ ...found.value, outcome: 'failed', summary: message });
-    }, busy());
+    });
   }
 
   reviseCheckpoint(
@@ -586,7 +566,7 @@ export class Iterations {
       if (!saved.ok) return saved;
       const sent = this.flush();
       return sent.ok ? applied : sent;
-    }, ignored);
+    });
   }
 
   private async currentBaseline(record: IterationRecord): Promise<IterationResult<GitHead>> {
@@ -691,7 +671,7 @@ export class Iterations {
       });
       if (!saved.ok) return saved;
       return index.ok ? applied : index;
-    }, ignored);
+    });
   }
 
   private async resetIndex(head: GitHead): Promise<void> {
@@ -733,7 +713,7 @@ export class Iterations {
       if (!restored.ok) return restored;
       const finished = this.finish(working, 'refused');
       return finished.ok ? applied : finished;
-    }, ignored);
+    });
   }
 
   retry(id: number, comment = ''): Promise<IterationResult<Decision>> {
@@ -757,7 +737,7 @@ export class Iterations {
       if (!saved.ok) return saved;
       const sent = this.flush();
       return sent.ok ? applied : sent;
-    }, ignored);
+    });
   }
 
   abandon(id: number): Promise<IterationResult<Decision>> {
@@ -779,7 +759,7 @@ export class Iterations {
       }
       const finished = this.finish(record, 'abandoned');
       return finished.ok ? applied : finished;
-    }, ignored);
+    });
   }
 
   commitBaseline(): Promise<IterationResult<{ commit?: string }>> {
@@ -804,7 +784,7 @@ export class Iterations {
         head: committed.value.commit ?? head.value.head,
       });
       return committed;
-    }, busy());
+    });
   }
 
   discard(): Promise<IterationResult<void>> {
@@ -816,7 +796,7 @@ export class Iterations {
       const restored = await refuseDesign(this.root, head.value.head, head.value, this.controller);
       this.changed();
       return restored;
-    }, busy());
+    });
   }
 
   /** Stop new actions and wait for Git to close before its temporary index can be removed. */

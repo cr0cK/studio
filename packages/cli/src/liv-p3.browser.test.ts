@@ -371,6 +371,31 @@ test('dirty design blocks plans until the owner commits or confirms discard, and
   });
 });
 
+test('the owner can Commit and Discard after the art director exits', async () => {
+  const root = committedDemo();
+  renameSection(root, 'Saved baseline');
+  const { url, end } = await start(root);
+  await withPage(async (page) => {
+    await page.goto(url);
+    await chooseOverview(page);
+    const dirty = page.getByRole('region', { name: 'Uncommitted design files' });
+    await dirty.getByText(OVERVIEW, { exact: true }).waitFor();
+    end();
+    await page.getByText('The art director session ended. Run studio up again.').waitFor();
+    const commit = dirty.getByRole('button', { name: 'Commit', exact: true });
+    expect(await commit.isEnabled()).toBe(true);
+    await commit.click();
+    await dirty.waitFor({ state: 'hidden' });
+
+    edit(overviewFile(root), 'Saved baseline', 'Draft baseline');
+    await inFrame(page, 'Draft baseline').waitFor();
+    await dirty.getByRole('button', { name: 'Discard', exact: true }).click();
+    await dirty.getByRole('button', { name: 'Confirm discard', exact: true }).click();
+    await dirty.waitFor({ state: 'hidden' });
+    await inFrame(page, 'Saved baseline').waitFor();
+  });
+});
+
 test('plan, worker activity and Before/After lead to a design-only Accept that releases a queued pin', async () => {
   const root = committedDemo();
   const { url, agent } = await start(root);
