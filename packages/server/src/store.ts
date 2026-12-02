@@ -34,6 +34,8 @@ function readLines<T>(file: string): T[] {
   } catch {
     return [];
   }
+  // A record cut short by a crash is ended, so the next one starts on its own line.
+  if (text !== '' && !text.endsWith('\n')) appendFileSync(file, '\n');
   const out: T[] = [];
   for (const line of text.split('\n')) {
     if (line === '') continue;

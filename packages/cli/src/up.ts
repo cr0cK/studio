@@ -66,16 +66,20 @@ async function defaultOpen(url: string): Promise<boolean> {
   return new Promise((resolve) => {
     const child = spawn(command, [url], { stdio: 'ignore', detached: true });
     child.once('error', () => resolve(false));
-    child.once('spawn', () => {
-      child.unref();
-      resolve(true);
-    });
+    child.unref();
+    child.once('exit', (code) => resolve(code === 0));
+    setTimeout(() => resolve(true), 5000).unref(); // a launcher that stays up has opened it
   });
 }
 
 /** Why the art director cannot be started, or undefined (LIV §1, FND §8). */
 async function preflight(seams: UpSeams): Promise<string | undefined> {
-  const listed = await (seams.pluginList ?? defaultPluginList)();
+  let listed: string | undefined;
+  try {
+    listed = await (seams.pluginList ?? defaultPluginList)();
+  } catch (error) {
+    return `claude plugin list failed (${(error as Error).message.split('\n')[0]}): install the studio plugin as plugin/README.md says, or run studio up --no-agent`;
+  }
   if (listed === undefined) {
     return 'claude is not on the PATH: install Claude Code (https://code.claude.com/docs), or run studio up --no-agent';
   }
@@ -168,12 +172,6 @@ export async function runUp(args: string[], io: Io): Promise<number> {
     if (error instanceof StudioStartError) return cannotRun(io, error.message);
     throw error;
   }
-  io.stdout(`studio is at ${studio.url}\n`);
-  seams.ready?.(studio);
-  if (open && !(await (seams.open ?? defaultOpen)(studio.url))) {
-    io.stderr('studio: warning: could not open the browser; open the URL above\n');
-  }
-
   let agent: { done: Promise<number>; stop: () => void } | undefined;
   let agentRunning = false;
   // Ctrl-C belongs to the art director while its session runs; the studio then stops on SIGTERM only.
@@ -192,6 +190,12 @@ export async function runUp(args: string[], io: Io): Promise<number> {
   process.on('SIGTERM', onSigterm);
   seams.stop?.addEventListener('abort', onAbort);
   if (seams.stop?.aborted) onAbort();
+
+  io.stdout(`studio is at ${studio.url}\n`);
+  seams.ready?.(studio);
+  if (open && !(await (seams.open ?? defaultOpen)(studio.url))) {
+    io.stderr('studio: warning: could not open the browser; open the URL above\n');
+  }
 
   try {
     if (!noAgent) {

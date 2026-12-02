@@ -177,11 +177,11 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
       }
     }
     if (!server) throw new StudioStartError(`no free port in ${range.first}-${range.last}`);
-    writeSession(studioDir, { port, token, pid });
-    // Another studio may have taken the lock while this one started.
+    // Another studio may have taken the lock while this one started: it must not meet its session.json.
     if (!(await lock.holds())) {
       throw new StudioStartError('another studio holds the lock; run studio up again');
     }
+    writeSession(studioDir, { port, token, pid });
   } catch (error) {
     await close();
     throw error;

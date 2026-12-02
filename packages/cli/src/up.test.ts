@@ -119,6 +119,16 @@ describe('studio up: preflight (LIV §1, FND §8)', () => {
     }
   });
 
+  test('a claude that fails to list its plugins is exit 2, not a crash', async () => {
+    const run = up(project(), [], {
+      pluginList: async () => {
+        throw new Error('claude exploded');
+      },
+    });
+    expect(await run.code).toBe(2);
+    expect(run.err()).toContain('claude plugin list failed');
+  });
+
   test('--no-agent does not look for claude', async () => {
     const run = up(project(), ['--no-agent'], {
       pluginList: async () => {

@@ -53,8 +53,10 @@ export function Chat({ items, disabled }: { items: ChatItem[]; disabled: boolean
     e.preventDefault();
     const message = text.trim();
     if (message === '') return;
-    setText('');
-    void post('/api/chat', { text: message });
+    // The draft stays when the studio refuses the message.
+    void post('/api/chat', { text: message }).then((ok) => {
+      if (ok) setText((now) => (now === text ? '' : now));
+    });
   };
   return (
     <section className="chat" aria-label="Chat">

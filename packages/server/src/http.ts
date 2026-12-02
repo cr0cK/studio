@@ -123,7 +123,9 @@ function serveStatic(res: ServerResponse, webDir: string | undefined, pathname: 
       'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
       'content-length': size,
     });
-    createReadStream(file).pipe(res);
+    const stream = createReadStream(file);
+    stream.on('error', () => res.destroy());
+    stream.pipe(res);
   } catch {
     send(res, 503, 'The studio page is not built: run pnpm build.\n');
   }
@@ -181,7 +183,13 @@ export function createHandler(o: HttpOptions) {
             else send(res, 204, '');
           },
         },
-        '/agent/hello': { method: 'POST', run: async () => json(res, 200, bridge.hello()) },
+        '/agent/hello': {
+          method: 'POST',
+          run: async () => {
+            await readJson(req);
+            json(res, 200, bridge.hello());
+          },
+        },
         '/agent/ack': {
           method: 'POST',
           run: async () => json(res, 200, bridge.ack((await readJson(req)).id)),
@@ -260,7 +268,8 @@ export function createHandler(o: HttpOptions) {
       }
       if (
         method === 'POST' &&
-        !(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')
+        (req.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() !==
+          'application/json'
       ) {
         return json(res, 415, {
           error: { code: 'content-type', message: 'send application/json' },

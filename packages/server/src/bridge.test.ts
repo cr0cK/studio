@@ -133,6 +133,11 @@ describe('the bridge (LIV §4)', () => {
       options: [1],
     });
     expect(JSON.parse(ask.body).error.code).toBe('invalid-argument');
+    const blank = await postJson(studio.port, '/agent/ask', agent(studio), {
+      question: 'q',
+      options: [' '],
+    });
+    expect(JSON.parse(blank.body).error.code).toBe('invalid-argument');
   });
 
   test('the first answer counts; the answer is an event naming the question', async () => {
@@ -292,5 +297,41 @@ describe('the bridge (LIV §4)', () => {
     const detached = await state(studio.port, owner(studio));
     expect(detached.branch).toBeNull();
     expect(detached.warnings.join(' ')).toContain('detached');
+  });
+
+  test('an acknowledgement of a late ping removes the banner, whichever ping it was', async () => {
+    const studio = await start(repo(), { pingTimeoutMs: 60 });
+    const stream = await sse(studio.port, '/agent/stream', agent(studio));
+    await postJson(studio.port, '/agent/hello', agent(studio), {});
+    const first = await stream.wait((m) => m.event === 'event');
+    const firstId = (first.data as { id: number }).id;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect((await state(studio.port, owner(studio))).delivery).toBe('failing');
+    await postJson(studio.port, '/agent/hello', agent(studio), {});
+    await stream.wait((m) => m.event === 'event' && (m.data as { id: number }).id !== firstId);
+    await postJson(studio.port, '/agent/ack', agent(studio), { id: firstId });
+    expect((await state(studio.port, owner(studio))).delivery).toBe('ok');
+    stream.close();
+  });
+
+  test('a record cut short by a crash does not swallow the next event nor reuse an id', async () => {
+    const root = repo();
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    const dir = join(root, 'design', '.studio');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'events.jsonl'),
+      `${JSON.stringify({ id: 1, kind: 'message', at: 'x', payload: { text: 'one' } })}\n{"id":2,"kind":"mess`,
+    );
+    const first = await start(root);
+    await postJson(first.port, '/api/chat', owner(first), { text: 'two' });
+    await first.close();
+    const second = await start(root);
+    await postJson(second.port, '/api/chat', owner(second), { text: 'three' });
+    expect(second.bridge.store.events.map((e) => [e.id, e.payload.text])).toEqual([
+      [1, 'one'],
+      [2, 'two'],
+      [3, 'three'],
+    ]);
   });
 });

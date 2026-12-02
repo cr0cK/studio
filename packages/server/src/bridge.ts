@@ -97,9 +97,9 @@ export class Bridge {
   ack(id: unknown): Record<string, never> {
     if (!Number.isInteger(id)) throw new ApiError('invalid-argument', 'id must be an integer');
     if (!this.store.ack(id as number)) throw new ApiError('unknown-event', `no event ${id}`);
-    const ping = this.ping;
-    if (ping !== undefined && ping.id === id) {
-      clearTimeout(ping.timer);
+    // An acknowledgement of any ping, even a late one, shows the art director receives events.
+    if (this.store.events.find((e) => e.id === id)?.kind === 'ping') {
+      if (this.ping) clearTimeout(this.ping.timer);
       this.ping = undefined;
       this.delivery = 'ok';
       this.changed();
@@ -119,7 +119,7 @@ export class Bridge {
     if (
       !Array.isArray(options) ||
       options.length > 12 ||
-      options.some((o) => typeof o !== 'string' || o === '' || o.length > 200)
+      options.some((o) => typeof o !== 'string' || o.trim() === '' || o.length > 200)
     ) {
       throw new ApiError('invalid-argument', 'options must be at most 12 short non-empty strings');
     }
@@ -149,8 +149,10 @@ export class Bridge {
   chat(body: { text?: unknown }): { id: number } {
     this.requireAgent();
     const message = text(body.text, 'text');
-    const event = this.store.addEvent('message', { text: message });
+    // The chat first: a failure between the two leaves a message the owner sees and can send again,
+    // never a request the art director gets that the page does not show.
     this.store.addChat({ from: 'owner', kind: 'message', text: message });
+    const event = this.store.addEvent('message', { text: message });
     this.deliver(event);
     this.changed();
     return { id: event.id };
@@ -161,8 +163,11 @@ export class Bridge {
     const answer = text(body.answer, 'answer');
     const ask = this.store.chat.find((c) => c.n === body.ask && c.kind === 'ask');
     if (!ask) throw new ApiError('unknown-question', `no question ${String(body.ask)}`, 404);
-    if (!this.store.answer(ask.n, answer)) return { accepted: false };
-    this.deliver(this.store.addEvent('answer', { ask: ask.n, question: ask.text, answer }));
+    if (ask.answer) return { accepted: false };
+    // The event first: an answer that is marked but never sent could not be given again.
+    const event = this.store.addEvent('answer', { ask: ask.n, question: ask.text, answer });
+    this.store.answer(ask.n, answer);
+    this.deliver(event);
     this.changed();
     return { accepted: true };
   }

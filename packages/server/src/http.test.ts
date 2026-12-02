@@ -133,6 +133,27 @@ describe('safety (LIV §2)', () => {
       body: 'text=hello',
     });
     expect(form.status).toBe(415);
+    const jsonp = await http(studio.port, {
+      method: 'POST',
+      path: '/api/chat',
+      headers: { ...owner(studio), 'content-type': 'application/jsonp' },
+      body: '{"text":"hello"}',
+    });
+    expect(jsonp.status).toBe(415);
+    const withCharset = await http(studio.port, {
+      method: 'POST',
+      path: '/agent/hello',
+      headers: { ...agent(studio), 'content-type': 'Application/JSON; charset=utf-8' },
+      body: '{}',
+    });
+    expect(withCharset.status).toBe(200);
+    const badHello = await http(studio.port, {
+      method: 'POST',
+      path: '/agent/hello',
+      headers: agent(studio),
+      body: 'nope',
+    });
+    expect(badHello.status).toBe(400);
     const notJson = await http(studio.port, {
       method: 'POST',
       path: '/api/chat',
@@ -142,7 +163,7 @@ describe('safety (LIV §2)', () => {
     expect(notJson.status).toBe(400);
     const agentGet = await http(studio.port, { path: '/agent/ack?id=1', headers: agent(studio) });
     expect(agentGet.status).toBe(405);
-    expect(studio.bridge.store.events).toHaveLength(0);
+    expect(studio.bridge.store.events.filter((e) => e.kind === 'message')).toHaveLength(0);
   });
 
   test('a body over the limit is refused', async () => {
