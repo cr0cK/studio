@@ -29,6 +29,7 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   exits 2 with the running studio's URL. Otherwise the lock is stale: it renames it to
   `lock.stale-<own pid>`, deletes that file when it still names the stale pid (and renames it
   back and exits 2 otherwise), then creates the lock exclusively again; losing that race exits 2.
+  Once the server listens, it reads the lock again and exits 2 when it no longer holds its pid.
   It removes the lock when it stops.
 - It starts the studio server on `127.0.0.1` only, on port 4600, or the next free port up to
   4619; with none free it exits 2 with "no free port in 4600-4619". This replaces the
@@ -150,7 +151,8 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
 | `revision` | `{ head, dirty }`: the `HEAD` commit, and whether `design/` had changes |
 | `comment` | The owner's text |
 
-- After a redraw a pin reattaches to the element with the same node, record and fixture; when there is
+- After a redraw a pin reattaches to the element with the same node, record and fixture, in the
+  frame of its width (in `All`, the frame of its width's size class); when there is
   none, the pin is listed in `Chat` as "Orphaned", with its comment.
 - An annotation sent while no iteration is open is delivered at once. One sent while an
   iteration is open (`ready` included) is queued: its pin says "Queued" until the iteration is
@@ -174,12 +176,15 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   `Direction`) with its artifacts: `IA.md` rendered, or one link per direction that draws the
   sample page in the canvas with that direction's tokens, kept in FND's
   `design/.render/direction-<n>/`.
-  - `IA` has `Accept`, which accepts the iteration as `Accept` does (§3.5), and `Refuse`.
-  - `Direction` has one `Choose` per direction and `Refuse`. `Choose` sends the choice and puts
+  - `IA` has `Accept`, which accepts the iteration as `Accept` does (§3.5), with the message
+    `design: IA`, and `Refuse`.
+  - `Direction` has one `Choose` per direction and `Refuse`, and no `Accept`. `Choose` sends the
+    choice and puts
     the iteration back to `working`; the art director has a tokens worker write it back, then
     ends the iteration with `ready`, and the owner accepts it as any other.
-  - `Refuse` opens a comment field, sends the refusal with it, and puts the iteration back to
-    `working`; the art director revises and calls `checkpoint` again.
+  - A checkpoint's `Refuse` opens a comment field, sends the refusal with it, and puts the
+    iteration back to `working` without restoring anything; the art director revises and calls
+    `checkpoint` again.
 
 ### 3.5 Iterations
 
@@ -195,7 +200,7 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
 | `accepting` | `accepted`, or `ready` on a git failure | the server |
 | `refusing` | `refused` | the server |
 | `failed` | `working` | the owner's `Retry`, whose comment is delivered as a request on the same iteration |
-| `planned`, `working`, `ready`, `failed` | `abandoned` | the owner's `Abandon`: in `failed`, and in any of these once the art director session has ended or `design/` in `HEAD` moved; it refuses the iteration's changes as `Refuse` does, except when `design/` in `HEAD` moved, where it touches nothing |
+| `planned`, `working`, `ready`, `failed` | `abandoned` | the owner's `Abandon`: in `failed`, and in any of these once the art director session has ended, or the branch or `design/` in `HEAD` moved; it refuses the iteration's changes as `Refuse` does, except when the branch or `design/` in `HEAD` moved, where it touches nothing |
 
 - `plan` fails with `busy` while an iteration is open, and with `dirty` when `design/` has
   uncommitted changes. The page then shows those changes with two owner actions: `Commit`
@@ -210,12 +215,17 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   index read from `HEAD`, `git add -A -- design/`, then the `design` entry of `git write-tree`),
   ignored files excluded.
 - `ready` shows a `Before / After` switch on the canvas for each state it touched, and two
-  actions: `Accept` (primary) and `Refuse`.
+  actions: `Accept` (primary) and `Refuse`. Each drawing carries the snapshot it was drawn from;
+  the actions are enabled once the canvas shows the reviewed snapshot.
   - `Accept`: the server builds the commit in a temporary index (`HEAD`, then `git add -A --
     design/`), checks that its `design` tree is the reviewed snapshot, writes it with `git
-    commit-tree` and the message `design: <summary>` (one line, at most 72 characters), moves the
-    branch with `git update-ref HEAD <new> <old>`, which fails if `HEAD` moved, then runs `git
-    reset -q -- design/` so the index matches. No hook runs. Files staged outside `design/` stay
+    commit-tree` and the message `design: <summary>` (one line, at most 72 characters), and moves
+    the recorded branch with `git update-ref refs/heads/<branch> <new> <old>` (`--no-deref HEAD`
+    when detached), which fails if it moved. On an unborn branch the temporary index starts
+    empty, the commit has no parent, and `<old>` is empty, so the branch must still have no tip.
+    The iteration is `accepted` once the ref moved; the server then runs `git reset -q --
+    design/` so the index matches, and a failure of that step is shown as a warning with the
+    command to run. No hook runs. Files staged outside `design/` stay
     staged and out of the commit. With nothing to commit, the iteration is `accepted` without a
     commit.
   - `Refuse`: the server restores `design/` to the baseline (`git restore --source=<baseline>
@@ -228,11 +238,11 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
     are fine), and that `design/` still matches the reviewed snapshot. Otherwise it acts on
     nothing, the page says "design/ changed since review" with `Accept` and `Refuse` disabled,
     and the art director gets it as an event and calls `ready` again once its work is checked.
-    When `design/` in `HEAD` moved, only `Abandon` remains.
+    When the branch or `design/` in `HEAD` moved, only `Abandon` remains.
   - When git fails on `Accept`, the iteration goes back to `ready`, with the git error shown.
     When it fails on `Refuse`, the iteration stays `refusing` with the error and a `Retry`
-    action, which runs both steps again without the review checks; the outcome is recorded once
-    both are done.
+    action, which checks the branch and `design/` in `HEAD` again (not the snapshot), then runs
+    both steps again; the outcome is recorded once both are done.
   - The art director gets the result as an event.
 - `failed` shows the findings left, the art director's message, a comment field, and the
   actions `Retry` and `Abandon`.
@@ -252,8 +262,8 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
   as a subprocess after each change once the canvas is redrawn. With no change since `HEAD` it
   says "No change to check". One check runs at a time; changes during a run coalesce into one
   next run. Each result names the snapshot (§3.5) it checked; when the model has changed since,
-  the list is marked "Outdated" until the next result. The server takes the snapshot before and
-  after each run; a result whose two snapshots differ is shown "Outdated" at once.
+  the list is marked "Outdated" until the next result. A result during whose run the watcher saw a
+  change under `design/`, or `HEAD` moved, is shown "Outdated" at once.
 - A finding shows its location after its message: the width or viewport, the theme, and the
   stress set when it has one (`360 · Light · long`).
 - A finding with a page and a state opens a diagnostic drawing: unframed, at the finding's width
