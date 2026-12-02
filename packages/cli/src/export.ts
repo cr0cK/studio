@@ -222,7 +222,10 @@ async function exportFrom(input: {
     io.stderr(`studio: ${feature} does not check; nothing was exported\n`);
     return EXIT.errors;
   }
-  report(io, checked.findings);
+  if (checked.findings.length > 0) {
+    const n = checked.findings.length;
+    io.stdout(`${n} warning${n === 1 ? '' : 's'} (studio check ${pageIds.join(' ')} lists them)\n`);
+  }
 
   const built = buildBundle({
     model: checked.model,

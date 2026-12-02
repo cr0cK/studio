@@ -122,6 +122,21 @@ describe('studio export', () => {
     expect(readdirSync(join(dest, '..'))).toEqual(['notes']);
   });
 
+  test('warnings of the check are counted, not listed', async () => {
+    const dir = project();
+    const critic: Critic = {
+      ...NO_BROWSER,
+      runRenderChecks: async () => [
+        { check: 'axe', severity: 'warning', file: 'design/layout/app.json', message: 'x' },
+        { check: 'axe', severity: 'warning', file: 'design/layout/app.json', message: 'y' },
+      ],
+    };
+    const { code, out } = await run(dir, ['export', 'notes', '--out', 'out'], { critic });
+    expect(code).toBe(0);
+    expect(out).toContain('2 warnings (studio check note-edit notes-list lists them)');
+    expect(out).not.toContain('axe');
+  });
+
   test('adds /.export/ to design/.gitignore when it is missing', async () => {
     const dir = project();
     writeFileSync(join(dir, 'design', '.gitignore'), '/.render/');
@@ -192,6 +207,30 @@ describe('studio export', () => {
     expect(tree(join(dir, 'design'))).toEqual(before);
     // The temporary directory is gone.
     expect(readdirSync(tmpdir()).filter((n) => n.startsWith('studio-export-'))).toEqual(temps);
+  });
+
+  test('--commit removes its temporary directory on SIGINT', () => {
+    const dir = project();
+    const temps = readdirSync(tmpdir()).filter((n) => n.startsWith('studio-export-'));
+    const script = `
+      import { main } from ${JSON.stringify(DIST)};
+      await main(['export', 'notes', '--commit', 'HEAD', '--out', 'out'], {
+        cwd: ${JSON.stringify(dir)},
+        critic: {
+          runRenderChecks: async () => { process.kill(process.pid, 'SIGINT'); await new Promise((r) => setTimeout(r, 20000)); return []; },
+          renderPictures: async () => ({ written: [], findings: [] }),
+        },
+        stdout: () => {},
+        stderr: () => {},
+      });
+    `;
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    expect(child.status).toBe(130);
+    expect(readdirSync(tmpdir()).filter((n) => n.startsWith('studio-export-'))).toEqual(temps);
+    expect(existsSync(join(dir, 'out'))).toBe(false);
   });
 
   test('--commit with an unknown commit exits 2, and writes nothing', async () => {
@@ -496,6 +535,29 @@ describe('the atomic publication', () => {
     expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
     expect(readFileSync(join(dir, 'out', 'pages', 'notes-list.md'), 'utf8')).toContain('# Second');
     expect(leftovers(dir)).toEqual([]);
+  });
+
+  test('among several leftovers, the newest <dir>.old-<pid> comes back', async () => {
+    const dir = project();
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+    const bundle = tree(join(dir, 'out'));
+    renameSync(join(dir, 'out'), join(dir, 'out.old-999990'));
+    cpSync(join(dir, 'out.old-999990'), join(dir, 'out.old-999991'), { recursive: true });
+    writeFileSync(join(dir, 'out.old-999991', 'marker'), 'newest');
+    // the marker is a file the export would not write: it tells which one came back
+    utimesSync(join(dir, 'out.old-999990'), new Date(1_000_000), new Date(1_000_000));
+    utimesSync(join(dir, 'out.old-999991'), new Date(2_000_000), new Date(2_000_000));
+    const { code } = await run(dir, ['export', 'notes', '--out', 'out'], {
+      exportHooks: {
+        betweenRenames: () => {
+          throw new Error('injected');
+        },
+      },
+    });
+    // the restored bundle holds `marker`, so it is refused as a destination: exit 2, nothing moved
+    expect(code).toBe(2);
+    expect(existsSync(join(dir, 'out', 'marker'))).toBe(true);
+    expect(Object.keys(tree(join(dir, 'out.old-999990')))).toEqual(Object.keys(bundle));
   });
 
   test('the restore alone: a missing <dir> and a failing export bring the old bundle back', async () => {
