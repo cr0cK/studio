@@ -706,38 +706,64 @@ test('closing during extraction removes the partial design before any history re
   expect(existsSync(dir)).toBe(false);
 });
 
-test('evicts the least recently used design, including its worker and its extracted files', async () => {
+test('evicts the least recently used idle design and preserves an active render', async () => {
   const root = demo();
   const commits = [commit(root, 'design: baseline')];
-  for (let i = 1; i < 9; i++) {
+  for (let i = 1; i < 5; i++) {
     writeFileSync(join(root, 'design/note.txt'), String(i));
     commits.push(commit(root, `design: note ${i}`));
   }
   const { get, draw } = await open(root);
   const close = vi.spyOn(KitWorker.prototype, 'close');
-  const render = vi.spyOn(KitWorker.prototype, 'render');
-  const [first, second, ...rest] = commits as [string, string, ...string[]];
-  const touch = (commit: string) =>
-    get(`/api/design-font?commit=${commit}&side=after&path=missing.woff2`);
-  await drawing(draw(first, 'after'));
-  const protectedWorker = render.mock.contexts[0];
-  await drawing(draw(second, 'after'));
-  const oldWorker = render.mock.contexts[1];
-  for (const sha of rest.slice(0, -1)) expect((await touch(sha)).status).toBe(404);
-  expect((await touch(first)).status).toBe(404);
-  expect((await touch(rest.at(-1) ?? '')).status).toBe(404);
-  expect(close.mock.contexts).toContain(oldWorker);
-  expect(close.mock.contexts).not.toContain(protectedWorker);
-  expect(readdirSync(join(root, HISTORY)).sort()).toEqual(
-    commits.filter((sha) => sha !== second).sort(),
-  );
+  const [active, recent, oldestIdle, fourth, next] = commits as [
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
+  const touch = async (sha: string) => {
+    expect((await get(`/api/design-font?commit=${sha}&side=after&path=missing.woff2`)).status).toBe(
+      404,
+    );
+  };
+  let resume = () => {};
+  const pause = new Promise<void>((done) => {
+    resume = done;
+  });
+  const renderWorker = KitWorker.prototype.render;
+  const render = vi.spyOn(KitWorker.prototype, 'render').mockImplementationOnce(async function (
+    this: KitWorker,
+    job,
+  ) {
+    const result = await renderWorker.call(this, job);
+    await pause;
+    return result;
+  });
+  const pending = draw(active, 'after');
+  try {
+    await expect.poll(() => render.mock.calls.length).toBe(1);
+    await touch(recent);
+    await drawing(draw(oldestIdle, 'after'));
+    await touch(fourth);
+    await touch(recent); // Refresh recency so eviction order differs from insertion order.
+    await touch(next);
+
+    expect(close.mock.contexts).toEqual([render.mock.contexts[1]]);
+    expect(readdirSync(join(root, HISTORY)).sort()).toEqual([active, recent, fourth, next].sort());
+    resume();
+    await drawing(pending);
+  } finally {
+    resume();
+    await pending.catch(() => undefined);
+  }
 });
 
 test('evicts a rejected extraction without reporting it again at shutdown', async () => {
   const root = demo();
   const first = commit(root, 'design: baseline');
   const later = [];
-  for (let i = 1; i <= 8; i++) {
+  for (let i = 1; i <= 4; i++) {
     writeFileSync(join(root, 'design/note.txt'), String(i));
     later.push(commit(root, `design: note ${i}`));
   }
@@ -768,7 +794,7 @@ test('evicts a design whose worker close throws and reports the error at shutdow
   const root = demo();
   const first = commit(root, 'design: baseline');
   const later = [];
-  for (let i = 1; i <= 8; i++) {
+  for (let i = 1; i <= 4; i++) {
     writeFileSync(join(root, 'design/note.txt'), String(i));
     later.push(commit(root, `design: note ${i}`));
   }

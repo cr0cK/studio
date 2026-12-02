@@ -44,7 +44,8 @@ type Undo =
 
 type CachedDesign = { loaded: Promise<ReviewDesign>; users: number };
 
-const MAX_DESIGNS = 8;
+// Keep both sides of two commits warm while limiting worker memory on shared machines.
+const MAX_DESIGNS = 4;
 const MAX_STATES = 24;
 const empty: ReviewDesign = { snapshot: null, files: {}, fonts: {} };
 
