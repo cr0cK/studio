@@ -940,6 +940,91 @@ describe('review regressions', () => {
   });
 });
 
+describe('review regressions, round 2', () => {
+  test('inherited names in a view, a fixture set or a binding never crash', () => {
+    const view = editJson(base, P, (j) => {
+      j.tree.list.push({ type: 'Collection', props: { bind: 'notes', view: 'constructor' } });
+    });
+    only(view, 'unknown-ref');
+    const set = editJson(base, P, (j) => {
+      j.states[0].data.notes = 'constructor/n1';
+    });
+    at(only(set, 'unknown-ref'), P, { pointer: '/states/0/data/notes' });
+    const binding = editJson(base, P, (j) => {
+      j.data.constructor = { entity: 'note', cardinality: 'many' };
+      for (const s of j.states) s.data.constructor = 'typical';
+    });
+    expect(() => checkModel(binding)).not.toThrow();
+  });
+
+  test('a Dialog drawn as a Sheet is checked for prop types and slot cardinality', () => {
+    const files = editJson(
+      editJson(base, 'design/kit/Sheet.json', (j) => {
+        j.props.title.type = 'number';
+        j.slots.body.many = false;
+      }),
+      P,
+      (j) => {
+        j.states[5].overlay.slots.body.push({
+          type: 'Text',
+          props: { role: 'body', text: 'More.' },
+        });
+      },
+    );
+    const found = only(files, 'schema');
+    expect(found.some((f) => f.message.includes('prop "title"'))).toBe(true);
+    expect(found.some((f) => f.message.includes('holds one node'))).toBe(true);
+  });
+
+  test('a malformed layout does not hide the sample page checks before stage layout', () => {
+    const files = editJson(
+      editText(base, 'design/layout/app.json', () => '{'),
+      'design/studio.json',
+      (j) => {
+        j.stage = 'direction';
+      },
+    );
+    const bad = editJson(files, P, (j) => {
+      j.tree.list.push({ type: 'Nope' });
+    });
+    const found = errors(checkModel(bad).findings).map((f) => f.check);
+    expect(found).toContain('unknown-ref');
+  });
+
+  test('a skip warning survives the page selection', () => {
+    const broken = editText(base, P, () => '[');
+    const warnings = checkModel(broken, { pages: ['note-edit'] }).findings.filter(
+      (f) => f.severity === 'warning',
+    );
+    expect(warnings.some((w) => w.check === 'unknown-ref')).toBe(true);
+  });
+
+  test('status-role-scope: an attribute selector must name the variant', () => {
+    const add = (selector: string) =>
+      editText(
+        editJson(base, 'design/kit/ListItem.json', (j) => {
+          j.tokens.push('color.danger');
+        }),
+        'design/kit/web/ListItem.css',
+        (t) => `${t}\n${selector} { color: var(--color-danger); }\n`,
+      );
+    only(add('.list-item[title="destructive"]'), 'status-role-scope');
+    expect(run(add('.list-item[data-variant="destructive"]'))).toEqual([]);
+  });
+
+  test('asset: mismatched quotes, a raw tab in a JSON string', () => {
+    only(
+      editText(base, 'design/icons/add.svg', (t) =>
+        t.replace('viewBox="0 0 24 24"', `viewBox='0 0 24 24"`),
+      ),
+      'asset',
+    );
+    const json = editText(base, 'design/entities.json', (t) => t.replace('"Folder"', '"Fol\tder"'));
+    const found = only(json, 'schema');
+    expect(found[0]?.line).toBe(lineOf(json['design/entities.json'] as string, 'Fol\tder'));
+  });
+});
+
 describe('stages (FND §4.4)', () => {
   const stage = (files: Record<string, string>, s: string) =>
     editJson(files, 'design/studio.json', (j) => {

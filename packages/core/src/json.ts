@@ -39,7 +39,7 @@ function scan(text: string): { line: number; message: string } | undefined {
         i++;
         return;
       }
-      if (c === '\n') fail('Unterminated string');
+      if (c < ' ') fail('Bad control character in string');
       if (c === '\\') {
         const e = text[i + 1];
         if (e === undefined || !'"\\/bfnrtu'.includes(e))

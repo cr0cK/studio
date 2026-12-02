@@ -271,8 +271,30 @@ function stateFindings(
         );
       }
     }
+    for (const [name, def] of Object.entries(contract.props)) {
+      const v = n.props[name];
+      const t = def.type;
+      const ok =
+        v === undefined ||
+        (typeof v === 'object' && !isAction(v)) ||
+        (Array.isArray(t)
+          ? typeof v === 'string' && t.includes(v)
+          : t === 'action'
+            ? isAction(v)
+            : t === 'icon'
+              ? typeof v === 'string'
+              : typeof v === t);
+      if (!ok)
+        add(
+          'schema',
+          n,
+          `${n.sourceType} is drawn as ${n.type} at ${cls}: prop "${name}" is not a ${Array.isArray(t) ? 'value of its list' : t}`,
+        );
+    }
     for (const [slot, def] of Object.entries(contract.slots)) {
       const list = own(n.slots, slot) ?? [];
+      if (!def.many && list.length > 1)
+        add('schema', n, `slot "${slot}" of ${n.type} holds one node at ${cls}`);
       if (def.required && list.length === 0)
         add('schema', n, `${n.type} needs its "${slot}" slot at ${cls}`);
       for (const child of list) {

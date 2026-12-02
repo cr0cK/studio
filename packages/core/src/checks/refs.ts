@@ -225,7 +225,7 @@ export function pageDeepFindings(model: Model, entry: PageEntry): Finding[] {
       const parsed = parseBinding(value);
       const sets = own(model.data, def.entity)?.sets;
       if (parsed?.kind === 'set' && sets) {
-        const records = sets[parsed.set];
+        const records = own(sets, parsed.set);
         if (!records)
           ref(`${base}/data/${binding}`, `${def.entity} has no fixture set "${parsed.set}"`);
         else if (parsed.id !== undefined && !records.some((r) => r.id === parsed.id)) {

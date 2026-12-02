@@ -28,6 +28,7 @@ describe('parseJson', () => {
     ['{"a": tru}', 1],
     ['{"a": 1}\n\nnope', 3],
     ['', 1],
+    ['{\n  "a": "x\ty"\n}', 2],
     ['{\n  "a": "x\\qy"\n}', 2],
     ['{\n  "a": "\\u12g4"\n}', 2],
   ])('gives the line of the error in %j', (text, line) => {
@@ -238,6 +239,17 @@ describe('composition', () => {
     ]);
     const wide = composeState(model, list, 5, 'expanded').overlays[0];
     expect([wide?.root.type, wide?.layer]).toEqual(['Dialog', 'modal']);
+  });
+
+  test('a Slot nested in a layout zone is replaced by the page', () => {
+    const files = notesModel();
+    const layout = JSON.parse(files['design/layout/app.json'] as string);
+    layout.zones.main = [{ type: 'Stack', children: layout.zones.main }];
+    files['design/layout/app.json'] = JSON.stringify(layout);
+    const loaded = loadModel(files).model;
+    const entry = loaded.pages.find((p) => p.id === 'notes-list');
+    const stack = composeState(loaded, entry, 0, 'expanded').base.find((n) => n.type === 'Stack');
+    expect(types(stack?.children ?? [])).toEqual(['@page']);
   });
 
   test('AppBar actions overflow into a Menu at compact', () => {

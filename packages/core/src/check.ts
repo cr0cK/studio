@@ -109,6 +109,8 @@ export function checkModel(files: Record<string, string>, options: CheckOptions 
     headerRefs(model),
   );
 
+  // The layout joins a page's composed tree from stage layout only.
+  const pageNeeds = PAGE_NEEDS.filter((g) => g !== 'layout' || stageAtLeast(stage, 'layout'));
   const pages = selectPages(model, stage, options.pages);
 
   if (stageAtLeast(stage, 'direction')) {
@@ -154,14 +156,12 @@ export function checkModel(files: Record<string, string>, options: CheckOptions 
       }
     }
     for (const entry of pages) {
-      run(['unknown-ref'], PAGE_NEEDS, () => pageDeepFindings(model, entry));
+      run(['unknown-ref'], pageNeeds, () => pageDeepFindings(model, entry));
       run(['states-required'], ['entities'], () =>
         stageAtLeast(stage, 'direction') ? statesRequired(entry) : [],
       );
       run(['entity-text'], ['entities', 'data'], () => entityText(model, entry));
-      run(TREE_IDS, PAGE_NEEDS, () =>
-        composedFindings(model, entry, stageAtLeast(stage, 'layout')),
-      );
+      run(TREE_IDS, pageNeeds, () => composedFindings(model, entry, stageAtLeast(stage, 'layout')));
     }
   }
 
@@ -169,6 +169,7 @@ export function checkModel(files: Record<string, string>, options: CheckOptions 
   if (options.pages) {
     const keep = new Set(options.pages);
     result = result.filter((f) => {
+      if (f.severity === 'warning') return true;
       const m = /^design\/pages\/[^/]+\/([^/]+)\.json$/.exec(f.file);
       return !m || keep.has(m[1] as string);
     });

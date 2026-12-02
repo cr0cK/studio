@@ -126,7 +126,7 @@ function splitTop(s: string): string[] {
   for (const ch of s) {
     if (quote) {
       if (ch === quote) quote = '';
-    } else if (ch === '"' || ch === "'") quote = ch;
+    } else if ((ch === '"' || ch === "'") && /(^|[[{,:])\s*$/.test(cur)) quote = ch;
     else if (ch === '[' || ch === '{') depth++;
     else if (ch === ']' || ch === '}') depth--;
     if (ch === ',' && depth === 0 && !quote) {

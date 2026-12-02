@@ -1,7 +1,7 @@
 import { escapePointer } from './finding.js';
 import { FILES, type Model, overlayRoots, type PageEntry } from './model.js';
 import { own } from './own.js';
-import type { SizeClass } from './schema/common.js';
+import { type SizeClass, VIEW_NAMES } from './schema/common.js';
 import type { DataRecord, Kit, Page, State } from './schema/files.js';
 import type { Node, PropValue } from './schema/node.js';
 
@@ -118,7 +118,10 @@ function expandData(node: Node, c: CNode, env: Env): void {
   const entity = def && own(model.entities, def.entity);
   if (!def || !entity) return;
   const records = recordsOf(model, page, state, bindName);
-  const viewOf = (name: unknown) => name as keyof typeof entity.views | undefined;
+  const viewOf = (name: unknown) =>
+    typeof name === 'string' && (VIEW_NAMES as readonly string[]).includes(name)
+      ? (name as keyof typeof entity.views)
+      : undefined;
   const draw = (viewName: unknown) => {
     const view = viewOf(viewName);
     const nodes = view && entity.views[view];

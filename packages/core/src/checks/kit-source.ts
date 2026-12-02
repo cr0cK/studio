@@ -274,7 +274,9 @@ export function literalProblems(prop: string, value: string): string[] {
 /** Every alternative of the selector names a destructive variant, outside any :not(). */
 function isDestructiveSelector(selector: string): boolean {
   const positive = selector.replace(/:not\([^)]*\)/gi, '');
-  return positive.split(',').every((alt) => /destructive/i.test(alt));
+  const variantSelector =
+    /\.[\w-]*destructive|\[\s*(?:data-studio-variant|data-variant|variant)\s*[~|^$*]?=\s*["']?destructive/i;
+  return positive.split(',').every((alt) => variantSelector.test(alt));
 }
 
 const STATUS_VAR = /^--color-(?:on-)?(?:danger|warning|success|info)(?:-[a-z0-9-]+)?$/;
