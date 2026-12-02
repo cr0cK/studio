@@ -5,14 +5,14 @@ the commits of this PR).
 
 ## Result
 
-| Acceptance | Result |
-|---|---|
-| The 57 state ids are states of the model | Yes: 57 of 57 present (69 states in total; the 12 others are `states-required` additions and 3 extra confirmation dialogs) |
-| `studio check` has no error | Exit 0, 0 errors, 684 warnings (670 `axe` incomplete, 14 `line-length`) |
-| §7 metrics | 54 text styles to 7 roles; 18 spacing values to 5, all on the 4 px scale (below) |
-| Dropped content restored or listed | Restored once through the page workers; 23 deviations (D15 to D37) kept as proposed decisions |
-| §4.3 times | `studio check` 41.5 s (limit 180), `studio check feed` 18.3 s (limit 45) |
-| Names the herdr commit, the contact sheet, the proposed decisions | Below |
+| Acceptance                                                        | Result                                                                                                                     |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| The 57 state ids are states of the model                          | Yes: 57 of 57 present (69 states in total; the 12 others are `states-required` additions and 3 extra confirmation dialogs) |
+| `studio check` has no error                                       | Exit 0, 0 errors, 684 warnings (670 `axe` incomplete, 14 `line-length`)                                                    |
+| §7 metrics                                                        | 54 text styles to 7 roles; 18 spacing values to 5, all on the 4 px scale (below)                                           |
+| Dropped content restored or listed                                | Restored once through the page workers; 23 deviations (D15 to D37) kept as proposed decisions                              |
+| §4.3 times                                                        | `studio check` 41.5 s (limit 180), `studio check feed` 18.3 s (limit 45)                                                   |
+| Names the herdr commit, the contact sheet, the proposed decisions | Below                                                                                                                      |
 
 - herdr-anywhere branch `studio/nav-model`, from `11665d2`, head **beb251319e59b7cd2ddfd820425e4ef55a23fbb5**, 7 commits
   (`design: init` to `fidelity restore and decisions`), 197 files, `design/` only (`git diff --name-only 11665d2 HEAD` outside `design/`: none). Not pushed.
@@ -30,13 +30,13 @@ computed padding, margin or gap of at most 64 px (larger ones are centering marg
 the mockup's own viewer, dark theme, at each state's viewport (phone, landscape, tablet); the rebuild is `studio render --all`, dark theme, at the state's viewport
 (375, `landscape`, `tablet`).
 
-| | Input (57 states) | Rebuilt (57 states) |
-|---|---|---|
-| Distinct text styles, whole set | 54 | 7 |
-| Per state, median / max | 9 / 14 | 6 / 7 |
-| Distinct spacing values, whole set | 18 | 5 (4, 8, 12, 16, 32) |
-| Per state, median / max | 8 / 11 | 4 / 5 |
-| Spacing values off the 4 px scale (set) | 14 (1, 2, 3, 5, 6, 7, 9, 10, 10.5, 14, 18, 34, 35, 38) | 0 |
+|                                         | Input (57 states)                                      | Rebuilt (57 states)  |
+| --------------------------------------- | ------------------------------------------------------ | -------------------- |
+| Distinct text styles, whole set         | 54                                                     | 7                    |
+| Per state, median / max                 | 9 / 14                                                 | 6 / 7                |
+| Distinct spacing values, whole set      | 18                                                     | 5 (4, 8, 12, 16, 32) |
+| Per state, median / max                 | 8 / 11                                                 | 4 / 5                |
+| Spacing values off the 4 px scale (set) | 14 (1, 2, 3, 5, 6, 7, 9, 10, 10.5, 14, 18, 34, 35, 38) | 0                    |
 
 Data: `results/metrics-before.json`, `results/metrics-after.json`. The static checks of §7 (`entity-text`, `status-role-scope`, `status-cue`, `overlay-dismiss`,
 `off-scale-spacing`, `touch-target` at 48) are 0 errors in the final `studio check`.
@@ -68,17 +68,17 @@ One unattended run (of at most 2); no second run was needed. Started 13:43, ende
 
 ### Time per page worker (from the director's report, seconds; build, then fidelity restore, follow-up fixes in brackets)
 
-| Page | Build | Restore |
-|---|---|---|
-| `feed` (28 states) | 390 (+124) | 371 |
-| `machines` | 151 (+26) | 134 (+62) |
-| `machines-new` | 87 | 95 (+138) |
-| `keys` | 73 | 76 (+42) |
-| `keys-detail` | 100 (+44) | 77 |
-| `keys-import` | 48 | 43 (+11) |
-| `keys-generate` | 26 | 23 |
-| `machines-edit` | 80 (+15) | 53 |
-| `machines-diagnostics` | 93 (+76) | 72 |
+| Page                   | Build      | Restore   |
+| ---------------------- | ---------- | --------- |
+| `feed` (28 states)     | 390 (+124) | 371       |
+| `machines`             | 151 (+26)  | 134 (+62) |
+| `machines-new`         | 87         | 95 (+138) |
+| `keys`                 | 73         | 76 (+42)  |
+| `keys-detail`          | 100 (+44)  | 77        |
+| `keys-import`          | 48         | 43 (+11)  |
+| `keys-generate`        | 26         | 23        |
+| `machines-edit`        | 80 (+15)   | 53        |
+| `machines-diagnostics` | 93 (+76)   | 72        |
 
 Steps (commit times): init 13:43, IA 13:48, direction 13:50, kit 13:58, layout 13:59, pages 14:15, fidelity 14:30. Fidelity: 19 `studio:visual-critic` calls covered the 57 states, 3 per call.
 The director did not re-render after its last restoration edits; the contact sheet above is rendered from the final head and the final `studio check` is clean.

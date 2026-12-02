@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 export const NAV = join(dirname(fileURLToPath(import.meta.url)), 'input', 'NAV.html');
 
-const unescape = (s) =>
+const decodeEntities = (s) =>
   s
     .replaceAll('&amp;', '&')
     .replaceAll('&lt;', '<')
@@ -22,7 +22,7 @@ export function parseStates(html = readFileSync(NAV, 'utf8')) {
   for (let m = re.exec(html); m; m = re.exec(html)) {
     const attr = (n) => {
       const a = new RegExp(`data-${n}="([^"]*)"`).exec(m[2]);
-      return a ? unescape(a[1]) : undefined;
+      return a ? decodeEntities(a[1]) : undefined;
     };
     out.push({
       id: m[1],

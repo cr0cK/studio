@@ -92,7 +92,11 @@ function summarize(perState) {
   };
 }
 
-const VIEWER = { phone: { width: 1100, height: 900 }, landscape: { width: 1300, height: 700 }, tablet: { width: 1400, height: 1000 } };
+const VIEWER = {
+  phone: { width: 1100, height: 900 },
+  landscape: { width: 1300, height: 700 },
+  tablet: { width: 1400, height: 1000 },
+};
 
 async function before(browser, out, theme) {
   const perState = {};
@@ -151,10 +155,18 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         ? await before(browser, out, theme)
         : await after(browser, resolve(rest[0]), theme);
     const doc = { mode, theme, ...summarize(perState) };
-    const missing = Object.entries(perState).filter(([, s]) => s.missing).map(([id]) => id);
+    const missing = Object.entries(perState)
+      .filter(([, s]) => s.missing)
+      .map(([id]) => id);
     if (missing.length) doc.missing = missing;
     writeFileSync(join(out, `metrics-${mode}.json`), `${JSON.stringify(doc, null, 2)}\n`);
-    console.log(JSON.stringify({ mode, theme, textStyles: doc.textStyles, spacingValues: doc.spacingValues, missing }, null, 2));
+    console.log(
+      JSON.stringify(
+        { mode, theme, textStyles: doc.textStyles, spacingValues: doc.spacingValues, missing },
+        null,
+        2,
+      ),
+    );
   } finally {
     await browser.close();
   }
