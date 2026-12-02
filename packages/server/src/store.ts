@@ -2,6 +2,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  ftruncateSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -12,7 +13,7 @@ import { join } from 'node:path';
 /** An owner action, or a `ping`, as the art director receives it (LIV §4). */
 export interface StudioEvent {
   id: number;
-  kind: 'message' | 'answer' | 'ping';
+  kind: 'message' | 'answer' | 'ping' | 'iteration';
   at: string;
   iteration?: number;
   payload: Record<string, unknown>;
@@ -37,28 +38,43 @@ type Record_ =
 
 /** Opens a log without following a link and only when it is a regular file: studio never writes through one. */
 function openLog(file: string, flags: number): number {
-  const fd = openSync(file, flags | constants.O_NOFOLLOW, 0o600);
-  const stats = fstatSync(fd);
-  if (!stats.isFile()) {
-    closeSync(fd);
+  const fd = openSync(file, flags | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  try {
+    const stats = fstatSync(fd);
+    if (stats.isFile()) return fd;
     throw Object.assign(new Error(`${file} is not a regular file`), {
       code: stats.isDirectory() ? 'EISDIR' : undefined,
       path: file,
     });
+  } catch (error) {
+    closeSync(fd);
+    throw error;
   }
-  return fd;
 }
 
-function appendLine(file: string, text: string): void {
+export function appendLine(file: string, text: string): void {
   const fd = openLog(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT);
   try {
-    writeSync(fd, text);
+    const start = fstatSync(fd).size;
+    const bytes = Buffer.from(text);
+    let written = 0;
+    try {
+      while (written < bytes.length) {
+        const count = writeSync(fd, bytes, written, bytes.length - written);
+        if (count === 0) throw new Error(`could not append to ${file}`);
+        written += count;
+      }
+    } catch (error) {
+      // Studio holds the checkout lock and is the log's only writer.
+      if (written > 0) ftruncateSync(fd, start);
+      throw error;
+    }
   } finally {
     closeSync(fd);
   }
 }
 
-function readLines<T>(file: string): T[] {
+export function readLines<T>(file: string): T[] {
   let text: string;
   try {
     const fd = openLog(file, constants.O_RDONLY);

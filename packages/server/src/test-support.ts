@@ -18,6 +18,28 @@ export function repo(): string {
   return dir;
 }
 
+export function git(root: string, ...args: string[]): string {
+  return execFileSync(
+    'git',
+    ['-c', 'user.name=Studio Test', '-c', 'user.email=studio@example.invalid', ...args],
+    { cwd: root, encoding: 'utf8' },
+  ).trim();
+}
+
+/** Git operations in iteration tests always target a disposable repository. */
+export function iterationRepo(unborn = false): string {
+  const root = repo();
+  git(root, 'symbolic-ref', 'HEAD', 'refs/heads/iteration-test');
+  writeFileSync(join(root, 'design', '.gitignore'), '.studio/\nignored/\n');
+  writeFileSync(join(root, 'design', 'keep.txt'), 'baseline\n');
+  writeFileSync(join(root, 'outside.txt'), 'outside baseline\n');
+  if (!unborn) {
+    git(root, 'add', '-A');
+    git(root, 'commit', '-qm', 'initial');
+  }
+  return root;
+}
+
 /** A directory holding a page, for the static routes. */
 export function webDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'studio-web-'));
