@@ -136,6 +136,7 @@ claude --version >> "$log" 2>&1
 # The scope deadline also stops descendants that leave timeout's process group.
 timeout -k 30 5400 systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0 \
   -p RuntimeMaxSec=5400 -p TimeoutStopSec=30 -- \
+  env -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK \
   claude -p --strict-mcp-config --mcp-config '{"mcpServers":{}}' --setting-sources '' \
   --tools 'Read,Write,Edit,Glob,Grep,Bash' --permission-mode dontAsk \
   --allowedTools 'Read,Write,Edit,Glob,Grep,Bash(flutter:*),Bash(dart:*),Bash(studio compare:*)' \
