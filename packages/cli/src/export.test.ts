@@ -17,6 +17,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BrowserUnavailable } from '@studio/critic';
 import { afterEach, describe, expect, test } from 'vitest';
+import { safeEntryPath } from './design-dir.js';
 import { type Critic, type Io, main } from './index.js';
 
 const FIXTURE = fileURLToPath(new URL('../../core/fixtures/notes/design', import.meta.url));
@@ -697,5 +698,24 @@ describe('the atomic publication', () => {
     expect(code).toBe(2);
     expect(tree(join(dir, 'out'))).toEqual(before);
     expect(existsSync(join(dir, 'out.old-999998'))).toBe(true);
+  });
+});
+
+describe('the paths of a commit tree', () => {
+  test('safeEntryPath refuses what could leave the temporary directory', () => {
+    const dest = join(tmpdir(), 'studio-xp-guard');
+    for (const bad of [
+      'design/../../x',
+      'design/./a',
+      'design//a',
+      '/etc/x',
+      'design/.git/hooks/x',
+      'design/.GIT/x',
+      'design\\..\\x',
+      '../x',
+    ]) {
+      expect(() => safeEntryPath(dest, bad), bad).toThrow('unsafe path');
+    }
+    expect(safeEntryPath(dest, 'design/pages/a.json')).toBe(join(dest, 'design/pages/a.json'));
   });
 });

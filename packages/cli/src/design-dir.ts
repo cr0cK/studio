@@ -226,6 +226,7 @@ export function readHeadFiles(root: string): Record<string, string> {
   const files: Record<string, string> = {};
   for (const name of names) {
     const path = name.startsWith(prefix) ? name.slice(prefix.length) : name;
+    if (!path.startsWith('design/')) throw new Error(`unexpected path ${JSON.stringify(name)}`);
     files[path] = TEXT.test(path) ? git(root, ['show', `HEAD:${prefix}${path}`]) : '';
   }
   return files;
@@ -247,6 +248,21 @@ export function resolveCommit(root: string, rev: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The path a tree entry takes under `dest`: refused when a segment is empty, `.`, `..` or `.git`,
+ * when it holds a backslash, or when it would land outside `dest`.
+ */
+export function safeEntryPath(dest: string, path: string): string {
+  const bad =
+    path.includes('\\') ||
+    path.split('/').some((s) => s === '' || s === '.' || s === '..' || s.toLowerCase() === '.git');
+  const full = resolve(dest, path);
+  if (bad || path.startsWith('/') || !full.startsWith(resolve(dest) + sep)) {
+    throw new Error(`the tree holds an unsafe path: ${JSON.stringify(path)}`);
+  }
+  return full;
 }
 
 /** The files of `design/` at a commit, written under `dest` (no git needed to read them after). */
@@ -271,12 +287,13 @@ export function extractDesignAt(root: string, commit: string, dest: string): num
     if (m?.[2] !== 'blob' || m[1] === '120000') continue;
     const name = m[4] as string;
     const path = name.startsWith(prefix) ? name.slice(prefix.length) : name;
+    if (!path.startsWith('design/')) throw new Error(`unexpected path ${JSON.stringify(name)}`);
     const content = execFileSync('git', ['cat-file', 'blob', m[3] as string], {
       cwd: root,
       stdio: ['ignore', 'pipe', 'ignore'],
       maxBuffer: 1 << 28,
     });
-    const full = join(dest, path);
+    const full = safeEntryPath(dest, path);
     mkdirSync(dirname(full), { recursive: true });
     writeFileSync(full, content);
     count++;
