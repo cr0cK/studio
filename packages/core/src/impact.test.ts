@@ -1,0 +1,138 @@
+import { describe, expect, test } from 'vitest';
+import {
+  composeState,
+  impactOf,
+  impactOfFiles,
+  loadModel,
+  STRESS_SETS,
+  usesTypicalSet,
+  withStressSet,
+} from './index.js';
+import { notesModel } from './test-support.js';
+
+const load = (files = notesModel()) => loadModel(files).model;
+const ALL = ['note-edit', 'notes-list', 'overview', 'settings', 'sign-in'];
+
+describe('studio impact', () => {
+  const model = load();
+
+  test('a component reaches the pages that draw it, at any size class and state', () => {
+    expect(impactOf(model, 'Dialog')).toEqual({ kinds: ['component'], pages: ['notes-list'] });
+    // Dialog is drawn as Sheet at compact: the replacement is reached too
+    expect(impactOf(model, 'Sheet').pages).toContain('notes-list');
+    expect(impactOf(model, 'Switch').pages).toEqual(['settings']);
+  });
+
+  test('a layout component reaches every page', () => {
+    expect(impactOf(model, 'AppBar').pages).toEqual(ALL);
+    expect(impactOf(model, 'NavBar').pages).toEqual(ALL);
+    expect(impactOf(model, 'layout').pages).toEqual(ALL);
+  });
+
+  test('a token: color, space, size and type reach every page, elevation its layers', () => {
+    expect(impactOf(model, 'color.primary')).toEqual({ kinds: ['token'], pages: ALL });
+    expect(impactOf(model, 'space.8').pages).toEqual(ALL);
+    // elevation.lg lifts the modal and drawer layers, drawn by the delete confirmation only
+    expect(impactOf(model, 'elevation.lg').pages).toEqual(['notes-list']);
+  });
+
+  test('a pattern reaches the pages of its component; a family table none', () => {
+    expect(impactOf(model, 'switch').pages).toEqual(['settings']);
+    expect(impactOf(model, 'overlays').pages).toEqual([]);
+  });
+
+  test('an entity, an archetype, a file', () => {
+    expect(impactOf(model, 'note').pages).toEqual(['note-edit', 'notes-list', 'overview']);
+    expect(impactOf(model, 'form').pages).toEqual(['note-edit']);
+    expect(impactOf(model, 'design/pages/settings/settings.json').pages).toEqual(['settings']);
+    expect(impactOf(model, 'design/icons/filter.svg').pages).toEqual(['notes-list']);
+    expect(impactOf(model, 'design/studio.json').pages).toEqual(ALL);
+    expect(impactOf(model, 'design/DESIGN.md').pages).toEqual([]);
+  });
+
+  test('a file a component imports reaches that component, and its pages', () => {
+    expect(impactOf(model, 'design/kit/web/Switch.css').pages).toEqual(['settings']);
+    const files = notesModel();
+    files['design/kit/web/helper.ts'] = 'export const h = 1;\n';
+    files['design/kit/web/Switch.tsx'] = `import { h } from './helper';\nvoid h;\n${files['design/kit/web/Switch.tsx']}`;
+    expect(impactOf(load(files), 'design/kit/web/helper.ts').pages).toEqual(['settings']);
+  });
+
+  test('an unknown target is no kind', () => {
+    expect(impactOf(model, 'nothing')).toEqual({ kinds: [], pages: [] });
+  });
+
+  test('files: a deleted file is read on the model that had it', () => {
+    expect(impactOfFiles(model, ['design/kit/Dialog.json', 'design/kit/Switch.json'])).toEqual([
+      'notes-list',
+      'settings',
+    ]);
+  });
+});
+
+describe('stress sets', () => {
+  const model = load();
+  const list = model.pages.find((p) => p.id === 'notes-list');
+
+  test('a state that reads typical is drawn with each stress set', () => {
+    expect(STRESS_SETS).toEqual(['long', 'many', 'sparse', 'i18n']);
+    const states = list?.page.states ?? [];
+    expect(usesTypicalSet(list?.page as never, states.findIndex((s) => s.id === 'NOTES-LIST'))).toBe(true);
+    expect(usesTypicalSet(list?.page as never, states.findIndex((s) => s.id === 'NOTES-EMPTY'))).toBe(false);
+  });
+
+  test('typical holds the stress records, and a record binding follows the index', () => {
+    const many = withStressSet(model, 'many');
+    expect(many.data.note?.sets.typical).toHaveLength(500);
+    const entry = many.pages.find((p) => p.id === 'notes-list');
+    const selected = entry?.page.states.find((s) => s.id === 'NOTES-SELECTED');
+    // typical/<first id> becomes the first record of `many`, whose ids are suffixed
+    expect(selected?.data.selected).toMatch(/^typical\/.+-1$/);
+    // the source model is untouched
+    expect(model.data.note?.sets.typical).toHaveLength(4);
+  });
+
+  test('the composed tree draws the stress records', () => {
+    const many = withStressSet(model, 'many');
+    const entry = many.pages.find((p) => p.id === 'notes-list');
+    const index = entry?.page.states.findIndex((s) => s.id === 'NOTES-LIST') ?? 0;
+    const composed = composeState(many, entry, index, 'expanded', false, { perRecord: true });
+    let records = 0;
+    const visit = (nodes: typeof composed.base) => {
+      for (const n of nodes) {
+        if (n.type === '@record' && n.record?.entity === 'note') records++;
+        for (const l of Object.values(n.slots)) visit(l);
+        visit(n.children);
+      }
+    };
+    visit(composed.base);
+    expect(records).toBe(500);
+  });
+});
+
+describe('per-record composition', () => {
+  const model = load();
+  const entry = model.pages.find((p) => p.id === 'notes-list');
+  const index = entry?.page.states.findIndex((s) => s.id === 'NOTES-LIST') ?? 0;
+
+  test('a Collection groups by its ref, titled with the target header view', () => {
+    const composed = composeState(model, entry, index, 'expanded', false, { perRecord: true });
+    const groups: string[] = [];
+    const visit = (nodes: typeof composed.base) => {
+      for (const n of nodes) {
+        if (n.type === '@group') groups.push(`${n.props.key}:${n.slots.header?.length ?? 0}:${n.children.length}`);
+        for (const l of Object.values(n.slots)) visit(l);
+        visit(n.children);
+      }
+    };
+    visit(composed.base);
+    expect(groups.length).toBeGreaterThan(1);
+    expect(groups.every((g) => g.split(':')[1] === '1')).toBe(true);
+  });
+
+  test('the default composition still draws each view once', () => {
+    const once = composeState(model, entry, index, 'expanded', false);
+    const text = JSON.stringify(once.base);
+    expect(text).not.toContain('@record');
+  });
+});

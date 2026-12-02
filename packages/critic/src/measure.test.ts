@@ -48,7 +48,7 @@ test('alignment: a centered Stack raises nothing, a 2 px offset in a start Stack
   const stack = (align: string) =>
     `<h1>t</h1><div data-studio-type="Stack" data-studio-align="${align}" style="display:flex;flex-direction:column;align-items:${align === 'center' ? 'center' : 'flex-start'}"><div style="width:100px">a</div><div style="width:105px">b</div></div>`;
   expect(await run(stack('center'))).toEqual([]);
-  const odd = `<h1>t</h1><div data-studio-type="Stack" data-studio-align="start" style="display:flex;flex-direction:column"><div>a</div><div style="position:relative;left:2px">b</div></div>`;
+  const odd = `<h1>t</h1><div data-studio-type="Stack" data-studio-align="start" style="display:flex;flex-direction:column;align-items:flex-start"><div style="width:100px">a</div><div style="width:100px;position:relative;left:2px">b</div></div>`;
   expect(ids(await run(odd))).toEqual(['alignment']);
 });
 
