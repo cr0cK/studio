@@ -78,6 +78,10 @@ the sdp interface are `MCP`. §10 lists what FND changes or defers from the arch
   (proposed) <rule>` for a decision the owner has not accepted yet (§8). Decisions are numbered
   from 1 and never renumbered. A decision that replaces an older one ends with `(replaces D<k>)`,
   and the older bullet stays, struck through with `~~`.
+- A decision ends with the tags of what it concerns, when it concerns specific items:
+  `[page:<id>]`, `[state:<ID>]`, `[component:<Name>]`, `[entity:<type>]`, `[token:<path>]`.
+  A decision without a tag concerns the whole product.
+- The owner accepts a proposed decision by asking the art director, who removes `(proposed)`.
 - The art director is its only writer.
 - `studio check` reports `design-md` when a section is missing or a decision bullet does not match
   one of those forms.
