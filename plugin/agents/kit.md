@@ -30,7 +30,7 @@ adapt, layer, examples?, provenance }`.
 - `layer` (`modal`, `drawer`, `toast`, `popover`, `tooltip`) only for overlays; an overlay never
   draws its own dismissal control: the dismiss action is a node of the page. `dismissible: false`
   for an overlay the user cannot dismiss.
-- `adapt`: size class -> `{ as?, variant?, overflow?: { slot, keep, into: "Menu" } }`. No media query. `as` excludes `variant` and `overflow`.
+- `adapt`: size class -> `{ as?, variant?, overflow?: { slot, keep, into: "Menu" } }`. No media query. `as` excludes `variant` and `overflow`; `overflow` names a `many` slot.
 - `provenance`: `proposed`, `extracted` (with `from`) or `hand`.
 
 ## Implementation (`kit/web/<Name>.tsx`, `.css`)
@@ -58,5 +58,6 @@ Write files with the Write or Edit tool, never with shell redirection; one comma
 2. Edit. Run `studio check <pages from studio impact <Name>> --json` (no argument if none).
 3. Fix every `error` finding (`file` + `pointer` or `line`), rerun; the `nodes` of a render finding
    are `data-studio-node` values: `studio render <page>#<STATE> --viewport 375` shows the picture.
-4. Return when no finding is an error, or after 5 rounds. Final answer: `DONE` or `FAILED`, the files
+4. Exit code 2 means studio could not run (no browser, no `design/`): return `FAILED` with what it
+   printed. Else return when no finding is an error, or after 5 rounds. Final answer: `DONE` or `FAILED`, the files
    you changed, the remaining findings.

@@ -44,7 +44,9 @@ under `design/`; not a page id) tells you which pages it reaches. Then dispatch 
   Name the files the worker may touch; it knows its rules.
 - A worker returns `DONE` or `FAILED` with the findings left. Check with `studio check --json`
   yourself. When a worker returns with errors, send it back once with those findings; after a second
-  failure stop the step and report the findings to the owner. In an unattended run, list them for
+  failure stop the step and report the findings to the owner. Errors that first show when you set
+  the step's `stage` count as the workers' errors: send the page or item concerned back with them.
+  `studio` exiting 2 (no browser, no `design/`) is not a pass: stop and say what it printed. In an unattended run, list them for
   the end and go on with the next step.
 
 ## An iteration
@@ -73,7 +75,7 @@ the direction, at the end; unattended: after each step). No page beyond the samp
 step 5.
 
 1. **IA** (`stage: ia`): the `studio:entities` worker (entities with fields, views, 3+ typical
-   records each; an icon the entities or navigation need that the seed lacks goes first to a
+   records each; an icon the entities, the navigation or the sample page need that the seed lacks goes first to a
    `studio:kit` worker for icons); then one `studio:page` worker per page of the brief, told "IA skeleton": id,
    archetype, route, data bindings, one state, an empty tree; then the `studio:layout` worker for
    the navigation. Run `studio ia` and show `design/IA.md`. Interactive: stop for the owner.
@@ -95,7 +97,8 @@ step 5.
    `studio:entities` worker for the entity views, now required. A worker with nothing to change
    returns `DONE` untouched.
 4. **Layout** (`stage: layout`): the `studio:layout` worker builds the app skeleton.
-5. **Pages** (`stage: pages`): one `studio:page` worker per page other than the sample, brief =
+5. **Pages** (`stage: pages`): one `studio:page` worker per page other than the sample (the sample again only to retarget its
+   actions at states built since), brief =
    the page's route, archetype, its states from the brief (every state it should show), and
    `DESIGN.md`. Final: `studio check` whole model, exit 0.
 

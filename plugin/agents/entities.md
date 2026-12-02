@@ -44,5 +44,6 @@ Write files with the Write or Edit tool, never with shell redirection; one comma
 2. Edit; run `studio fixtures`, then `studio check --json` (add the pages of `studio impact <entity>`
    when they exist).
 3. Fix every `error` finding in your files (`file` and `pointer` say where), rerun.
-4. Return when no finding is an error, or after 5 rounds with the findings left. Final answer: one
+4. Exit code 2 means studio could not run (no browser, no `design/`): return `FAILED` with what it
+   printed. Else return when no finding is an error, or after 5 rounds with the findings left. Final answer: one
    line `DONE` or `FAILED`, then the files you changed and the remaining findings.

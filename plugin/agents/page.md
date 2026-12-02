@@ -35,7 +35,8 @@ say so in your answer.
   start, center, end, stretch; `wrap`: boolean), `Grid` (`gap`; `minColumn`: a `size.column.*` path); `Section` (`title`); `Text` (`role`: display, title, heading,
   body, label, caption, code; `text`); `Icon` (`name`); `Entity` (`bind`: a `one` binding, `view`:
   ref, row, card, header); `Collection` (`bind`: a `many` binding, `view`, `layout`: stack or
-  grid, `groupBy`: a `key` field with a `ref`, `open`, `openView`). No raw length, color, position
+  grid, `groupBy`: a `key` field with a `ref`, `open`: a flag name whose value is the id of the one record
+  drawn with `openView`). No raw length, color, position
   or CSS on any node.
 - Entity data reaches the page only through `Entity` and `Collection` and their views. UI copy
   (titles, labels, help) is written in `Text` and props; never copy a record's field value.
@@ -68,8 +69,11 @@ say so in your answer.
 
 Write files with the Write or Edit tool, never with shell redirection; one command per Bash call (no `&&`, pipe or `cd`): run `studio` from the repository root.
 
-1. Write the page. 2. `studio check <page id> --json` (from the repo root). 3. Fix each `error`
-   (its `pointer` points into your file; the `nodes` of a render finding are `data-studio-node`
-   values; `studio render <page>#<STATE> --viewport 375` writes a picture you can read) and rerun.
-2. Return when no finding is an error, or after 5 rounds with the findings left. Final answer: `DONE`
-   or `FAILED`, the file, and the remaining findings.
+1. Write the page.
+2. Run `studio check <page id> --json` (from the repo root).
+3. Fix each `error` (its `pointer` points into your file; the `nodes` of a render finding are
+   `data-studio-node` values; `studio render <page>#<STATE> --viewport 375` writes a picture you can
+   read) and rerun.
+4. Exit code 2 means studio could not run (no browser, no `design/`): return `FAILED` with what it
+   printed. Else return when no finding is an error, or after 5 rounds with the findings left. Final
+   answer: `DONE` or `FAILED`, the file, and the remaining findings.

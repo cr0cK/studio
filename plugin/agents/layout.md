@@ -38,5 +38,6 @@ Write files with the Write or Edit tool, never with shell redirection; one comma
 2. Edit. Run `studio check --json` (everything the stage checks; the layout reaches every page).
 3. Fix every `error` finding (`file` + `pointer`), rerun; `studio render <page> --viewport 375`
    (and 768, 1280) writes pictures into `design/.render/` that you may read to judge the result.
-4. Return when no finding is an error, or after 5 rounds with the findings left. Final answer: `DONE`
+4. Exit code 2 means studio could not run (no browser, no `design/`): return `FAILED` with what it
+   printed. Else return when no finding is an error, or after 5 rounds with the findings left. Final answer: `DONE`
    or `FAILED`, the files you changed, the remaining findings.

@@ -49,5 +49,6 @@ Write files with the Write or Edit tool, never with shell redirection; one comma
 2. Edit. Run `studio check --json` (whole model; add the pages from `studio impact <token path>`
    when the model has pages, they are then checked too).
 3. Fix every `error` finding that your item causes (its `file` and `pointer` say where), rerun.
-4. Return when no finding is an error, or after 5 rounds with the findings left. Final answer: one
+4. Exit code 2 means studio could not run (no browser, no `design/`): return `FAILED` with what it
+   printed. Else return when no finding is an error, or after 5 rounds with the findings left. Final answer: one
    line `DONE` or `FAILED`, then the files you changed and the remaining findings.
