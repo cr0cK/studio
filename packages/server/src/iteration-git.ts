@@ -173,7 +173,10 @@ export function matchesBaseline(
   });
 }
 
-export function designDirty(root: string, options: GitOptions = {}): Promise<GitResult<boolean>> {
+export function designChanges(
+  root: string,
+  options: GitOptions = {},
+): Promise<GitResult<string[]>> {
   return result(async () => {
     const status = await git(
       root,
@@ -181,6 +184,7 @@ export function designDirty(root: string, options: GitOptions = {}): Promise<Git
         '--no-optional-locks',
         'status',
         '--porcelain',
+        '-z',
         '--untracked-files=all',
         '--no-renames',
         '--',
@@ -188,8 +192,19 @@ export function designDirty(root: string, options: GitOptions = {}): Promise<Git
       ],
       options,
     );
-    return status !== '';
+    return status
+      .split('\0')
+      .filter(Boolean)
+      .map((entry) => entry.slice(3));
   });
+}
+
+export async function designDirty(
+  root: string,
+  options: GitOptions = {},
+): Promise<GitResult<boolean>> {
+  const changes = await designChanges(root, options);
+  return changes.ok ? { ok: true, value: changes.value.length > 0 } : changes;
 }
 
 /** Freeze the whole commit tree and extract the design entry from that same tree. */

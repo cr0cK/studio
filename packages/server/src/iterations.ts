@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import type { Checkpoint, CheckpointAnswer } from './checkpoints.js';
 import {
   type AcceptIntent,
   acceptDesign,
@@ -29,6 +30,20 @@ export type IterationState =
   | 'refused'
   | 'abandoned';
 
+export const planLevels = ['token', 'entity', 'component', 'layout', 'page'] as const;
+export const workerStates = ['running', 'passed', 'failed'] as const;
+export interface Plan {
+  level: (typeof planLevels)[number];
+  targets: string[];
+  reason: string;
+}
+export interface WorkerActivity {
+  worker: string;
+  file: string;
+  state: (typeof workerStates)[number];
+  errors?: number;
+  at: string;
+}
 export interface IterationRecord {
   id: number;
   request: string;
@@ -42,6 +57,9 @@ export interface IterationRecord {
   outcome: IterationState;
   ended: string | null;
   commit?: string;
+  plan?: Plan;
+  activity?: WorkerActivity[];
+  checkpoint?: Checkpoint;
 }
 
 export type IterationError = {
@@ -111,17 +129,49 @@ function eventFor(
   if (previous?.outcome === 'failed' && outcome === 'working') {
     return {
       iteration,
-      kind: 'message',
-      payload: { transition, text: record.request.slice(previous.request.length + 2) },
+      kind: 'iteration',
+      payload: {
+        transition,
+        outcome: 'retry',
+        text: record.request.slice(previous.request.length + 2),
+      },
     };
   }
   if (previous?.outcome === 'ready' && outcome === 'working' && record.ready !== null) {
     return {
       iteration,
       kind: 'iteration',
-      payload: { transition, outcome, ...changedSinceReview },
+      payload: { transition, outcome: 'changed-since-review', ...changedSinceReview },
     };
   }
+}
+
+function eventsFor(
+  previous: IterationRecord | undefined,
+  record: IterationRecord,
+  transition: number,
+): PendingEvent[] {
+  const checkpoint = record.checkpoint;
+  const result = eventFor(previous, record, transition);
+  const events: PendingEvent[] = [];
+  if (
+    checkpoint?.answer &&
+    ((previous?.outcome === 'ready' && record.outcome === 'working') ||
+      (previous?.outcome === 'accepting' && record.outcome === 'accepted'))
+  ) {
+    events.push({
+      iteration: record.id,
+      kind: 'checkpoint',
+      payload: {
+        transition,
+        checkpoint: checkpoint.id,
+        step: checkpoint.step,
+        ...checkpoint.answer,
+      },
+    });
+  }
+  if (result) events.push(result);
+  return events;
 }
 
 /**
@@ -132,12 +182,14 @@ export class Iterations {
   private readonly file: string;
   private readonly operations: string;
   private readonly records = new Map<number, IterationRecord>();
+  readonly checkpoints = new Map<number, { iteration: number; card: Checkpoint }>();
   private readonly revisions = new Map<number, number>();
   private readonly intents = new Map<number, Extract<OperationRecord, { type: 'accept' }>>();
   private readonly protectedPaths = new Map<number, string[]>();
   private readonly events: PendingEvent[] = [];
   private readonly controller = new AbortController();
   private task: Promise<unknown> | undefined;
+  private checkingDesign = false;
   private pendingRecord: IterationRecord | undefined;
   private currentRecord: IterationRecord | null = null;
   private problem: IterationError | undefined;
@@ -158,12 +210,20 @@ export class Iterations {
     this.file = join(dir, 'iterations.jsonl');
     this.operations = join(dir, 'iteration-operations.jsonl');
     const delivered = new Set(
-      store.events.map((event) => `${event.iteration}:${String(event.payload.transition)}`),
+      store.events.map(
+        (event) => `${event.kind}:${event.iteration}:${String(event.payload.transition)}`,
+      ),
     );
     for (const record of readLines<IterationRecord>(this.file)) {
-      const event = this.remember(record);
-      if (event && !delivered.has(`${event.iteration}:${event.payload.transition}`)) {
-        this.events.push(event);
+      for (const event of this.remember(record)) {
+        const key = `${event.iteration}:${event.payload.transition}`;
+        // Runs of the earlier engine delivered Retry as a message with the same transition.
+        if (
+          !delivered.has(`${event.kind}:${key}`) &&
+          !(event.payload.outcome === 'retry' && delivered.has(`message:${key}`))
+        ) {
+          this.events.push(event);
+        }
       }
     }
     const latest = [...this.records.values()].at(-1);
@@ -203,6 +263,10 @@ export class Iterations {
     return this.currentRecord;
   }
 
+  get canReleaseAnnotations(): boolean {
+    return !this.currentRecord && !this.pendingRecord && this.events.length === 0;
+  }
+
   get error(): IterationError | undefined {
     return this.logProblem ?? this.problem;
   }
@@ -223,13 +287,16 @@ export class Iterations {
     if (!this.closed) this.options.onChange?.(event);
   }
 
-  private remember(record: IterationRecord): PendingEvent | undefined {
+  private remember(record: IterationRecord): PendingEvent[] {
     const previous = this.records.get(record.id);
     const revision = (this.revisions.get(record.id) ?? 0) + 1;
     this.revisions.set(record.id, revision);
     this.records.set(record.id, record);
     this.currentRecord = isOpen(record) ? record : null;
-    return eventFor(previous, record, revision);
+    if (record.checkpoint && record.outcome !== 'accepting') {
+      this.checkpoints.set(record.checkpoint.id, { iteration: record.id, card: record.checkpoint });
+    }
+    return eventsFor(previous, record, revision);
   }
 
   private sendEvents(): IterationResult<void> {
@@ -261,12 +328,11 @@ export class Iterations {
     }
     this.logProblem = undefined;
     this.problem = undefined;
-    const event = this.remember(record);
+    this.events.push(...this.remember(record));
     if (!isOpen(record)) {
       this.intents.delete(record.id);
       this.protectedPaths.delete(record.id);
     }
-    if (event) this.events.push(event);
     this.changed();
     return success;
   }
@@ -315,9 +381,15 @@ export class Iterations {
   private run<T>(
     action: () => Promise<IterationResult<T>>,
     whenBusy: IterationResult<T>,
+    checkingDesign = false,
   ): Promise<IterationResult<T>> {
     if (this.closed) return Promise.resolve(fail('closed', 'iterations are closed'));
-    if (this.task) return Promise.resolve(whenBusy);
+    if (this.task) {
+      if (this.checkingDesign) {
+        return this.task.then(() => this.run(action, whenBusy, checkingDesign));
+      }
+      return Promise.resolve(whenBusy);
+    }
     const task = Promise.resolve().then(async () => {
       if (this.closed) return fail('closed', 'iterations are closed');
       const flushed = this.flush();
@@ -325,8 +397,10 @@ export class Iterations {
       return action();
     });
     this.task = task;
+    this.checkingDesign = checkingDesign;
     return task.finally(() => {
       this.task = undefined;
+      this.checkingDesign = false;
     });
   }
 
@@ -366,7 +440,13 @@ export class Iterations {
         return this.finish(record, 'accepted', intent.commit);
       }
     }
-    this.pendingRecord = { ...record, outcome: 'ready' };
+    const checkpoint = record.checkpoint;
+    const ready = { ...record, outcome: 'ready' as const };
+    if (checkpoint?.answer) {
+      const { answer: _answer, ...unanswered } = checkpoint;
+      ready.checkpoint = unanswered;
+    }
+    this.pendingRecord = ready;
     const saved = this.flush();
     return saved.ok ? this.recordError(error) : saved;
   }
@@ -374,6 +454,7 @@ export class Iterations {
   plan(input: {
     request: string;
     annotations?: readonly number[];
+    plan?: Plan;
   }): Promise<IterationResult<number>> {
     return this.run(async () => {
       if (this.currentRecord) return busy();
@@ -394,6 +475,7 @@ export class Iterations {
         snapshot: null,
         outcome: 'planned',
         ended: null,
+        ...(input.plan && { plan: input.plan }),
       };
       this.indexWarning = undefined;
       const saved = this.save(record);
@@ -410,14 +492,19 @@ export class Iterations {
     return { ok: true, value: record };
   }
 
-  async activity(id: number): Promise<IterationResult<void>> {
+  async activity(id: number, entry?: Omit<WorkerActivity, 'at'>): Promise<IterationResult<void>> {
     while (this.task) await this.task;
     return this.run(async () => {
       const iteration = this.agentIteration(id);
       if (!iteration.ok) return iteration;
-      return iteration.value.outcome === 'planned'
-        ? this.save({ ...iteration.value, outcome: 'working' })
-        : success;
+      const record = iteration.value;
+      if (entry) {
+        const activity = [...(record.activity ?? [])];
+        const at = activity.findIndex((a) => a.worker === entry.worker && a.file === entry.file);
+        activity[at === -1 ? activity.length : at] = { ...entry, at: this.now() };
+        return this.save({ ...record, outcome: 'working', activity });
+      }
+      return record.outcome === 'planned' ? this.save({ ...record, outcome: 'working' }) : success;
     }, busy());
   }
 
@@ -425,22 +512,28 @@ export class Iterations {
   async designChanged(): Promise<IterationResult<void>> {
     // The watcher may see a change during snapshot creation. Check again after that operation.
     while (this.task) await this.task;
-    return this.run(async () => {
-      const record = this.currentRecord;
-      if (record?.outcome === 'planned') {
-        const dirty = await designDirty(this.root, this.controller);
-        if (!dirty.ok) return this.recordError(dirty.error);
-        if (dirty.value) return this.save({ ...record, outcome: 'working' });
-      } else if (record?.outcome === 'ready') {
-        const checked = await this.review(record);
-        if (!checked.ok) return this.invalidate(record, checked.error);
-      }
+    if (!this.currentRecord || !['planned', 'ready'].includes(this.currentRecord.outcome))
       return success;
-    }, success);
+    return this.run(
+      async () => {
+        const record = this.currentRecord;
+        if (record?.outcome === 'planned') {
+          const dirty = await designDirty(this.root, this.controller);
+          if (!dirty.ok) return this.recordError(dirty.error);
+          if (dirty.value) return this.save({ ...record, outcome: 'working' });
+        } else if (record?.outcome === 'ready') {
+          const checked = await this.review(record);
+          if (!checked.ok) return this.invalidate(record, checked.error);
+        }
+        return success;
+      },
+      success,
+      true,
+    );
   }
 
   /** Checkpoint creation uses the same transition and snapshot as ready. */
-  ready(id: number, summary: string): Promise<IterationResult<void>> {
+  ready(id: number, summary: string, checkpoint?: Checkpoint): Promise<IterationResult<void>> {
     return this.run(async () => {
       const found = this.agentIteration(id);
       if (!found.ok) return found;
@@ -448,8 +541,10 @@ export class Iterations {
       if (!head.ok) return this.recordError(head.error);
       const tree = await designTree(this.root, head.value.head, this.controller);
       if (!tree.ok) return this.recordError(tree.error);
+      const { checkpoint: _previous, ...record } = found.value;
       return this.save({
-        ...found.value,
+        ...record,
+        ...(checkpoint && { checkpoint }),
         outcome: 'ready',
         ready: this.now(),
         summary,
@@ -466,19 +561,31 @@ export class Iterations {
     }, busy());
   }
 
-  /** The bridge checks which checkpoint is active and records the owner's answer. */
-  reviseCheckpoint(id: number): Promise<IterationResult<Decision>> {
+  reviseCheckpoint(
+    id: number,
+    response?: { id: number; answer: Exclude<CheckpointAnswer, { action: 'accept' }> },
+  ): Promise<IterationResult<Decision>> {
     return this.run(async () => {
       const record = this.currentRecord;
       if (record?.id !== id || record.outcome !== 'ready') return ignored;
+      const checkpoint = record.checkpoint;
+      if (response && checkpoint?.id !== response.id) return ignored;
+      const reviewed = await this.review(record);
+      if (!reviewed.ok) return this.invalidate(record, reviewed.error);
       const saved = this.save({
         ...record,
+        ...(checkpoint &&
+          response && {
+            checkpoint: { ...checkpoint, answer: { ...response.answer, at: this.now() } },
+          }),
         outcome: 'working',
         ready: null,
         summary: null,
         snapshot: null,
       });
-      return saved.ok ? applied : saved;
+      if (!saved.ok) return saved;
+      const sent = this.flush();
+      return sent.ok ? applied : sent;
     }, ignored);
   }
 
@@ -520,13 +627,29 @@ export class Iterations {
     return this.flush();
   }
 
-  accept(id: number): Promise<IterationResult<Decision>> {
+  accept(
+    id: number,
+    snapshot?: string | null,
+    response?: { id: number; answer: Extract<CheckpointAnswer, { action: 'accept' }> },
+  ): Promise<IterationResult<Decision>> {
     return this.run(async () => {
       const record = this.currentRecord;
       if (record?.id !== id || record.outcome !== 'ready') return ignored;
+      const checkpoint = record.checkpoint;
+      if (checkpoint?.id !== response?.id) return ignored;
       const review = await this.review(record);
       if (!review.ok) return this.invalidate(record, review.error);
-      const stored = this.save({ ...record, outcome: 'accepting' });
+      if (snapshot !== undefined && snapshot !== record.snapshot)
+        return { ok: false, error: changedSinceReview };
+      const accepting: IterationRecord = {
+        ...record,
+        ...(checkpoint &&
+          response && {
+            checkpoint: { ...checkpoint, answer: { ...response.answer, at: this.now() } },
+          }),
+        outcome: 'accepting',
+      };
+      const stored = this.save(accepting);
       if (!stored.ok) return stored;
       const { head, tree } = review.value;
       const accepted = await acceptDesign(
@@ -552,11 +675,11 @@ export class Iterations {
         },
       );
       if (!accepted.ok) {
-        const recovered = await this.recoverAccept(record, accepted.error);
+        const recovered = await this.recoverAccept(accepting, accepted.error);
         return recovered.ok ? applied : recovered;
       }
       const { commit } = accepted.value;
-      const saved = this.finish(record, 'accepted', commit);
+      const saved = this.finish(accepting, 'accepted', commit);
       await this.resetIndex({ branch: head.branch, head: commit ?? head.head });
       // The record may still be queued if its log is unavailable. The reset belongs to that
       // terminal revision either way, so recovery can tell if the reset already finished.
@@ -595,12 +718,14 @@ export class Iterations {
     return restored.ok ? restored : this.recordError(restored.error);
   }
 
-  refuse(id: number): Promise<IterationResult<Decision>> {
+  refuse(id: number, snapshot?: string | null): Promise<IterationResult<Decision>> {
     return this.run(async () => {
       const record = this.currentRecord;
-      if (record?.id !== id || record.outcome !== 'ready') return ignored;
+      if (record?.id !== id || record.outcome !== 'ready' || record.checkpoint) return ignored;
       const reviewed = await this.review(record);
       if (!reviewed.ok) return this.invalidate(record, reviewed.error);
+      if (snapshot !== undefined && snapshot !== record.snapshot)
+        return { ok: false, error: changedSinceReview };
       const working: IterationRecord = { ...record, outcome: 'refusing' };
       const stored = this.save(working);
       if (!stored.ok) return stored;
@@ -683,7 +808,9 @@ export class Iterations {
       const head = await gitHead(this.root, this.controller);
       if (!head.ok) return head;
       if (head.value.head === null) return fail('no-head', 'Discard requires a HEAD commit');
-      return refuseDesign(this.root, head.value.head, head.value, this.controller);
+      const restored = await refuseDesign(this.root, head.value.head, head.value, this.controller);
+      this.changed();
+      return restored;
     }, busy());
   }
 

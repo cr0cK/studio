@@ -1,19 +1,43 @@
 import type { ServerResponse } from 'node:http';
+import { type Annotation, Annotations } from './annotations.js';
+import { ApiError, fields, gitId, integer, oneOf, text } from './arguments.js';
 import type { DesignEvent } from './canvas.js';
+import {
+  artifactExists,
+  artifacts,
+  type Checkpoint,
+  type CheckpointAnswer,
+  directionNumber,
+  readArtifact,
+} from './checkpoints.js';
+import { designChanges, gitHead, matchesBaseline } from './iteration-git.js';
+import {
+  type IterationError,
+  type IterationRecord,
+  type IterationResult,
+  Iterations,
+  planLevels,
+  workerStates,
+} from './iterations.js';
+import { studioDirOf } from './session.js';
 import type { ChatItem, Store, StudioEvent } from './store.js';
 
 export type Mode = 'channel' | 'inbox';
 export type AgentState = 'none' | 'waiting' | 'connected' | 'ended';
 
-/** A failure of an agent call, as the studio MCP reports it: `{ code, message }`. */
-export class ApiError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly status = 400,
-  ) {
-    super(message);
-  }
+type PresentedIteration = IterationRecord & {
+  state: IterationRecord['outcome'];
+  error?: IterationError;
+  baselineMoved?: boolean;
+};
+
+interface CheckpointChatItem extends Omit<ChatItem, 'kind'> {
+  kind: 'checkpoint';
+  checkpoint: Omit<Checkpoint, 'artifacts'> & {
+    iteration: number;
+    active: boolean;
+    artifacts: (Checkpoint['artifacts'][number] & { href?: string; choice?: number })[];
+  };
 }
 
 /** What the page shows (LIV §3.1, §3.4, §3.8). */
@@ -24,7 +48,13 @@ export interface Snapshot {
   agent: { state: AgentState; mode: Mode };
   /** `failing` when the art director did not acknowledge the `ping` (LIV §4). */
   delivery: 'ok' | 'failing';
-  chat: ChatItem[];
+  chat: (ChatItem | CheckpointChatItem)[];
+  annotations: (Annotation & { queued: boolean; iteration: number | null })[];
+  annotationAsks: Record<number, ChatItem[]>;
+  iteration: PresentedIteration | null;
+  recentIterations: PresentedIteration[];
+  revision: Annotation['revision'] | null;
+  dirtyDesign: { files: string[]; canDiscard: boolean; iteration: null } | null;
 }
 
 export interface BridgeOptions {
@@ -34,17 +64,26 @@ export interface BridgeOptions {
   /** Time from `hello` to the `ping`, and from the `ping` to the banner. */
   pingDelayMs?: number;
   pingTimeoutMs?: number;
-  /** The product's name, branch and warnings, read fresh for each snapshot. */
-  describe: () => Promise<Pick<Snapshot, 'product' | 'branch' | 'warnings'>>;
+  root: string;
+  product: () => string;
 }
 
-const text = (value: unknown, what: string, max = 20_000): string => {
-  if (typeof value !== 'string' || value.trim() === '') {
-    throw new ApiError('invalid-argument', `${what} must be a non-empty string`);
-  }
-  if (value.length > max) throw new ApiError('invalid-argument', `${what} is too long`);
-  return value;
-};
+export const decisions = ['accept', 'refuse', 'retry', 'abandon', 'commit', 'discard'] as const;
+const ignored = { applied: false };
+
+function value<T>(result: IterationResult<T>): T {
+  if (result.ok) return result.value;
+  const { code, message } = result.error;
+  const status =
+    code === 'unknown-iteration'
+      ? 404
+      : code === 'log' || code === 'git'
+        ? 500
+        : code === 'closed'
+          ? 503
+          : 409;
+  throw new ApiError(code, message, status);
+}
 
 /**
  * The state of the bridge between the page and the art director (LIV §3.4, §4): chat, events and
@@ -60,6 +99,16 @@ export class Bridge {
   private pingTimer: NodeJS.Timeout | undefined;
   /** Pings that raised the banner. */
   private readonly late = new Set<number>();
+  private readonly annotations: Annotations;
+  private readonly publishedPins = new Set<number>();
+  private annotationError: string | undefined;
+  private readonly iterations: Iterations;
+  private readonly controller = new AbortController();
+  private readonly reads = new Set<Promise<Snapshot>>();
+  private writing: Promise<void> | undefined;
+  private designWritePending = false;
+  private publishing: Promise<void> | undefined;
+  private snapshotPending = false;
   private closed = false;
 
   constructor(
@@ -68,6 +117,25 @@ export class Bridge {
   ) {
     // A ping of an earlier run means nothing now.
     for (const e of store.pending()) if (e.kind === 'ping') store.ack(e.id);
+    this.annotations = new Annotations(studioDirOf(options.root));
+    for (const event of store.events) {
+      if (event.kind === 'annotation' && typeof event.payload.id === 'number') {
+        this.publishedPins.add(event.payload.id);
+      }
+    }
+    this.iterations = new Iterations(options.root, store, {
+      sessionEnded: () => this.ended,
+      onChange: (event) => {
+        if (event) this.deliver(event);
+        this.flushAnnotations();
+        this.changed();
+      },
+    });
+    for (const id of this.iterations.checkpoints.keys()) store.observeChatId(id);
+    void this.iterations.resumed.then(() => {
+      this.flushAnnotations();
+      this.changed();
+    });
   }
 
   get mode(): Mode {
@@ -83,18 +151,116 @@ export class Bridge {
   /** The art director's session ended (`studio up` saw `claude` exit). */
   agentEnded(): void {
     this.ended = true;
+    clearTimeout(this.pingTimer);
+    clearTimeout(this.ping?.timer);
+    // The engine consults the session state when deciding whether Abandon is available.
     this.changed();
   }
 
   // ---- calls of the art director (`studio mcp`, `studio inbox`) ----
 
-  hello(): { mode: Mode; pending: number[]; iteration: null } {
-    if (this.options.mode === 'channel') this.schedulePing();
+  async hello(args: Record<string, unknown> = {}) {
+    fields(args, []);
+    await this.resumeDelivery();
+    if (this.options.mode === 'channel' && !this.ended && !this.closed) this.schedulePing();
     return {
       mode: this.options.mode,
       pending: this.store.pending().map((e) => e.id),
-      iteration: null,
+      iteration: this.iterations.current,
     };
+  }
+
+  async plan(args: Record<string, unknown>): Promise<{ iteration: number }> {
+    this.requireAgent();
+    fields(args, ['level', 'targets', 'reason', 'annotations']);
+    const level = oneOf(args.level, 'level', planLevels);
+    if (!Array.isArray(args.targets) || !args.targets.length || args.targets.length > 128) {
+      throw new ApiError('invalid-argument', 'targets must contain from 1 to 128 strings');
+    }
+    const targets = args.targets.map((target) => text(target, 'target', 1024));
+    const reason = text(args.reason, 'reason');
+    const annotations = args.annotations === undefined ? [] : args.annotations;
+    if (!Array.isArray(annotations) || annotations.length > 128) {
+      throw new ApiError('invalid-argument', 'annotations must contain at most 128 ids');
+    }
+    const pins = [...new Set(annotations.map((id) => integer(id, 'annotation')))].map((id) => {
+      const pin = this.annotations.pins.find((pin) => pin.id === id);
+      if (!pin) throw new ApiError('unknown-annotation', `no annotation ${id}`, 404);
+      return pin;
+    });
+    await this.resumeDelivery();
+    if (this.annotationError && !this.iterations.current) {
+      throw new ApiError('log', this.annotationError, 500);
+    }
+    const request = pins.length
+      ? pins.map((pin) => pin.comment).join('\n\n')
+      : (this.store.chat.findLast((item) => item.kind === 'message')?.text ?? reason);
+    return {
+      iteration: value(
+        await this.iterations.plan({
+          request,
+          annotations: pins.map((pin) => pin.id),
+          plan: { level, targets, reason },
+        }),
+      ),
+    };
+  }
+
+  async ready(args: Record<string, unknown>): Promise<Record<string, never>> {
+    this.requireAgent();
+    fields(args, ['iteration', 'summary']);
+    value(
+      await this.iterations.ready(
+        integer(args.iteration, 'iteration'),
+        text(args.summary, 'summary'),
+      ),
+    );
+    return {};
+  }
+
+  async failed(args: Record<string, unknown>): Promise<Record<string, never>> {
+    this.requireAgent();
+    fields(args, ['iteration', 'message']);
+    value(
+      await this.iterations.failed(
+        integer(args.iteration, 'iteration'),
+        text(args.message, 'message'),
+      ),
+    );
+    return {};
+  }
+
+  async activity(args: Record<string, unknown>): Promise<Record<string, never>> {
+    this.requireAgent();
+    fields(args, ['iteration', 'worker', 'file', 'state', 'errors']);
+    const errors = args.errors === undefined ? undefined : integer(args.errors, 'errors', 0);
+    value(
+      await this.iterations.activity(integer(args.iteration, 'iteration'), {
+        worker: text(args.worker, 'worker', 256),
+        file: text(args.file, 'file', 4096),
+        state: oneOf(args.state, 'state', workerStates),
+        ...(errors === undefined ? {} : { errors }),
+      }),
+    );
+    return {};
+  }
+
+  async checkpoint(args: Record<string, unknown>): Promise<{ id: number }> {
+    this.requireAgent();
+    fields(args, ['iteration', 'step', 'artifacts']);
+    const iteration = integer(args.iteration, 'iteration');
+    const step = oneOf(args.step, 'step', ['IA', 'Direction']);
+    const files = artifacts(this.options.root, step, args.artifacts);
+    const id = this.store.reserveChatId();
+    value(
+      await this.iterations.ready(iteration, step, {
+        id,
+        at: new Date().toISOString(),
+        step,
+        artifacts: files,
+      }),
+    );
+    return { id };
   }
 
   ack(id: unknown): Record<string, never> {
@@ -158,7 +324,7 @@ export class Bridge {
     // The chat first: a failure between the two leaves a message the owner sees and can send again,
     // never a request the art director gets that the page does not show.
     this.store.addChat({ from: 'owner', kind: 'message', text: message });
-    const event = this.store.addEvent('message', { text: message });
+    const event = this.store.addEvent('message', { text: message }, this.iterations.current?.id);
     this.deliver(event);
     this.changed();
     return { id: event.id };
@@ -170,15 +336,144 @@ export class Bridge {
     const ask = this.store.chat.find((c) => c.n === body.ask && c.kind === 'ask');
     if (!ask) throw new ApiError('unknown-question', `no question ${String(body.ask)}`, 404);
     if (ask.answer) return { accepted: false };
-    // The event first: an answer that is marked but never sent could not be given again.
-    const event = this.store.addEvent('answer', { ask: ask.n, question: ask.text, answer });
-    this.store.answer(ask.n, answer);
+    // The event journal also drives the pinned scope chooser, so its answer is one durable write.
+    const event = this.store.addEvent(
+      'answer',
+      {
+        ask: ask.n,
+        question: ask.text,
+        answer,
+        ...(ask.annotation === undefined ? {} : { annotation: ask.annotation }),
+      },
+      this.iterations.current?.id,
+    );
+    if (ask.annotation === undefined) this.store.answer(ask.n, answer);
+    else ask.answer = { text: answer, at: event.at };
     this.deliver(event);
     this.changed();
     return { accepted: true };
   }
 
+  annotate(body: Record<string, unknown>): { id: number } {
+    this.requireAgent();
+    const pin = this.annotations.add(body);
+    this.flushAnnotations();
+    this.changed();
+    return { id: pin.id };
+  }
+
+  async checkpointAnswer(body: Record<string, unknown>): Promise<{ applied: boolean }> {
+    this.requireAgent();
+    fields(body, ['checkpoint', 'action', 'comment', 'choice']);
+    const id = integer(body.checkpoint, 'checkpoint');
+    const action = oneOf(body.action, 'action', ['accept', 'choose', 'refuse']);
+    if (
+      (action !== 'choose' && body.choice !== undefined) ||
+      (action === 'choose' && body.comment !== undefined)
+    ) {
+      throw new ApiError('invalid-argument', 'unexpected field for checkpoint action');
+    }
+    const current = this.iterations.current;
+    const checkpoint = current?.checkpoint;
+    if (current?.outcome !== 'ready' || checkpoint?.id !== id) return ignored;
+    if (action === 'accept') {
+      if (checkpoint.step !== 'IA') throw new ApiError('invalid-argument', 'choose a direction');
+      const comment = body.comment === undefined ? undefined : text(body.comment, 'comment');
+      const answer = { action, ...(comment === undefined ? {} : { comment }) };
+      return value(await this.iterations.accept(current.id, current.snapshot, { id, answer }));
+    }
+    if (action === 'choose' && checkpoint.step !== 'Direction') {
+      throw new ApiError('invalid-argument', 'choose is only available for Direction');
+    }
+    const answer: Exclude<CheckpointAnswer, { action: 'accept' }> =
+      action === 'choose'
+        ? { action, choice: integer(body.choice, 'choice') }
+        : { action, comment: text(body.comment, 'comment') };
+    if (answer.action === 'choose') {
+      const chosen = checkpoint.artifacts.find(
+        (artifact) => directionNumber(artifact.path) === answer.choice,
+      );
+      if (!chosen) throw new ApiError('invalid-argument', 'choice does not name a direction');
+      if (!artifactExists(this.options.root, chosen.path)) {
+        throw new ApiError(
+          'invalid-artifact',
+          'the direction artifact is no longer available',
+          409,
+        );
+      }
+    }
+    return value(await this.iterations.reviseCheckpoint(current.id, { id, answer }));
+  }
+
+  async decide(action: (typeof decisions)[number], body: Record<string, unknown>) {
+    if (action === 'commit' || action === 'discard' || action === 'retry') this.requireAgent();
+    if (action === 'commit' || action === 'discard') {
+      fields(body, ['iteration']);
+      // The dirty baseline has no open iteration and is presented with a null id.
+      if (body.iteration !== null) {
+        integer(body.iteration, 'iteration');
+        return ignored;
+      }
+      if (action === 'commit')
+        return { applied: true, ...value(await this.iterations.commitBaseline()) };
+      value(await this.iterations.discard());
+      return { applied: true };
+    }
+    const id = integer(body.iteration, 'iteration');
+    if (action === 'retry') {
+      fields(body, ['iteration', 'comment']);
+      const comment =
+        body.comment === undefined || body.comment === '' ? '' : text(body.comment, 'comment');
+      return value(await this.iterations.retry(id, comment));
+    }
+    if (action === 'abandon') {
+      fields(body, ['iteration']);
+      return value(await this.iterations.abandon(id));
+    }
+    fields(body, ['iteration', 'snapshot']);
+    const snapshot = gitId(body.snapshot, 'snapshot');
+    return value(await this.iterations[action](id, snapshot));
+  }
+
+  checkpointArtifact(id: number, index: number): { path: string; data: Buffer } | undefined {
+    const artifact = this.iterations.checkpoints.get(id)?.card.artifacts[index - 1];
+    if (!artifact) return;
+    try {
+      return { path: artifact.path, data: readArtifact(this.options.root, artifact.path) };
+    } catch {
+      // A file can disappear between a checkpoint and a request for its drawing.
+    }
+  }
+
   // ---- delivery ----
+
+  /** An annotation without an event in the journal is queued, including after a restart. */
+  private flushAnnotations(): void {
+    if (this.closed || !this.iterations.canReleaseAnnotations) return;
+    for (const pin of this.annotations.pins) {
+      if (this.publishedPins.has(pin.id)) continue;
+      try {
+        const event = this.store.addEvent('annotation', { ...pin });
+        this.publishedPins.add(pin.id);
+        this.deliver(event);
+      } catch (error) {
+        this.annotationError = `Cannot deliver annotations: ${String(error)}`;
+        return;
+      }
+    }
+    if (this.annotationError) {
+      this.annotationError = undefined;
+      this.changed();
+    }
+  }
+
+  private async resumeDelivery(): Promise<void> {
+    await this.iterations.resumed;
+    if (this.iterations.error?.code === 'log' || this.iterations.current?.outcome === 'accepting') {
+      await this.iterations.resume();
+    }
+    this.flushAnnotations();
+  }
 
   private schedulePing(): void {
     clearTimeout(this.pingTimer);
@@ -211,7 +506,9 @@ export class Bridge {
   }
 
   /** Opens the art director's stream: the mode, then every event not acknowledged (channel mode). */
-  attachAgent(res: ServerResponse): void {
+  async attachAgent(res: ServerResponse): Promise<void> {
+    await this.resumeDelivery();
+    if (this.closed || res.destroyed) return;
     this.agentStreams.add(res);
     writeSse(res, 'mode', { mode: this.options.mode });
     if (this.options.mode === 'channel')
@@ -225,6 +522,7 @@ export class Bridge {
 
   /** Inbox mode: the first event not acknowledged, waiting up to `waitMs` for one. */
   async next(waitMs: number, aborted: AbortSignal): Promise<StudioEvent | undefined> {
+    await this.resumeDelivery();
     const deadline = Date.now() + waitMs;
     for (;;) {
       const first = this.store.pending()[0];
@@ -247,14 +545,124 @@ export class Bridge {
 
   // ---- the page's stream ----
 
-  async snapshot(): Promise<Snapshot> {
-    const described = await this.options.describe();
+  private async pageSnapshot(): Promise<Snapshot> {
+    const { root, product } = this.options;
+    const [head, changes] = await Promise.all([
+      gitHead(root, this.controller),
+      designChanges(root, this.controller),
+    ]);
+    const branch = head.ok ? head.value.branch : null;
+    const warnings: string[] = [];
+    if (!head.ok) warnings.push(head.error.message);
+    else if (branch === null) warnings.push('HEAD is detached.');
+    if (!changes.ok) warnings.push(changes.error.message);
+    if (changes.ok && changes.value.length) {
+      warnings.push(
+        'design/ has uncommitted changes: an iteration cannot start until they are committed or discarded.',
+      );
+    }
+    if (this.iterations.warning) warnings.push(this.iterations.warning);
+    if (this.annotationError) warnings.push(this.annotationError);
+    const checked = this.iterations.current;
+    const baseline =
+      checked &&
+      head.ok &&
+      (await matchesBaseline(
+        root,
+        { branch: checked.branch, head: checked.baseline },
+        head.value,
+        this.controller,
+      ));
+    if (baseline && !baseline.ok) warnings.push(baseline.error.message);
+    const current = this.iterations.current;
+    const error = this.iterations.error;
+    const iteration = current && {
+      ...current,
+      state: current.outcome,
+      ...(error && { error }),
+      baselineMoved: current.id === checked?.id && !!baseline && baseline.ok && !baseline.value,
+    };
+    if (!iteration && this.iterations.error) warnings.push(this.iterations.error.message);
+    const completed = this.iterations.list().filter((record) => record.ended !== null);
+    const membership = new Map<number, number>();
+    for (const record of completed) {
+      for (const id of record.annotations) if (!membership.has(id)) membership.set(id, record.id);
+    }
+    const annotationAsks: Snapshot['annotationAsks'] = {};
+    for (const item of this.store.chat) {
+      if (item.kind === 'ask' && item.annotation !== undefined) {
+        const asks = annotationAsks[item.annotation] ?? [];
+        asks.push(item);
+        annotationAsks[item.annotation] = asks;
+      }
+    }
+    const chat: Snapshot['chat'] = [...this.store.chat];
+    for (const { iteration: id, card } of this.iterations.checkpoints.values()) {
+      chat.push({
+        n: card.id,
+        at: card.at,
+        from: 'agent',
+        kind: 'checkpoint',
+        text: card.step,
+        checkpoint: {
+          ...card,
+          iteration: id,
+          active: current?.outcome === 'ready' && current.checkpoint?.id === card.id,
+          artifacts: card.artifacts.map((artifact, index) => {
+            const choice = card.step === 'Direction' ? directionNumber(artifact.path) : undefined;
+            return {
+              ...artifact,
+              ...(choice !== undefined && { choice }),
+              ...(artifactExists(root, artifact.path) && {
+                href: `/draw/checkpoint/${card.id}/${index + 1}`,
+              }),
+            };
+          }),
+        },
+      });
+    }
+    chat.sort((left, right) => left.n - right.n);
     return {
-      ...described,
+      product: product(),
+      branch,
+      warnings,
       agent: { state: this.agentState(), mode: this.options.mode },
       delivery: this.delivery,
-      chat: this.store.chat,
+      chat,
+      annotations: this.annotations.pins.map((pin) => ({
+        ...pin,
+        queued: !this.publishedPins.has(pin.id),
+        iteration: membership.get(pin.id) ?? null,
+      })),
+      annotationAsks,
+      iteration,
+      recentIterations: completed
+        .slice(-20)
+        .reverse()
+        .map((record) => ({ ...record, state: record.outcome })),
+      revision:
+        head.ok && changes.ok ? { head: head.value.head, dirty: changes.value.length > 0 } : null,
+      dirtyDesign:
+        !iteration && changes.ok && changes.value.length
+          ? {
+              files: changes.value,
+              canDiscard: head.ok && head.value.head !== null,
+              iteration: null,
+            }
+          : null,
     };
+  }
+
+  snapshot(): Promise<Snapshot> {
+    const read = this.readSnapshot();
+    this.reads.add(read);
+    return read.finally(() => this.reads.delete(read));
+  }
+
+  private async readSnapshot(): Promise<Snapshot> {
+    await this.resumeDelivery();
+    if (this.iterations.current?.outcome === 'ready') await this.iterations.designChanged();
+    return this.pageSnapshot();
   }
 
   async attachPage(
@@ -274,10 +682,37 @@ export class Bridge {
     for (const res of this.pageStreams) writeSse(res, 'design', event);
   }
 
+  designWritten(): void {
+    if (this.closed) return;
+    this.designWritePending = true;
+    this.writing ??= Promise.resolve().then(async () => {
+      try {
+        while (!this.closed && this.designWritePending) {
+          this.designWritePending = false;
+          await this.iterations.designChanged();
+          this.changed();
+        }
+      } finally {
+        this.writing = undefined;
+      }
+    });
+  }
+
   private changed(): void {
     if (this.closed || this.pageStreams.size === 0) return;
-    void this.snapshot().then((snapshot) => {
-      for (const res of this.pageStreams) writeSse(res, 'snapshot', snapshot);
+    this.snapshotPending = true;
+    this.publishing ??= Promise.resolve().then(async () => {
+      try {
+        while (!this.closed && this.snapshotPending && this.pageStreams.size > 0) {
+          this.snapshotPending = false;
+          const snapshot = await this.pageSnapshot();
+          if (!this.closed) {
+            for (const res of this.pageStreams) writeSse(res, 'snapshot', snapshot);
+          }
+        }
+      } finally {
+        this.publishing = undefined;
+      }
     });
   }
 
@@ -286,11 +721,21 @@ export class Bridge {
     for (const res of [...this.agentStreams, ...this.pageStreams]) res.write(': keep-alive\n\n');
   }
 
-  close(): void {
+  async close(): Promise<void> {
     this.closed = true;
+    this.controller.abort();
     clearTimeout(this.pingTimer);
     if (this.ping) clearTimeout(this.ping.timer);
     for (const wake of this.waiters) wake();
+    for (const res of [...this.agentStreams, ...this.pageStreams]) res.end();
+    this.agentStreams.clear();
+    this.pageStreams.clear();
+    await Promise.allSettled([
+      this.iterations.close(),
+      this.writing,
+      this.publishing,
+      ...this.reads,
+    ]);
   }
 }
 

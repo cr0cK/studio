@@ -145,12 +145,16 @@ export class Canvas {
   constructor(
     private readonly root: string,
     private readonly publish: (event: DesignEvent) => void,
+    designWritten?: () => void,
   ) {
     // Watch before reading so that a save made while the initial files are read is observed.
     try {
       this.watcher = watchDesign(
         join(root, 'design'),
-        (change) => this.refresh(change),
+        (change) => {
+          this.refresh(change);
+          designWritten?.();
+        },
         (error) => this.unreadable(error),
       );
     } catch (error) {

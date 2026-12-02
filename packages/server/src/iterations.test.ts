@@ -173,7 +173,7 @@ test('records retry comments and abandons a failed iteration by restoring it', a
     request: 'Initial request\n\nTry again',
   });
   expect(store.events).toMatchObject([
-    { kind: 'message', iteration: id, payload: { text: 'Try again' } },
+    { kind: 'iteration', iteration: id, payload: { outcome: 'retry', text: 'Try again' } },
   ]);
   write(root, 'design/keep.txt', 'half done');
   value(await iterations.failed(id, 'still blocked'));

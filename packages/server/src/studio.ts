@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { basename, join } from 'node:path';
-import { promisify } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Bridge, type Mode } from './bridge.js';
 import { Canvas } from './canvas.js';
 import { createHandler } from './http.js';
@@ -21,8 +20,6 @@ import { Store } from './store.js';
 import { assertUntrackedStore, StudioStartError } from './store-guard.js';
 
 export { StudioStartError } from './store-guard.js';
-
-const run = promisify(execFile);
 
 export interface StartOptions {
   /** The directory holding `design/`. */
@@ -56,14 +53,6 @@ export interface RunningStudio {
   close(): Promise<void>;
 }
 
-async function git(root: string, args: string[]): Promise<string | undefined> {
-  try {
-    return (await run('git', args, { cwd: root })).stdout;
-  } catch {
-    return undefined;
-  }
-}
-
 function productOf(root: string): string {
   try {
     const parsed = JSON.parse(readFileSync(join(root, 'design', 'studio.json'), 'utf8')) as {
@@ -74,21 +63,6 @@ function productOf(root: string): string {
     // fall back to the directory's name
   }
   return basename(root);
-}
-
-/** The branch (`null` when detached) and the warnings of LIV §1. */
-async function describe(root: string) {
-  const head = (await git(root, ['symbolic-ref', '--short', '-q', 'HEAD']))?.trim();
-  const branch = head === undefined || head === '' ? null : head;
-  const warnings: string[] = [];
-  if (branch === null) warnings.push('HEAD is detached.');
-  const dirty = await git(root, ['status', '--porcelain', '--untracked-files=all', '--', 'design']);
-  if (dirty !== undefined && dirty.trim() !== '') {
-    warnings.push(
-      'design/ has uncommitted changes: an iteration cannot start until they are committed or discarded.',
-    );
-  }
-  return { product: productOf(root), branch, warnings };
 }
 
 function listenOn(server: Server, port: number): Promise<'listening' | 'in-use'> {
@@ -168,9 +142,16 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
   }
   const lock: LockHandle = locked.lock;
   const token = randomBytes(32).toString('base64url');
-  let store: Store;
+  let bridge: Bridge;
   try {
-    store = new Store(studioDir);
+    bridge = new Bridge(new Store(studioDir), {
+      mode: o.mode,
+      agent: o.agent,
+      root: o.root,
+      product: () => productOf(o.root),
+      ...(o.pingDelayMs === undefined ? {} : { pingDelayMs: o.pingDelayMs }),
+      ...(o.pingTimeoutMs === undefined ? {} : { pingTimeoutMs: o.pingTimeoutMs }),
+    });
   } catch (cause) {
     await lock.release(); // an unreadable log: the studio does not start, and the lock is not kept
     const { code, path } = cause as NodeJS.ErrnoException;
@@ -179,32 +160,35 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
       { cause },
     );
   }
-  const bridge = new Bridge(store, {
-    mode: o.mode,
-    agent: o.agent,
-    describe: () => describe(o.root),
-    ...(o.pingDelayMs === undefined ? {} : { pingDelayMs: o.pingDelayMs }),
-    ...(o.pingTimeoutMs === undefined ? {} : { pingTimeoutMs: o.pingTimeoutMs }),
-  });
-  const canvas = new Canvas(o.root, (event) => bridge.designChanged(event));
+  const canvas = new Canvas(
+    o.root,
+    (event) => bridge.designChanged(event),
+    () => bridge.designWritten(),
+  );
   let server: Server | undefined;
   let port = 0;
   let timers: NodeJS.Timeout[] = [];
   let closing: Promise<void> | undefined;
+  const stop = new AbortController();
 
   const close = (): Promise<void> => {
     closing ??= (async () => {
+      stop.abort();
       for (const t of timers) clearInterval(t);
       timers = [];
       canvas.close();
-      bridge.close();
-      if (server) {
-        const closed = new Promise<void>((resolve) => server?.close(() => resolve()));
-        server.closeAllConnections();
-        await closed;
+      const bridgeClosed = bridge.close();
+      try {
+        if (server) {
+          const closed = new Promise<void>((resolve) => server?.close(() => resolve()));
+          server.closeAllConnections();
+          await closed;
+        }
+        await bridgeClosed;
+        removeSession(studioDir, pid);
+      } finally {
+        await lock.release();
       }
-      removeSession(studioDir, pid);
-      await lock.release();
     })();
     return closing;
   };
@@ -234,9 +218,9 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
   // The lock is checked as long as the studio runs: a studio that lost it stops.
   const check = setInterval(() => {
     void (async () => {
-      if (await lock.holds()) return;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      if (await lock.holds()) return;
+      if (stop.signal.aborted || (await lock.holds())) return;
+      await delay(100, undefined, { signal: stop.signal }).catch(() => undefined);
+      if (stop.signal.aborted || (await lock.holds()) || stop.signal.aborted) return;
       await close();
       o.onLockLost?.();
     })();

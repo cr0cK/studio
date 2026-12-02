@@ -13,7 +13,7 @@ import { join } from 'node:path';
 /** An owner action, or a `ping`, as the art director receives it (LIV §4). */
 export interface StudioEvent {
   id: number;
-  kind: 'message' | 'answer' | 'ping' | 'iteration';
+  kind: 'message' | 'answer' | 'annotation' | 'checkpoint' | 'ping' | 'iteration';
   at: string;
   iteration?: number;
   payload: Record<string, unknown>;
@@ -113,6 +113,7 @@ export class Store {
   private readonly eventsFile: string;
   private readonly acksFile: string;
   private readonly chatFile: string;
+  private lastChatId = 0;
 
   constructor(dir: string) {
     mkdirSync(dir, { recursive: true });
@@ -122,11 +123,27 @@ export class Store {
     this.events = readLines<StudioEvent>(this.eventsFile);
     this.acked = new Set(readLines<{ id: number }>(this.acksFile).map((a) => a.id));
     for (const record of readLines<Record_>(this.chatFile)) {
-      if (record.type === 'item') this.chat.push(record.item);
-      else {
+      if (record.type === 'item') {
+        this.chat.push(record.item);
+        this.lastChatId = record.item.n;
+      } else {
         const ask = this.chat.find((c) => c.n === record.n);
         if (ask && !ask.answer) ask.answer = { text: record.text, at: record.at };
       }
+    }
+    const scopedAsks = new Map(
+      this.chat
+        .filter((item) => item.kind === 'ask' && item.annotation !== undefined)
+        .map((item) => [item.n, item]),
+    );
+    for (const event of this.events) {
+      if (event.kind !== 'answer') continue;
+      const { ask: id, annotation, answer } = event.payload;
+      if (typeof id !== 'number' || typeof annotation !== 'number' || typeof answer !== 'string') {
+        continue;
+      }
+      const ask = scopedAsks.get(id);
+      if (ask && ask.annotation === annotation) ask.answer ??= { text: answer, at: event.at };
     }
   }
 
@@ -174,9 +191,17 @@ export class Store {
     return this.events.filter((e) => !this.acked.has(e.id));
   }
 
+  observeChatId(id: number): void {
+    this.lastChatId = Math.max(this.lastChatId, id);
+  }
+
+  reserveChatId(): number {
+    return ++this.lastChatId;
+  }
+
   addChat(item: Omit<ChatItem, 'n' | 'at'>): ChatItem {
     const full: ChatItem = {
-      n: (this.chat.at(-1)?.n ?? 0) + 1,
+      n: this.reserveChatId(),
       at: new Date().toISOString(),
       ...item,
     };
