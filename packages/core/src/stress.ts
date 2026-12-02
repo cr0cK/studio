@@ -83,8 +83,16 @@ export function withStressSet(model: Model, set: string): Model {
             return set.some((r) => r.id === value);
           });
           if (!holder && heldElsewhere) continue;
-          // A record the substituted collections never held stays closed, whatever `many` generates.
-          next.flags[flag] = holder ? stressId(holder.entity, value) : `${value}\u0000none`;
+          if (holder) {
+            next.flags[flag] = stressId(holder.entity, value);
+            continue;
+          }
+          // A record no collection held stays as it was, unless the stress set happens to generate
+          // that id: then it is closed, so no row opens that the original state did not open.
+          const collides = readsTypical.some(({ entity }) =>
+            (own(own(model.data, entity)?.sets, set) ?? []).some((r) => r.id === value),
+          );
+          if (collides) next.flags[flag] = `${value}\u0000none`;
         }
       }
       return next;

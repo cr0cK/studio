@@ -348,3 +348,27 @@ test('a css import path with a space is still an import', () => {
     `@import "./shared theme.css";\n${files['design/kit/web/Switch.css']}`;
   expect(impactOf(load(files), 'design/kit/web/shared theme.css').pages).toContain('settings');
 });
+
+test('a flag naming no record is left as it was, unless the stress set generates that id', () => {
+  const files = notesModel();
+  const file = 'design/pages/notes/notes-list.json';
+  const page = JSON.parse(files[file] as string);
+  const visit = (value: unknown): boolean => {
+    if (Array.isArray(value)) {
+      const c = value.find((n) => n?.type === 'Collection' && n.props?.bind === 'notes');
+      if (c) {
+        c.props.open = 'which';
+        return true;
+      }
+      return value.some(visit);
+    }
+    return !!value && typeof value === 'object' && Object.values(value).some(visit);
+  };
+  expect(visit(page)).toBe(true);
+  for (const s of page.states) if (s.id === 'NOTES-LIST') s.flags = { which: 'nowhere' };
+  files[file] = JSON.stringify(page, null, 2);
+  const flags = withStressSet(load(files), 'many')
+    .pages.find((p) => p.id === 'notes-list')
+    ?.page.states.find((x) => x.id === 'NOTES-LIST')?.flags;
+  expect(flags?.which).toBe('nowhere');
+});
