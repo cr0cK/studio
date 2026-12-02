@@ -79,6 +79,7 @@ export interface Iteration {
   started: string;
   ready: string | null;
   baselineMoved?: boolean;
+  restored?: boolean;
   error?: { code: string; message: string };
   checkpoint?: { id: number; answer?: CheckpointAnswer };
   plan?: { level: string; targets: string[]; reason: string };

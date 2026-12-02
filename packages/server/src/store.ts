@@ -19,6 +19,7 @@ export interface StudioEvent {
     | 'annotation'
     | 'checkpoint'
     | 'ping'
+    | 'resume'
     | 'iteration'
     | 'references-ready'
     | 'reference';

@@ -2,11 +2,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import { type IterationOptions, type IterationResult, Iterations } from './iterations.js';
-import { Store } from './store.js';
+import { appendLine, readLines, Store } from './store.js';
 import { cleanup, git, iterationRepo } from './test-support.js';
 
 const opened: Iterations[] = [];
 const data = (root: string) => join(root, 'design', '.studio');
+const journal = (root: string) => join(data(root), 'iterations.jsonl');
 
 function open(root: string, options?: IterationOptions) {
   const store = new Store(data(root));
@@ -39,7 +40,14 @@ afterEach(async () => {
 test('accepts only design, preserves outside staging, and ignores duplicate and wrong decisions', async () => {
   const root = iterationRepo();
   const baseline = git(root, 'rev-parse', 'HEAD');
-  const { iterations, store } = open(root);
+  let stagedDesignAtAccept: string | undefined;
+  const { iterations, store } = open(root, {
+    onChange: () => {
+      if (iterations.list()[0]?.outcome === 'accepted') {
+        stagedDesignAtAccept ??= git(root, 'diff', '--cached', '--name-only', '--', 'design/');
+      }
+    },
+  });
   const id = await reviewed(root, iterations);
   write(root, 'outside.txt', 'outside staged\n');
   git(root, 'add', 'outside.txt');
@@ -53,6 +61,7 @@ test('accepts only design, preserves outside staging, and ignores duplicate and 
   expect(git(root, 'show', '-s', '--format=%s', head)).toBe('design: Change the design');
   expect(git(root, 'diff', '--name-only', baseline, head)).toBe('design/keep.txt');
   expect(git(root, 'diff', '--cached', '--name-only')).toBe('outside.txt');
+  expect(stagedDesignAtAccept).toBe('');
   expect(git(root, 'diff', '--name-only', '--', 'design/')).toBe('');
   expect(iterations.list()).toMatchObject([{ id, outcome: 'accepted', commit: head }]);
   expect(store.events).toMatchObject([
@@ -189,6 +198,7 @@ test('retries a partially completed Refuse after reopening without comparing the
   const { iterations: reopened, store } = open(root);
   await reopened.resumed;
   expect(reopened.current?.outcome).toBe('refusing');
+  expect(reopened.error?.message).toContain('git clean');
   git(root, 'switch', '-qc', 'another');
   expect(await reopened.retry(id)).toMatchObject({ error: { code: 'changed-since-review' } });
   expect(existsSync(blocked)).toBe(true);
@@ -349,6 +359,7 @@ test('persists exact record fields, restores an open review, and loads the termi
     annotations: [3, 5],
     branch: 'iteration-test',
     baseline: git(root, 'rev-parse', 'HEAD^'),
+    feature: null,
     started: clock.toISOString(),
     ready: clock.toISOString(),
     summary: 'Change the design',
@@ -359,6 +370,162 @@ test('persists exact record fields, restores an open review, and loads the termi
   });
   expect(again.list()).toEqual([records.at(-1)]);
   expect(store.events.map((event) => event.id)).toEqual([1]);
+});
+
+test.each([
+  ['{"active":"orders","queued":"customers"}', 'orders'],
+  ['{"active":""}', null],
+  ['{"active":3}', null],
+  ['null', null],
+  ['{', null],
+])('captures the active feature at plan from %s', async (state, feature) => {
+  const root = iterationRepo();
+  const { iterations } = open(root);
+  const file = 'design/.studio/state.json';
+  write(root, file, state);
+  const id = value(await iterations.plan({ request: 'Change the design' }));
+  write(root, file, '{"active":"another"}');
+  value(await iterations.activity(id));
+  expect(readLines(journal(root))).toMatchObject([
+    { id, feature, outcome: 'planned' },
+    { id, feature, outcome: 'working' },
+  ]);
+});
+
+test.each(['planned', 'working', undefined, 'unknown'])(
+  'restores %s as interrupted and allows Abandon',
+  async (state) => {
+    const root = iterationRepo();
+    const { iterations } = open(root);
+    const id = value(await iterations.plan({ request: 'Change the design' }));
+    write(root, 'design/keep.txt', 'draft');
+    if (state === 'working') value(await iterations.activity(id));
+    await iterations.close();
+    if (state === undefined || state === 'unknown') {
+      const { feature: _feature, ...record } = iterations.current ?? {};
+      write(
+        root,
+        'design/.studio/iterations.jsonl',
+        `${JSON.stringify({ ...record, outcome: state, extra: true })}\n`,
+      );
+    }
+
+    const { iterations: reopened, store } = open(root);
+    value(await reopened.resumed);
+    const recovered = { id, outcome: 'failed', summary: 'interrupted', feature: null };
+    expect(reopened.current).toMatchObject(recovered);
+    expect(readLines(journal(root)).at(-1)).toMatchObject(recovered);
+    expect(store.events).toEqual([]);
+    expect(value(await reopened.abandon(id))).toEqual({ applied: true });
+    expect(git(root, 'status', '--porcelain', '--', 'design/')).toBe('');
+  },
+);
+
+test('preserves a failed iteration and lets a restored iteration retry', async () => {
+  const root = iterationRepo();
+  const { iterations } = open(root);
+  const id = value(await iterations.plan({ request: 'Change the design' }));
+  value(await iterations.failed(id, 'Check failed'));
+  const failed = iterations.current;
+  await iterations.close();
+
+  const { iterations: reopened } = open(root);
+  value(await reopened.resumed);
+  expect(reopened.current).toEqual(failed);
+  expect(value(await reopened.retry(id))).toEqual({ applied: true });
+  value(await reopened.resume());
+  expect(reopened.current?.outcome).toBe('working');
+});
+
+test.each(['accept', 'refuse'] as const)(
+  'checks the snapshot on restored review %s',
+  async (action) => {
+    const root = iterationRepo();
+    const { iterations } = open(root);
+    const id = await reviewed(root, iterations);
+    const ready = iterations.current;
+    const head = git(root, 'rev-parse', 'HEAD');
+    await iterations.close();
+
+    const { iterations: reopened } = open(root);
+    value(await reopened.resumed);
+    expect(reopened.current).toEqual(ready);
+    write(root, 'design/keep.txt', 'changed after review');
+    expect(await reopened[action](id, ready?.snapshot)).toMatchObject({
+      error: { code: 'changed-since-review' },
+    });
+    expect(git(root, 'rev-parse', 'HEAD')).toBe(head);
+    expect(readFileSync(join(root, 'design/keep.txt'), 'utf8')).toBe('changed after review');
+  },
+);
+
+async function acceptIntent(root: string) {
+  const { iterations } = open(root);
+  const id = await reviewed(root, iterations);
+  const ready = iterations.current;
+  await iterations.close();
+  const head = git(root, 'rev-parse', 'HEAD');
+  const branch = git(root, 'branch', '--show-current');
+  git(root, 'add', 'design/keep.txt');
+  const commit = git(
+    root,
+    'commit-tree',
+    git(root, 'write-tree'),
+    '-p',
+    head,
+    '-m',
+    'design: reviewed',
+  );
+  git(root, 'reset', '-q', '--', 'design/');
+  appendLine(journal(root), `${JSON.stringify({ ...ready, outcome: 'accepting' })}\n`);
+  const operation = { type: 'accept', id, revision: 3, intent: { branch, head, commit } };
+  appendLine(join(data(root), 'iteration-operations.jsonl'), `${JSON.stringify(operation)}\n`);
+  return { id, head, branch, commit };
+}
+
+test.each(['tip', 'ancestor'])(
+  'resets the design index for an accepted commit at the %s',
+  async (position) => {
+    const root = iterationRepo();
+    const { id, head, branch, commit } = await acceptIntent(root);
+    git(root, 'update-ref', `refs/heads/${branch}`, commit, head);
+    if (position === 'ancestor') {
+      write(root, 'outside.txt', 'new outside commit');
+      git(root, 'commit', '-qm', 'outside change', '--', 'outside.txt');
+    }
+    write(root, 'outside.txt', 'staged outside change');
+    git(root, 'add', 'outside.txt');
+    expect(git(root, 'diff', '--cached', '--name-only')).toBe('design/keep.txt\noutside.txt');
+    const tip = git(root, 'rev-parse', 'HEAD');
+    let stagedAtAccept: string | undefined;
+    const { iterations, store } = open(root, {
+      onChange: () => {
+        if (iterations.list()[0]?.outcome === 'accepted') {
+          stagedAtAccept ??= git(root, 'diff', '--cached', '--name-only');
+        }
+      },
+    });
+    value(await iterations.resumed);
+    expect(iterations.current).toBeNull();
+    expect(iterations.warning).toBeUndefined();
+    expect(stagedAtAccept).toBe('outside.txt');
+    expect(git(root, 'rev-parse', 'HEAD')).toBe(tip);
+    expect(readLines(journal(root)).at(-1)).toMatchObject({ id, outcome: 'accepted', commit });
+    expect(store.events).toMatchObject([
+      { iteration: id, payload: { outcome: 'accepted', commit } },
+    ]);
+  },
+);
+
+test('restores a recorded but unreachable Accept as ready', async () => {
+  const root = iterationRepo();
+  const { id, head } = await acceptIntent(root);
+  const { iterations } = open(root);
+  await iterations.resumed;
+  expect(iterations.current).toMatchObject({ id, outcome: 'ready' });
+  expect(iterations.error?.message).toContain('interrupted');
+  expect(git(root, 'rev-parse', 'HEAD')).toBe(head);
+  expect(value(await iterations.accept(id))).toEqual({ applied: true });
 });
 
 test('recovers an Accept whose ref moved while the terminal record could not be written', async () => {
@@ -376,14 +543,18 @@ test('recovers an Accept whose ref moved while the terminal record could not be 
   expect(await iterations.accept(id)).toMatchObject({ error: { code: 'log' } });
   const commit = git(root, 'rev-parse', 'HEAD');
   expect(git(root, 'show', 'HEAD:design/keep.txt')).toBe('reviewed');
+  expect(git(root, 'diff', '--cached', '--name-only')).toBe('');
   await iterations.close();
   rmSync(file, { recursive: true });
   renameSync(backup, file);
+  write(root, 'design/keep.txt', 'later staged change');
+  git(root, 'add', 'design/keep.txt');
 
   const { iterations: reopened, store } = open(root);
   value(await reopened.resumed);
   expect(reopened.list()[0]).toMatchObject({ outcome: 'accepted', commit });
   expect(reopened.warning).toBeUndefined();
+  expect(git(root, 'show', ':design/keep.txt')).toBe('later staged change');
   expect(store.events).toMatchObject([{ iteration: id, payload: { outcome: 'accepted', commit } }]);
   expect(value(await reopened.accept(id))).toEqual({ applied: false });
   expect(git(root, 'rev-parse', 'HEAD')).toBe(commit);

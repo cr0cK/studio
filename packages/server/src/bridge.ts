@@ -33,6 +33,7 @@ type PresentedIteration = IterationRecord & {
   state: IterationRecord['outcome'];
   error?: IterationError;
   baselineMoved?: boolean;
+  restored?: boolean;
 };
 
 interface CheckpointChatItem extends Omit<ChatItem, 'kind'> {
@@ -116,6 +117,8 @@ export class Bridge {
   private readonly publishedPins = new Set<number>();
   private ownerQueueError: string | undefined;
   private referencesReadyError: string | undefined;
+  private resumePending = true;
+  private resumeEventError: string | undefined;
   private referenceRevision:
     | { id: number; queued: QueuedReference[]; task: Promise<void> }
     | undefined;
@@ -132,8 +135,9 @@ export class Bridge {
     readonly store: Store,
     private readonly options: BridgeOptions,
   ) {
-    // A ping of an earlier run means nothing now.
-    for (const e of store.pending()) if (e.kind === 'ping') store.ack(e.id);
+    for (const e of store.pending()) {
+      if (e.kind === 'ping' || e.kind === 'resume') store.ack(e.id);
+    }
     const studioDir = studioDirOf(options.root);
     this.annotations = new Annotations(studioDir);
     this.referenceQueue = new ReferenceQueue(studioDir, store.maxReferenceNumber);
@@ -172,6 +176,7 @@ export class Bridge {
     });
     for (const id of this.iterations.checkpoints.keys()) store.observeChatId(id);
     void this.iterations.resumed.then(() => {
+      this.sendResume();
       this.flushOwnerEvents();
       this.changed();
     });
@@ -627,7 +632,28 @@ export class Bridge {
     if (this.iterations.error?.code === 'log' || this.iterations.current?.outcome === 'accepting') {
       await this.iterations.resume();
     }
+    this.sendResume();
     this.flushOwnerEvents();
+  }
+
+  private sendResume(): void {
+    if (this.closed || !this.resumePending || this.iterations.error?.code === 'log') return;
+    const current = this.iterations.current;
+    try {
+      const event =
+        current && this.iterations.restored
+          ? this.store.addEvent(
+              'resume',
+              { iteration: current.id, state: current.outcome },
+              current.id,
+            )
+          : undefined;
+      this.resumePending = false;
+      this.resumeEventError = undefined;
+      if (event) this.deliver(event);
+    } catch (error) {
+      this.resumeEventError = `Cannot deliver resume: ${String(error)}`;
+    }
   }
 
   private schedulePing(): void {
@@ -714,6 +740,7 @@ export class Bridge {
     if (this.iterations.warning) warnings.push(this.iterations.warning);
     if (this.ownerQueueError) warnings.push(this.ownerQueueError);
     if (this.referencesReadyError) warnings.push(this.referencesReadyError);
+    if (this.resumeEventError) warnings.push(this.resumeEventError);
     const checked = this.iterations.current;
     const baseline =
       checked &&
@@ -740,6 +767,7 @@ export class Bridge {
       ...current,
       state: current.outcome,
       ...(error && { error }),
+      ...(this.iterations.restored && { restored: true }),
       baselineMoved: current.id === checked?.id && !!baseline && baseline.ok && !baseline.value,
     };
     if (!iteration && this.iterations.error) warnings.push(this.iterations.error.message);
