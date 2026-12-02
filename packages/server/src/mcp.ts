@@ -140,6 +140,54 @@ const TOOLS = [
       required: ['iteration', 'step', 'artifacts'],
     },
   },
+  {
+    name: 'render',
+    description: 'Render a page or state into design/.render/ and return the file paths.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        page: string,
+        state: string,
+        width: id,
+        theme: { type: 'string', enum: ['light', 'dark'] },
+      },
+      required: ['page'],
+    },
+  },
+  {
+    name: 'check',
+    description: 'Check the design model and return the findings.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        pages: { type: 'array', items: string },
+        changed: { type: 'boolean' },
+        quick: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'impact',
+    description: 'Return the pages using the target.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: { target: string },
+      required: ['target'],
+    },
+  },
+  {
+    name: 'entities',
+    description: 'Return the entities and their views.',
+    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  {
+    name: 'archetypes',
+    description: 'Return the archetypes and their slots.',
+    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
 ] as const;
 
 export interface McpIo {

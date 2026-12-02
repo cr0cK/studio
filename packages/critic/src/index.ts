@@ -1,5 +1,10 @@
 export { BrowserUnavailable, INSTALL_HINT, openBrowser } from './browser.js';
-export { RENDER_CHECK_IDS, type RenderChecksOptions, runRenderChecks } from './checks.js';
+export {
+  criticHeight,
+  RENDER_CHECK_IDS,
+  type RenderChecksOptions,
+  runRenderChecks,
+} from './checks.js';
 export {
   contactSheet,
   type Picture,

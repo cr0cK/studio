@@ -7,6 +7,7 @@ import { HELP } from './index.js';
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
 const WORKERS = ['tokens', 'entities', 'kit', 'layout', 'page'];
+const WORKER_TOOLS = ['activity', 'render', 'check', 'impact', 'entities', 'archetypes'];
 
 function frontMatter(text: string): Record<string, string> {
   const m = /^---\n([\s\S]*?)\n---\n/.exec(text);
@@ -49,13 +50,21 @@ describe('the studio plugin (FND §8)', () => {
     expect(text.trimEnd().split('\n').length).toBeLessThanOrEqual(80);
   });
 
-  test('the visual critic has the Read tool only; workers cannot dispatch agents', () => {
+  test('workers have exactly the tools allowed by LIV §4 and the visual critic reads screenshots', () => {
     expect(frontMatter(agent('visual-critic')).tools).toBe('Read');
     for (const w of WORKERS) {
       const tools = (frontMatter(agent(w)).tools ?? '').split(/,\s*/);
-      expect(tools, w).toContain('Bash');
-      expect(tools, w).not.toContain('Task');
-      expect(tools, w).not.toContain('Agent');
+      expect(tools.sort(), w).toEqual(
+        [
+          'Read',
+          'Write',
+          'Edit',
+          'Glob',
+          'Grep',
+          'Bash',
+          ...WORKER_TOOLS.map((tool) => `mcp__studio__${tool}`),
+        ].sort(),
+      );
     }
   });
 

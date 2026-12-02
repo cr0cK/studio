@@ -1,17 +1,21 @@
 import { join } from 'node:path';
 import {
   FILES,
+  type Finding,
   impactOfFiles,
   layoutPage,
   loadModel,
   type Model,
   own,
   STANDARD_VIEWPORTS,
+  STRESS_SETS,
   stageAtLeast,
 } from '@studio/core';
-import { KitWorker, RenderError, type RenderJob } from '@studio/critic';
+import { criticHeight, KitWorker, RenderError, type RenderJob } from '@studio/critic';
 import { describeThrown, entityPage, kitSheetPage, sizeClassOf } from '@studio/renderer-web';
+import { readArtifact } from './checkpoints.js';
 import { readDesignFiles, readFonts } from './design-files.js';
+import type { Findings } from './findings.js';
 import { type DesignChange, watchDesign } from './watch.js';
 
 export interface DesignEvent {
@@ -29,6 +33,13 @@ interface GoodDesign {
 export const fontPath = '/api/design-font';
 const CODE_FILE = /\.(?:tsx?|jsx?|mjs|cjs)$/;
 const MAX_DRAW_ATTEMPTS = 5;
+type Drawing = { status: number; html: string };
+const renderFailure = (file: string, message: string): Finding => ({
+  check: 'render',
+  severity: 'error',
+  file,
+  message,
+});
 
 function changedKeys(before: Record<string, string> | undefined, after: Record<string, string>) {
   return [...new Set([...Object.keys(before ?? {}), ...Object.keys(after)])].filter(
@@ -136,31 +147,94 @@ function pageJob(
   return undefined;
 }
 
+function diagnosticJob(model: Model, query: URLSearchParams): RenderJob | Drawing {
+  const invalid = { status: 400, html: 'Invalid diagnostic drawing parameters' };
+  const allowed = ['page', 'state', 'width', 'viewport', 'theme', 'fixture'];
+  for (const [key, value] of query) {
+    if (value === '' || value.length > 1024 || /[\p{Cc}\ufffd]/u.test(value)) return invalid;
+    if (key !== 'node' && (!allowed.includes(key) || query.getAll(key).length !== 1))
+      return invalid;
+  }
+  const page = query.get('page');
+  const state = query.get('state');
+  const theme = query.get('theme') ?? 'light';
+  const fixture = query.get('fixture');
+  const nodes = query.getAll('node');
+  if (
+    !page ||
+    !(page === '@layout' || /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(page)) ||
+    !state ||
+    !/^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*$/.test(state) ||
+    (theme !== 'light' && theme !== 'dark') ||
+    (fixture !== null && !STRESS_SETS.some((name) => name === fixture)) ||
+    nodes.length > 128
+  )
+    return invalid;
+
+  const widthText = query.get('width');
+  const id = query.get('viewport') ?? widthText ?? '1280';
+  const numeric = /^[1-9][0-9]{0,4}$/.test(id) ? Number(id) : undefined;
+  const named = numeric === undefined ? viewportOf(model, id) : undefined;
+  const viewport =
+    numeric !== undefined && numeric <= 16384
+      ? { id, width: numeric, height: criticHeight(numeric) }
+      : named;
+  if (!viewport || (widthText !== null && widthText !== String(viewport.width))) return invalid;
+  const entry =
+    page === '@layout' && model.layout
+      ? layoutPage(model)
+      : model.pages.find(({ id }) => id === page);
+  const index = entry?.page.states.findIndex(({ id }) => id === state) ?? -1;
+  if (index < 0) return { status: 404, html: 'Diagnostic page or state not found' };
+  return {
+    pageId: page,
+    stateIndex: index,
+    viewport,
+    theme,
+    ...(fixture && { fixture }),
+    ...(nodes.length && { outlineNodes: nodes }),
+    withLayout: page === '@layout' || stageAtLeast(model.studio?.stage ?? 'ia', 'layout'),
+    hrefs: {},
+  };
+}
+
 export class Canvas {
   private good: GoodDesign | undefined;
   private version = 0;
   private errors: DesignEvent['errors'] = [];
   private watcher: ReturnType<typeof watchDesign> | undefined;
+  private readonly visible = new Map<string, URL>();
+  private warmed = new Map<string, Promise<Drawing>>();
+  private generation = 0;
+  private closed = false;
 
   constructor(
     private readonly root: string,
     private readonly publish: (event: DesignEvent) => void,
     designWritten?: () => void,
+    private readonly findings?: Findings,
   ) {
     // Watch before reading so that a save made while the initial files are read is observed.
     try {
       this.watcher = watchDesign(
         join(root, 'design'),
         (change) => {
-          this.refresh(change);
+          this.redraw(change);
           designWritten?.();
         },
-        (error) => this.unreadable(error),
+        (error) => {
+          this.unreadable('watch', error);
+          this.findings?.redrawn(this.generation);
+        },
+        undefined,
+        () => {
+          this.generation = this.findings?.changed() ?? 0;
+        },
       );
     } catch (error) {
-      this.unreadable(error);
+      this.unreadable('watch', error);
     }
-    if (this.watcher) this.refresh('all');
+    this.redraw('all');
   }
 
   private notify(items: DesignEvent['items'], errors: DesignEvent['errors']): void {
@@ -169,12 +243,22 @@ export class Canvas {
     this.publish(event);
   }
 
-  private unreadable(error: unknown): void {
+  private unreadable(key: string, error: unknown): void {
     const file = (error as NodeJS.ErrnoException | undefined)?.path ?? 'design/';
-    this.notify([], [{ file, message: describeThrown(error) }]);
+    this.findings?.render(key, [renderFailure(file, describeThrown(error))]);
   }
 
-  private refresh(change: DesignChange): void {
+  private redraw(change: DesignChange): void {
+    const generation = this.generation;
+    const drawings = this.refresh(change);
+    if (!this.findings) return;
+    void Promise.allSettled(drawings).then(() => {
+      if (!this.closed) this.findings?.redrawn(generation);
+    });
+  }
+
+  private refresh(change: DesignChange): Promise<unknown>[] {
+    this.warmed = new Map();
     try {
       const files = readDesignFiles(this.root);
       const { model, findings, fatal } = loadModel(files);
@@ -194,8 +278,9 @@ export class Canvas {
         .map(({ file, message }) => ({ file, message }));
       if (fatal) errors.push({ file: FILES.studio, message: fatal.message });
       if (errors.length > 0) {
+        this.findings?.render('read', []);
         this.notify([], errors);
-        return;
+        return [];
       }
 
       const previous = this.good;
@@ -240,11 +325,30 @@ export class Canvas {
             ].sort();
       const worker = restart ? new KitWorker(files, fonts, 10_000) : previous.worker;
       if (restart) previous?.worker.close();
-      else if (touched.length > 0) void worker.reload(files).catch(() => undefined);
       this.good = { model, fonts, worker };
+      this.findings?.render('read', []);
+      const reload =
+        !restart && touched.length > 0
+          ? worker.reload(files).catch((error: unknown) => {
+              if (this.good?.model === model) this.unreadable('reload', error);
+            })
+          : Promise.resolve();
+      const refreshes: Promise<unknown>[] = [reload];
+      if (this.findings) {
+        for (const [key, url] of this.visible) {
+          const item = url.pathname.slice('/draw/'.length).replace('/', ':');
+          if (items !== 'all' && !items.includes(decodeURIComponent(item))) continue;
+          const drawing = this.drawLive(url);
+          this.warmed.set(key, drawing);
+          refreshes.push(drawing);
+        }
+      }
+      this.findings?.render('reload', []);
       if (items === 'all' || items.length > 0 || this.errors.length > 0) this.notify(items, []);
+      return refreshes;
     } catch (error) {
-      this.unreadable(error);
+      this.unreadable('read', error);
+      return [];
     }
   }
 
@@ -268,7 +372,63 @@ export class Canvas {
     return own(this.good?.fonts, name);
   }
 
-  async draw(url: URL): Promise<{ status: number; html: string }> {
+  async draw(url: URL): Promise<Drawing> {
+    if (url.pathname === '/draw/diagnostic') {
+      const design = this.good;
+      if (!design) return { status: 409, html: 'design/ has errors' };
+      const job = diagnosticJob(design.model, url.searchParams);
+      if ('status' in job) return job;
+      try {
+        const { html } = await this.render(job, design);
+        return { status: 200, html };
+      } catch (error) {
+        return { status: 500, html: describeThrown(error) };
+      }
+    }
+
+    const key = drawingKey(url);
+    const warmed = this.warmed.get(key);
+    this.warmed.delete(key);
+    const result = await (warmed ?? this.drawLive(url));
+    if (this.findings && !this.closed && (result.status === 200 || result.status === 500)) {
+      for (const [previous, old] of this.visible) {
+        if (
+          old.pathname !== url.pathname ||
+          old.searchParams.get('theme') !== url.searchParams.get('theme')
+        ) {
+          this.visible.delete(previous);
+          this.findings.render(previous, []);
+        }
+      }
+      this.visible.set(key, url);
+      if (this.visible.size > 3) {
+        const oldest = this.visible.keys().next().value;
+        if (oldest !== undefined) {
+          this.visible.delete(oldest);
+          this.findings.render(oldest, []);
+        }
+      }
+    }
+    return result;
+  }
+
+  direction(number: number): Drawing {
+    if (!Number.isSafeInteger(number) || number < 1)
+      return { status: 400, html: 'Invalid direction' };
+    const state = this.good?.model.pages.find(({ page }) => page.sample)?.page.states[0]?.id;
+    if (state) {
+      try {
+        const file = `design/.render/direction-${number}/${state}.light.1280.html`;
+        return { status: 200, html: readArtifact(this.root, file).toString('utf8') };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+          return { status: 404, html: 'Cannot read the direction drawing' };
+      }
+    }
+    return { status: 404, html: 'Direction sample drawing not found' };
+  }
+
+  private async drawLive(url: URL): Promise<Drawing> {
     let design = this.good;
     if (!design) return { status: 409, html: 'design/ has errors' };
     for (let attempt = 1; ; attempt++) {
@@ -283,7 +443,23 @@ export class Canvas {
           !latest ||
           latest.worker === design.worker
         ) {
-          return { status: 500, html: describeThrown(error) };
+          const message = describeThrown(error);
+          if (latest?.model === design.model) {
+            const job = pageJob(design.model, url.pathname);
+            const page = design.model.pages.find(({ id }) => id === job?.pageId);
+            const component = job?.pageId.startsWith('@kit:') ? job.pageId.slice(5) : undefined;
+            const file = component
+              ? `design/kit/web/${component}.tsx`
+              : (page?.file ?? (job?.pageId === '@layout' ? FILES.layout : 'design/'));
+            this.findings?.render(drawingKey(url), [
+              {
+                ...renderFailure(file, message),
+                ...(component && { component }),
+                ...(page && { page: page.id }),
+              },
+            ]);
+          }
+          return { status: 500, html: message };
         }
         design = latest;
       }
@@ -292,29 +468,70 @@ export class Canvas {
 
   private async drawFrom(url: URL, { model, fonts, worker }: GoodDesign) {
     const job = pageJob(model, url.pathname);
-    if (!job) return { status: 404, html: 'Nothing to draw at this address' };
+    if (!job) {
+      if (this.good?.model === model) this.findings?.render(drawingKey(url), []);
+      return { status: 404, html: 'Nothing to draw at this address' };
+    }
     const viewport = viewportOf(model, url.searchParams.get('viewport') ?? '1280');
     const theme = url.searchParams.get('theme') ?? 'light';
     if (!viewport || (theme !== 'light' && theme !== 'dark')) {
       return { status: 400, html: 'Unknown viewport or theme' };
     }
-    const { html } = await worker.render({
+    const { html, failures } = await this.render(
+      {
+        ...job,
+        viewport,
+        theme,
+        frame: sizeClassOf(viewport.width) === 'compact',
+        hrefs: Object.fromEntries(
+          [...model.states.keys()].map((id) => [id, `/draw/state/${encodeURIComponent(id)}`]),
+        ),
+      },
+      { model, fonts, worker },
+    );
+    if (this.good?.model === model) {
+      const page = model.pages.find(({ id }) => id === job.pageId);
+      const state = page?.page.states[job.stateIndex];
+      this.findings?.render(
+        drawingKey(url),
+        failures.map(({ component, message }) => ({
+          ...renderFailure(
+            component ? `design/kit/web/${component}.tsx` : (page?.file ?? 'design/'),
+            message,
+          ),
+          ...(component && { component }),
+          ...(page &&
+            state && {
+              page: page.id,
+              state: state.id,
+              width: viewport.width,
+              viewport: viewport.id,
+              theme,
+            }),
+        })),
+      );
+    }
+    return { status: 200, html };
+  }
+
+  private render(job: RenderJob, { fonts, worker }: GoodDesign) {
+    return worker.render({
       ...job,
-      viewport,
-      theme,
-      frame: sizeClassOf(viewport.width) === 'compact',
-      hrefs: Object.fromEntries(
-        [...model.states.keys()].map((id) => [id, `/draw/state/${encodeURIComponent(id)}`]),
-      ),
       fontUrls: Object.fromEntries(
         Object.keys(fonts).map((name) => [name, `${fontPath}?path=${encodeURIComponent(name)}`]),
       ),
     });
-    return { status: 200, html };
   }
 
   close(): void {
+    this.closed = true;
     this.watcher?.close();
     this.good?.worker.close();
+    this.visible.clear();
+    this.warmed.clear();
   }
+}
+
+function drawingKey(url: URL): string {
+  return `${url.pathname}?viewport=${url.searchParams.get('viewport') ?? '1280'}&theme=${url.searchParams.get('theme') ?? 'light'}`;
 }

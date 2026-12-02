@@ -10,6 +10,7 @@ import {
   directionNumber,
   readArtifact,
 } from './checkpoints.js';
+import type { FindingsSnapshot } from './findings.js';
 import { designChanges, gitHead, matchesBaseline } from './iteration-git.js';
 import {
   type IterationError,
@@ -55,6 +56,7 @@ export interface Snapshot {
   recentIterations: PresentedIteration[];
   revision: Annotation['revision'] | null;
   dirtyDesign: { files: string[]; canDiscard: boolean; iteration: null } | null;
+  findings: FindingsSnapshot;
 }
 
 export interface BridgeOptions {
@@ -66,6 +68,7 @@ export interface BridgeOptions {
   pingTimeoutMs?: number;
   root: string;
   product: () => string;
+  findings?: () => FindingsSnapshot;
 }
 
 export const decisions = ['accept', 'refuse', 'retry', 'abandon', 'commit', 'discard'] as const;
@@ -614,7 +617,10 @@ export class Bridge {
               ...artifact,
               ...(choice !== undefined && { choice }),
               ...(artifactExists(root, artifact.path) && {
-                href: `/draw/checkpoint/${card.id}/${index + 1}`,
+                href:
+                  choice === undefined
+                    ? `/draw/checkpoint/${card.id}/${index + 1}`
+                    : `/draw/direction/${choice}`,
               }),
             };
           }),
@@ -628,6 +634,7 @@ export class Bridge {
       warnings,
       agent: { state: this.agentState(), mode: this.options.mode },
       delivery: this.delivery,
+      findings: this.options.findings?.() ?? { snapshot: null, outdated: false, findings: [] },
       chat,
       annotations: this.annotations.pins.map((pin) => ({
         ...pin,
@@ -680,6 +687,10 @@ export class Bridge {
 
   designChanged(event: DesignEvent): void {
     for (const res of this.pageStreams) writeSse(res, 'design', event);
+  }
+
+  findingsChanged(): void {
+    this.changed();
   }
 
   designWritten(): void {

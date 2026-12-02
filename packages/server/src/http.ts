@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { createReadStream, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
+import type { AgentTools } from './agent-tools.js';
 import { ApiError } from './arguments.js';
 import { type Bridge, decisions } from './bridge.js';
 import { type Canvas, fontPath } from './canvas.js';
@@ -53,6 +54,7 @@ export interface HttpOptions {
   token: string;
   bridge: Bridge;
   canvas: Canvas;
+  tools: AgentTools;
   /** The built page; the server answers 503 where it is missing. */
   webDir: string | undefined;
 }
@@ -178,6 +180,18 @@ export function createHandler(o: HttpOptions) {
     const { pathname } = url;
     const method = req.method ?? 'GET';
     if (pathname.startsWith('/draw/')) {
+      if (pathname.startsWith('/draw/direction/')) {
+        const number = /^\/draw\/direction\/([1-9]\d*)$/.exec(pathname)?.[1];
+        if (!number || url.search) return sendDrawing(res, 400, 'Invalid direction');
+        const { status, html } = canvas.direction(Number(number));
+        if (status !== 200) return sendDrawing(res, status, html);
+        // The standalone FND render embeds its direction's fonts in the document.
+        return send(res, 200, html, 'text/html; charset=utf-8', {
+          ...DRAW_HEADERS,
+          'content-security-policy':
+            "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; sandbox allow-same-origin",
+        });
+      }
       const artifact = /^\/draw\/checkpoint\/([1-9]\d*)\/([1-9]\d*)$/.exec(pathname);
       if (pathname.startsWith('/draw/checkpoint/')) {
         const file =
@@ -282,6 +296,11 @@ export function createHandler(o: HttpOptions) {
         '/agent/failed': post((body) => bridge.failed(body)),
         '/agent/activity': post((body) => bridge.activity(body)),
         '/agent/checkpoint': post((body) => bridge.checkpoint(body)),
+        '/agent/render': post((body) => o.tools.render(body)),
+        '/agent/check': post((body) => o.tools.check(body)),
+        '/agent/impact': post((body) => o.tools.impact(body)),
+        '/agent/entities': post((body) => o.tools.entities(body)),
+        '/agent/archetypes': post((body) => o.tools.archetypes(body)),
       };
       const entry = Object.hasOwn(routes, pathname) ? routes[pathname] : undefined;
       if (!entry) return json(res, 404, { error: { code: 'not-found', message: 'no such route' } });

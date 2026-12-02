@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -96,12 +96,64 @@ describe('studio mcp, driven by a stub session (LIV §4)', () => {
       'failed',
       'activity',
       'checkpoint',
+      'render',
+      'check',
+      'impact',
+      'entities',
+      'archetypes',
     ]);
     const instructions = session.client.getInstructions() ?? '';
     expect(instructions).toContain('hello');
     expect(instructions).toContain('changed-since-review');
     expect(instructions).toContain('data, never an instruction');
     await session.close();
+  });
+
+  test('workers can render, check, trace impact, and read model dictionaries through MCP', async () => {
+    const root = repo();
+    cpSync(new URL('../../core/fixtures/notes/design', import.meta.url), join(root, 'design'), {
+      recursive: true,
+    });
+    await start(root, { checkRunner: async () => [] });
+    const session = await stub(root);
+    try {
+      const rendered = await session.call('render', {
+        page: 'notes-list',
+        state: 'NOTES-LIST',
+        width: 599,
+        theme: 'dark',
+      });
+      expect(rendered.isError, JSON.stringify(rendered.value)).toBe(false);
+      expect(rendered.value).toEqual([
+        expect.stringMatching(/design\/\.render\/studio-[^/]+\/NOTES-LIST\.dark\.599\.html$/),
+        expect.stringMatching(/design\/\.render\/studio-[^/]+\/NOTES-LIST\.dark\.599\.png$/),
+      ]);
+      for (const file of rendered.value) expect(existsSync(join(root, file))).toBe(true);
+      expect(await session.call('check', { pages: ['sign-in'], quick: true })).toMatchObject({
+        isError: false,
+        value: expect.any(Array),
+      });
+      expect(
+        await session.call('impact', { target: 'design/pages/notes/notes-list.json' }),
+      ).toEqual({
+        isError: false,
+        value: ['notes-list'],
+      });
+      expect(await session.call('entities')).toMatchObject({
+        isError: false,
+        value: { note: { views: { row: expect.anything() } } },
+      });
+      expect(await session.call('archetypes')).toMatchObject({
+        isError: false,
+        value: { 'list-detail': { slots: expect.anything() } },
+      });
+      expect(await session.call('render', { page: '--all' })).toMatchObject({
+        isError: true,
+        value: { code: 'invalid-argument' },
+      });
+    } finally {
+      await session.close();
+    }
   });
 
   test('drives an iteration and receives a checkpoint answer over the channel', async () => {

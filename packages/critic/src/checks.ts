@@ -16,6 +16,7 @@ import { type MeasureArgs, measure, type RawFinding } from './measure.js';
 import { KitWorker, RenderError } from './worker-client.js';
 
 const HEIGHT: Record<SizeClass, number> = { compact: 812, medium: 1024, expanded: 800 };
+export const criticHeight = (width: number): number => HEIGHT[sizeClassOf(width)];
 /** The widths of FND §4.2: each class's narrowest, and both sides of each boundary. */
 const LIGHT_WIDTHS = [360, 599, 600, 839, 840, 1280];
 const AXE_WIDTHS = [360, 840, 1280];
@@ -72,7 +73,7 @@ export function jobsOf(model: Model, page: PageEntry, stateIndex: number, quick:
   const widths = quick ? QUICK_WIDTHS : LIGHT_WIDTHS;
   for (const width of widths) {
     jobs.push(
-      at(width, HEIGHT[sizeClassOf(width)], String(width), 'light', {
+      at(width, criticHeight(width), String(width), 'light', {
         axe: AXE_WIDTHS.includes(width),
       }),
     );
@@ -82,7 +83,7 @@ export function jobsOf(model: Model, page: PageEntry, stateIndex: number, quick:
   if (!quick && usesTypicalSet(page.page, stateIndex)) {
     for (const fixture of STRESS_SETS) {
       for (const width of [360, 1280]) {
-        jobs.push(at(width, HEIGHT[sizeClassOf(width)], String(width), 'light', { fixture }));
+        jobs.push(at(width, criticHeight(width), String(width), 'light', { fixture }));
       }
     }
   }

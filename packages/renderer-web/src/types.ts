@@ -31,6 +31,8 @@ export interface RenderInput {
   fonts?: Record<string, string>;
   /** Same-origin URLs for an iframe CSP that disallows data URLs for fonts. */
   fontUrls?: Record<string, string>;
+  /** Nodes to outline in a diagnostic drawing. */
+  outlineNodes?: string[];
   /** Whether the layout is drawn around the page (stage `layout` and after). */
   withLayout: boolean;
   /** The compact class in a device frame, for pictures for people. */

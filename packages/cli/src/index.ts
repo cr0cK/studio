@@ -24,7 +24,7 @@ Commands:
   fixtures                     Rewrite the derived fixture sets of every entity
   check [<page>...] [--changed] [--quick] [--json]
                                Run the model checks and the render checks of design/
-  render <page>[#<STATE>] [--viewport <id>] [--theme light|dark] [--out <dir>]
+  render <page>[#<STATE>] [--viewport <id or width>] [--theme light|dark] [--out <dir>] [--json]
   render --all [--out <dir>]   Write the pictures of the states (and a contact sheet)
   impact <target> [--json]     The pages that use a component, token, entity, archetype,
                                pattern, the layout, or a file of design/

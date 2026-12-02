@@ -3,8 +3,11 @@ import { lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { AgentTools } from './agent-tools.js';
 import { Bridge, type Mode } from './bridge.js';
 import { Canvas } from './canvas.js';
+import { Commands } from './commands.js';
+import { type CheckRunner, Findings } from './findings.js';
 import { createHandler } from './http.js';
 import { acquireLock, type LockHandle, type LockResult } from './lock.js';
 import {
@@ -38,6 +41,8 @@ export interface StartOptions {
   pingDelayMs?: number;
   pingTimeoutMs?: number;
   lockCheckMs?: number;
+  checkRunner?: CheckRunner;
+  commandTimeoutMs?: number;
   /** Called when the lock is lost while running; the studio is then already stopped. */
   onLockLost?: () => void;
 }
@@ -142,17 +147,25 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
   }
   const lock: LockHandle = locked.lock;
   const token = randomBytes(32).toString('base64url');
+  const commands = new Commands(o.root, o.entry, o.commandTimeoutMs);
+  const tools = new AgentTools(o.root, commands);
   let bridge: Bridge;
+  const findings = new Findings(o.root, o.checkRunner ?? (() => tools.checkChanged()), () =>
+    bridge.findingsChanged(),
+  );
   try {
     bridge = new Bridge(new Store(studioDir), {
       mode: o.mode,
       agent: o.agent,
       root: o.root,
       product: () => productOf(o.root),
+      findings: () => findings.snapshot(),
       ...(o.pingDelayMs === undefined ? {} : { pingDelayMs: o.pingDelayMs }),
       ...(o.pingTimeoutMs === undefined ? {} : { pingTimeoutMs: o.pingTimeoutMs }),
     });
   } catch (cause) {
+    await findings.close();
+    await commands.close();
     await lock.release(); // an unreadable log: the studio does not start, and the lock is not kept
     const { code, path } = cause as NodeJS.ErrnoException;
     throw new StudioStartError(
@@ -164,6 +177,7 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
     o.root,
     (event) => bridge.designChanged(event),
     () => bridge.designWritten(),
+    findings,
   );
   let server: Server | undefined;
   let port = 0;
@@ -176,16 +190,22 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
       stop.abort();
       for (const t of timers) clearInterval(t);
       timers = [];
-      canvas.close();
-      const bridgeClosed = bridge.close();
+      const servicesClosed = Promise.allSettled([
+        Promise.resolve().then(() => canvas.close()),
+        bridge.close(),
+        findings.close(),
+        commands.close(),
+      ]);
       try {
         if (server) {
           const closed = new Promise<void>((resolve) => server?.close(() => resolve()));
           server.closeAllConnections();
           await closed;
         }
-        await bridgeClosed;
+        const closed = await servicesClosed;
         removeSession(studioDir, pid);
+        const failed = closed.find((result) => result.status === 'rejected');
+        if (failed) throw failed.reason;
       } finally {
         await lock.release();
       }
@@ -197,7 +217,7 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
     const range = o.ports ?? { first: PORT_FIRST, last: PORT_LAST };
     for (let candidate = range.first; candidate <= range.last && !server; candidate++) {
       const attempt = createServer(
-        createHandler({ port: candidate, token, bridge, canvas, webDir: o.webDir }),
+        createHandler({ port: candidate, token, bridge, canvas, tools, webDir: o.webDir }),
       );
       if ((await listenOn(attempt, candidate)) === 'listening') {
         server = attempt;

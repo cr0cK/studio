@@ -176,7 +176,7 @@ export class KitWorker {
     });
   }
 
-  /** Refreshes the model and its stress sets without rebuilding the kit. */
+  /** Refreshes the model and its stress sets. A failed reload is reported and retires the worker. */
   reload(files: Record<string, string>): Promise<void> {
     return this.enqueue(async () => {
       this.files = files;
@@ -185,9 +185,10 @@ export class KitWorker {
       try {
         const result = await this.request({ type: 'reload', id: this.next++, files });
         if (result.type !== 'reloaded') throw new RenderError('unexpected reload worker response');
-      } catch {
-        // The next render can recover from a failed reload by starting with the new files.
+      } catch (error) {
+        // The next render starts with the newly supplied files.
         this.kill();
+        throw error;
       }
     });
   }

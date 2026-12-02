@@ -254,6 +254,13 @@ export function renderDocument(input: RenderInput): RenderOutput {
     shellCss(model, sizeClass),
     kitCss,
     ...inlineLayers,
+    ...(input.outlineNodes ?? []).map((node) => {
+      const selector = node.replace(
+        /[^\w./:@+-]/gu,
+        (char) => `\\${char.codePointAt(0)?.toString(16)} `,
+      );
+      return `[data-studio-node="${selector}"] { outline: 2px solid #e11d48 !important; outline-offset: -2px !important; }`;
+    }),
     ...(input.reference === true ? [referenceCss(viewport.height)] : []),
   ]
     .join('\n')
