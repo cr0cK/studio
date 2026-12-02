@@ -866,6 +866,18 @@ describe('review regressions', () => {
     expect(errors(result.findings).map((f) => f.check)).toContain('primary-action');
   });
 
+  test('a layout action target is resolved, and skipped while a page failed its schema', () => {
+    const target = 'zones/footer/0/slots/items/0/props/onPress/to';
+    const pointer = `/${target}`;
+    const bad = editJson(base, 'design/layout/app.json', (j) => {
+      j.zones.footer[0].slots.items[0].props.onPress.to = 'NOWHERE';
+    });
+    at(only(bad, 'unknown-ref'), 'design/layout/app.json', { pointer });
+    const broken = editText(bad, P, () => '[');
+    const found = errors(checkModel(broken).findings);
+    expect(found.filter((f) => f.check === 'unknown-ref')).toEqual([]);
+  });
+
   test('before the stage layout, the layout is not part of the sample page', () => {
     const files = editJson(
       editJson(base, 'design/layout/app.json', (j) => {

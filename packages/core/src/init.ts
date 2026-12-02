@@ -24,7 +24,9 @@ export function initFiles(
   for (const [path, text] of Object.entries(seed)) files[`design/${path}`] = text;
   files['design/studio.json'] = `${JSON.stringify(studio, null, 2)}\n`;
   files['design/.gitignore'] = '/.render/\n/.export/\n';
-  files['design/DESIGN.md'] = `# ${product} design\n\n## Intent\n\n## Decisions\n`;
+  // The title is one line whatever the product's name holds, so it never adds a section.
+  const title = product.replace(/\s+/g, ' ').trim();
+  files['design/DESIGN.md'] = `# ${title} design\n\n## Intent\n\n## Decisions\n`;
   files['design/entities.json'] = '{}\n';
   return files;
 }

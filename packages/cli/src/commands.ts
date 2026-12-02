@@ -20,6 +20,8 @@ import {
 
 export interface Io {
   cwd: string;
+  /** Where the seed catalog is read from; the one of `packages/core/seed/` by default. */
+  seedDir?: string;
   stdout: (text: string) => void;
   stderr: (text: string) => void;
 }
@@ -36,7 +38,8 @@ function cannotRun(io: Io, message: string): number {
 function locate(io: Io): { root: string } | { error: string } {
   const root = findDesignRoot(io.cwd);
   if (!root) return { error: 'no design/ found; run studio init' };
-  if (!inGitRepository(root)) return { error: 'not a git repository' };
+  // The working directory itself, not only the model's: inside .git there is no work tree.
+  if (!inGitRepository(io.cwd) || !inGitRepository(root)) return { error: 'not a git repository' };
   return { root };
 }
 
@@ -130,7 +133,7 @@ export function runInit(args: string[], io: Io): number {
   // Read the seed before creating design/: a failure here leaves nothing behind.
   let files: Record<string, string>;
   try {
-    files = initFiles(readSeedFiles(), basename(dir) || 'Product');
+    files = initFiles(readSeedFiles(io.seedDir), basename(dir) || 'Product');
   } catch (error) {
     return cannotRun(io, `cannot read the seed catalog: ${(error as Error).message}`);
   }
@@ -168,7 +171,10 @@ export function runFixtures(args: string[], io: Io): number {
   // What the derived sets depend on: the fixtures, and the entities' `ref`s they join through.
   const dependsOn = (f: Finding) =>
     f.severity === 'error' &&
-    (f.check === 'fixture' || (f.check === 'unknown-ref' && f.file === 'design/entities.json'));
+    (f.check === 'fixture' ||
+      (f.check === 'unknown-ref' &&
+        f.file === 'design/entities.json' &&
+        /^\/[^/]+\/fields\/[^/]+\/ref$/.test(f.pointer ?? '')));
   const invalid = hasErrors(findings) ? findings : checkModel(files).findings.filter(dependsOn);
   if (invalid.length > 0 || !model.entities) {
     for (const f of invalid) io.stdout(`${formatFinding(f)}\n`);

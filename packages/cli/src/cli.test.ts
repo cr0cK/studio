@@ -279,6 +279,24 @@ describe('design/ discovery', () => {
   });
 });
 
+describe('inside the .git of a nested repository', () => {
+  test('no enclosing design/ is used', () => {
+    const outer = project();
+    const inner = join(outer, 'vendor');
+    mkdirSync(inner);
+    execFileSync('git', ['init', '-q'], { cwd: inner });
+    for (const command of ['check', 'ia', 'fixtures']) {
+      const result = run(join(inner, '.git'), command);
+      expect([command, result.code, result.err]).toEqual([
+        command,
+        2,
+        'studio: not a git repository\n',
+      ]);
+    }
+    expect(existsSync(join(outer, 'design/IA.md'))).toBe(false);
+  });
+});
+
 describe('a symbolic link named design', () => {
   test('is not followed: no design/ is found, so nothing is written through it', () => {
     const dir = emptyRepo();
@@ -436,18 +454,26 @@ describe('studio init', () => {
 
   test('an unreadable seed exits 2 and leaves no design/', () => {
     const dir = emptyRepo();
-    const seed = fileURLToPath(new URL('../../core/seed', import.meta.url));
-    chmodSync(seed, 0o000);
-    try {
-      const result = run(dir, 'init');
-      // Running as root can still read it: only assert when the read failed.
-      if (result.code !== 0) {
-        expect(result.code).toBe(2);
-        expect(result.err).toContain('cannot read the seed catalog');
-        expect(existsSync(join(dir, 'design'))).toBe(false);
-      }
-    } finally {
-      chmodSync(seed, 0o755);
+    let err = '';
+    const code = main(['init'], {
+      cwd: dir,
+      seedDir: join(dir, 'no-such-seed'),
+      stdout: () => {},
+      stderr: (t) => {
+        err += t;
+      },
+    });
+    expect(code).toBe(2);
+    expect(err).toContain('cannot read the seed catalog');
+    expect(readdirSync(dir)).toEqual(['.git']);
+  });
+
+  test('a product name with a newline or a trailing space gives a model that checks clean', () => {
+    for (const name of ['Acme\n## Extra', 'Product ']) {
+      const dir = emptyRepo(name);
+      expect(run(dir, 'init').code).toBe(0);
+      expect(JSON.parse(readFileSync(join(dir, 'design/studio.json'), 'utf8')).product).toBe(name);
+      expect(run(dir, 'check').out).toBe('no findings\n');
     }
   });
 });
@@ -579,6 +605,17 @@ describe('studio fixtures', () => {
     const bad = run(dir, 'fixtures');
     expect(bad.code).toBe(1);
     expect(bad.out).toContain('unknown-ref');
+    edit(dir, 'design/entities.json', (j) => {
+      j.note.fields.folderId.ref = 'constructor';
+    });
+    expect(run(dir, 'fixtures').code).toBe(1);
+
+    // An unrelated unknown-ref (an icon) does not block regenerating the sets.
+    const icon = project();
+    edit(icon, 'design/entities.json', (j) => {
+      j.note.icon = 'nope';
+    });
+    expect(run(icon, 'fixtures').code).toBe(0);
 
     const odd = project();
     edit(odd, 'design/entities.json', (j) => {

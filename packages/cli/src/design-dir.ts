@@ -32,7 +32,7 @@ function workTreeTop(dir: string): string | undefined {
       cwd: dir,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
+    }).replace(/\n$/, ''); // git ends the path with one newline; the path itself may end in a space
     return top === '' ? undefined : top;
   } catch {
     return undefined;
@@ -125,7 +125,7 @@ export function writeFileReplacing(path: string, content: string): void {
 const SEED_DIR = fileURLToPath(new URL('../../core/seed', import.meta.url));
 
 /** The seed catalog as a map of paths relative to `design/` to contents. */
-export function readSeedFiles(dir = SEED_DIR): Record<string, string> {
+export function readSeedFiles(dir: string = SEED_DIR): Record<string, string> {
   const files: Record<string, string> = {};
   const walk = (current: string) => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
