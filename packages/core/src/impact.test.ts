@@ -340,3 +340,11 @@ test('a css import by url() with a comment, and a commented-out import', () => {
     `/* @import './shared.css'; */\n${(files['design/kit/web/Switch.css'] as string).replace(/@import[^\n]*\n/, '')}`;
   expect(impactOf(load(files), 'design/kit/web/shared.css').pages).not.toContain('settings');
 });
+
+test('a css import path with a space is still an import', () => {
+  const files = notesModel();
+  files['design/kit/web/shared theme.css'] = '.s { color: red; }\n';
+  files['design/kit/web/Switch.css'] =
+    `@import "./shared theme.css";\n${files['design/kit/web/Switch.css']}`;
+  expect(impactOf(load(files), 'design/kit/web/shared theme.css').pages).toContain('settings');
+});

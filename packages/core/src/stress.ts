@@ -75,8 +75,14 @@ export function withStressSet(model: Model, set: string): Model {
           const holder = readsTypical.find(({ entity }) =>
             (own(model.data, entity)?.sets.typical ?? []).some((r) => r.id === value),
           );
-          // A flag a collection that reads another set may hold is left alone.
-          if (!holder && readsTypical.length < readers.length) continue;
+          // A flag that a collection on another set holds a record for is left alone.
+          const heldElsewhere = readers.some(({ bind, entity }) => {
+            const reads = own(state.data, bind);
+            if (reads === undefined || usesTypical(reads)) return false;
+            const set = own(own(model.data, entity)?.sets, reads.split('/')[0] as string) ?? [];
+            return set.some((r) => r.id === value);
+          });
+          if (!holder && heldElsewhere) continue;
           // A record the substituted collections never held stays closed, whatever `many` generates.
           next.flags[flag] = holder ? stressId(holder.entity, value) : `${value}\u0000none`;
         }

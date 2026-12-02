@@ -151,8 +151,8 @@ class Reach {
         ? [
             ...text
               .replace(/\/\*[\s\S]*?\*\//g, (c) => ' '.repeat(c.length))
-              .matchAll(/@import(?:\s|\/\*[\s\S]*?\*\/)*(?:url\(\s*)?['"]?([^'"\s)]+)['"]?/g),
-          ].map((m) => m[1] as string)
+              .matchAll(/@import\s*(?:url\(\s*)?(?:"([^"]+)"|'([^']+)'|([^'"\s)]+))/g),
+          ].map((m) => (m[1] ?? m[2] ?? m[3]) as string)
         : moduleSpecifiers(file, text);
       for (const spec of specs) {
         if (!/^\.{1,2}\//.test(spec)) continue;
