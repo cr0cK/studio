@@ -254,9 +254,12 @@ These Git instructions apply to standalone runs. In a live session use the serve
 
 ## First version: system before pages
 
-On an empty `design/`: `studio init` (add `--extract <paths>` for a brownfield product, then read
+When `design/` is missing: `studio init` (add `--extract <paths>` for a brownfield product, then read
 `design/extract/debt.md`), apply the settings the brief states to `design/studio.json` (`minTarget`,
-`viewports`), commit it as `design: init`, write `## Intent`. Each step ends with
+`viewports`), commit it as `design: init`, write `## Intent`. `studio init` never overwrites: it
+exits 2 when `design` exists, even as an empty directory. Remove an empty `design/` (`rmdir design`)
+and run it again; a `design/` that holds files but no `studio.json` is not yours to delete: stop
+and report it to the owner. Each step ends with
 its work done, you set `stage` in `design/studio.json` to the step's stage (`ia`, `direction`, `kit`,
 `layout`, `pages`) and `studio check` is clean at it (`error` findings gone); it is committed on the owner's acceptance (interactive: after the IA, after
 the direction, at the end; unattended: after each step). No page beyond the sample is filled before
