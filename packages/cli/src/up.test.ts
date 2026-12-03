@@ -126,6 +126,7 @@ const STUDIO_PERMISSIONS = {
     'Read(design/.studio/settings.json)',
     'Read(design/.studio/open.html)',
     'Read(design/.studio/agent.log)',
+    'Read(design/.studio/agent.log.1)',
     'Read(design/.studio/state.json)',
     'Read(design/.studio/*.tmp)',
     'Read(design/.studio/lock*)',

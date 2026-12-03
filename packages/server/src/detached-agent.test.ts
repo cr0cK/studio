@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +30,7 @@ import {
 } from './test-support.js';
 
 const command = fileURLToPath(new URL('../fixtures/fake-claude.mjs', import.meta.url));
+const LOG_LIMIT = 5 * 1024 * 1024;
 const args = [
   '-p',
   '--input-format',
@@ -432,10 +441,48 @@ test('records the session and group ids privately and drains both output pipes',
   expect(statSync(join(fake.dir, 'session.json')).mode & 0o777).toBe(0o600);
   const log = join(fake.dir, 'agent.log');
   expect(statSync(log).mode & 0o777).toBe(0o600);
-  const output = readFileSync(log, 'utf8');
+  expect(statSync(log).size).toBeLessThan(LOG_LIMIT);
+  expect(statSync(`${log}.1`).size).toBeGreaterThanOrEqual(LOG_LIMIT);
+  expect(statSync(`${log}.1`).mode & 0o777).toBe(0o600);
+  const output = readFileSync(`${log}.1`, 'utf8') + readFileSync(log, 'utf8');
   expect(output).toContain('{"session_id":"oversized-line-tail"}\n');
   expect(output).toContain(`{"type":"system","subtype":"init","session_id":"${sessionId}"}\n`);
   expect(output).toContain('fake Claude stderr\n');
+});
+
+test('keeps draining after a failed archive rename and retries after the agent ends', async () => {
+  const fake = fixture();
+  const log = join(fake.dir, 'agent.log');
+  const archive = `${log}.1`;
+  mkdirSync(archive, { recursive: true });
+  writeFileSync(`${archive}.tmp`, 'interrupted copy', { mode: 0o600 });
+  writeFileSync(log, Buffer.alloc(LOG_LIMIT, 'x'), { mode: 0o600 });
+
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const studio = await fake.start();
+    try {
+      await expect.poll(() => studio.bridge.agentState()).toBe('connected');
+      await expect.poll(() => readFileSync(log).includes('fake Claude stderr\n')).toBe(true);
+      expect(statSync(log).size).toBeGreaterThan(LOG_LIMIT);
+      expect(statSync(archive).isDirectory()).toBe(true);
+      const first = groupOf(studio);
+      process.kill(first, 'SIGKILL');
+      await expect.poll(() => studio.agent?.pgid ?? first).not.toBe(first);
+      process.kill(groupOf(studio), 'SIGKILL');
+      await expect.poll(() => studio.bridge.agentState()).toBe('ended');
+
+      rmdirSync(archive);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(statSync(log).size).toBeLessThan(LOG_LIMIT);
+      expect(readFileSync(archive).includes('fake Claude stderr\n')).toBe(true);
+      expect(existsSync(`${archive}.tmp`)).toBe(false);
+    } finally {
+      await studio.close();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('rejects a second decision during shutdown and lets the running Accept finish', async () => {
