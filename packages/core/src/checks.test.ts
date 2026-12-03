@@ -282,6 +282,16 @@ describe('asset', () => {
     const present = { ...files, 'design/fonts/Inter-Regular.woff2': '' };
     expect(run(present)).toEqual([]);
   });
+  test('a font file key that is not a weight, even when the file exists', () => {
+    const file = 'design/tokens/type.json';
+    const files = editJson(base, file, (j) => {
+      j.type.family.sans.$extensions = { studio: { fontFiles: { book: 'Inter-Book.ttf' } } };
+    });
+    const found = only({ ...files, 'design/fonts/Inter-Book.ttf': '' }, 'asset', 1);
+    const hit = at(found, file, { pointer: '/type/family/sans/$extensions/studio/fontFiles/book' });
+    expect(hit.message).toContain('"book"');
+    expect(hit.message).toContain('type.family.sans');
+  });
   test('an icon without its drawing, and a drawing without its entry', () => {
     const gone = { ...base };
     delete gone['design/icons/add.svg'];

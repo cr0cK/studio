@@ -1,6 +1,45 @@
-import { loadModel } from '@studio/core';
+import { initFiles, loadModel } from '@studio/core';
 import { expect, test } from 'vitest';
-import { shellMeasures } from './css.js';
+import { fontFaceCss, shellMeasures } from './css.js';
+
+test('a font file key that is not a weight does not supply a 400 face', () => {
+  const files = initFiles(
+    {
+      'tokens/color.light.json': '{"color":{}}',
+      'tokens/color.dark.json': '{"color":{}}',
+      'tokens/space.json': '{"space":{}}',
+      'tokens/size.json': '{"size":{}}',
+      'tokens/radius.json': '{"radius":{}}',
+      'tokens/elevation.json': '{"elevation":{}}',
+      'tokens/size-class.json': '{"size-class":{}}',
+      'tokens/type.json': JSON.stringify({
+        type: {
+          family: {
+            sans: {
+              $type: 'fontFamily',
+              $value: 'Inter',
+              $extensions: { studio: { fontFiles: { book: 'Inter-Book.ttf' } } },
+            },
+          },
+          body: {
+            $type: 'typography',
+            $value: {
+              fontFamily: '{type.family.sans}',
+              fontSize: { value: 16, unit: 'px' },
+              fontWeight: 400,
+              lineHeight: 1.5,
+              letterSpacing: { value: 0, unit: 'px' },
+            },
+          },
+        },
+      }),
+    },
+    'Test',
+  );
+  const { model } = loadModel(files);
+  expect(model.tokens?.light.get('type.body')?.value).toMatchObject({ fontWeight: 400 });
+  expect(fontFaceCss(model, { 'Inter-Book.ttf': 'AA==' })).toBe('');
+});
 
 const archetype = (name: string, panes: number) =>
   JSON.stringify({
