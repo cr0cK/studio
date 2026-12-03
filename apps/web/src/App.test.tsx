@@ -6,22 +6,25 @@ import { Chat } from './Chat';
 
 test('renders the design tabs and the studio panels', () => {
   const html = renderToString(<App />);
-  for (const tab of [...TABS, 'Chat', 'References', 'Activity', 'Findings']) {
+  for (const tab of [...TABS, 'Chat', 'References', 'Activity', 'Findings', 'History']) {
     expect(html).toContain(tab);
   }
   expect(html).toContain('aria-controls="panel-References"');
   expect(html).toContain('aria-labelledby="tab-References" hidden=""');
-  expect(html).not.toContain('History');
+  expect(html).toContain('aria-controls="panel-History"');
+  expect(html).toContain('aria-labelledby="tab-History" hidden=""');
 });
 
-test('keyboard navigation visits References between Chat and Activity', () => {
+test('keyboard navigation visits all five studio panels and wraps around', () => {
   expect(panelAfterKey('Chat', 'ArrowRight')).toBe('References');
   expect(panelAfterKey('References', 'ArrowRight')).toBe('Activity');
   expect(panelAfterKey('Activity', 'ArrowLeft')).toBe('References');
   expect(panelAfterKey('References', 'ArrowLeft')).toBe('Chat');
-  expect(panelAfterKey('Chat', 'ArrowLeft')).toBe('Findings');
+  expect(panelAfterKey('Chat', 'ArrowLeft')).toBe('History');
+  expect(panelAfterKey('Findings', 'ArrowRight')).toBe('History');
+  expect(panelAfterKey('History', 'ArrowRight')).toBe('Chat');
   expect(panelAfterKey('References', 'Home')).toBe('Chat');
-  expect(panelAfterKey('References', 'End')).toBe('Findings');
+  expect(panelAfterKey('References', 'End')).toBe('History');
 });
 
 const snapshot = (over: Partial<Snapshot> = {}): Snapshot => ({

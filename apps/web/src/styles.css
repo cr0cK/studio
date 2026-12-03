@@ -370,6 +370,7 @@ select {
   gap: 0.15rem;
   padding-inline: 0.5rem;
   border-bottom: 1px solid #8884;
+  overflow-x: auto;
 }
 .panel-tabs button[role="tab"] {
   flex: 1;
@@ -616,7 +617,8 @@ select {
 }
 .status-chip.ready,
 .status-chip.passed,
-.status-chip.accepted {
+.status-chip.accepted,
+.status-chip.added {
   background: #35a05b33;
 }
 .status-chip.warning,
@@ -625,7 +627,9 @@ select {
   background: #f5c84250;
 }
 .status-chip.error,
-.status-chip.failed {
+.status-chip.failed,
+.status-chip.refused,
+.status-chip.removed {
   background: #e04d513d;
 }
 .activity-plan {
@@ -745,4 +749,98 @@ button.finding:hover,
 .diagnostic-drawing .drawing-frame {
   border-radius: 0;
   box-shadow: none;
+}
+.history-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.history-entry {
+  padding: 0.45rem 0.5rem;
+  border-bottom: 1px solid #8884;
+}
+.history-list > .history-selected {
+  background: #5485d637;
+}
+.history-row {
+  display: grid;
+  gap: 0.25rem;
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+button.history-row {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+button.history-row:hover strong {
+  text-decoration: underline;
+}
+.history-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.history-entry .card-actions,
+#history-undo-reason {
+  margin-block: 0.4rem 0;
+}
+.history-states.segments {
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  max-height: 7rem;
+  overflow: auto;
+  border-radius: 0;
+}
+.history-states button[aria-selected="true"] {
+  background: #5485d637;
+  font-weight: 600;
+}
+.history-states .status-chip {
+  margin-inline-start: 0.35rem;
+}
+.history-more {
+  padding: 0.25rem 1rem;
+}
+.history-drawings {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.history-drawings[data-missing-side="before"] figure:first-child iframe,
+.history-drawings[data-missing-side="after"] figure:last-child iframe {
+  max-width: 100%;
+  max-height: 100%;
+  /* biome-ignore lint/complexity/noImportantStyles: Override the inline scale so the message stays readable. */
+  transform: none !important;
+}
+figure.drawing {
+  margin: 0;
+}
+.review-card.history-dialog {
+  box-sizing: border-box;
+  width: min(28rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 1rem;
+  color: CanvasText;
+}
+.history-dialog::backdrop {
+  background: #0008;
+}
+.history-dialog h2 {
+  margin-top: 0;
+  font-size: 1rem;
+}
+.card-actions button.danger {
+  border-color: #b42327;
+  background: #b42327;
+  color: #fff;
+}
+.card-actions button.danger:disabled {
+  opacity: 0.5;
 }

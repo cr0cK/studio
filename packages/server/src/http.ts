@@ -6,6 +6,7 @@ import type { AgentTools } from './agent-tools.js';
 import { ApiError } from './arguments.js';
 import { type Bridge, decisions } from './bridge.js';
 import { type Canvas, fontPath } from './canvas.js';
+import type { History } from './history.js';
 
 const MAX_BODY = 256 * 1024;
 /** The longest `studio inbox --wait` the server holds open. */
@@ -54,6 +55,7 @@ export interface HttpOptions {
   token: string;
   bridge: Bridge;
   canvas: Canvas;
+  history: History;
   tools: AgentTools;
   /** The built page; the server answers 503 where it is missing. */
   webDir: string | undefined;
@@ -159,7 +161,7 @@ export function createHandler(o: HttpOptions) {
   const cookieName = `studio_${o.port}`;
   const hosts = new Set([`127.0.0.1:${o.port}`, `localhost:${o.port}`]);
   const origins = new Set([`http://127.0.0.1:${o.port}`, `http://localhost:${o.port}`]);
-  const { bridge, canvas } = o;
+  const { bridge, canvas, history } = o;
 
   // Draw-specific headers apply to refusals and redirects as well as to rendered documents.
   const sendDrawing = (res: ServerResponse, status: number, html: string) =>
@@ -185,6 +187,26 @@ export function createHandler(o: HttpOptions) {
     const { pathname } = url;
     const method = req.method ?? 'GET';
     if (pathname.startsWith('/draw/')) {
+      if (pathname.startsWith('/draw/history/')) {
+        const match = /^\/draw\/history\/([^/]+)\/(before|after)\/([^/]+)$/.exec(pathname);
+        const commit = match?.[1];
+        const side = match?.[2];
+        const encoded = match?.[3];
+        if (!commit || (side !== 'before' && side !== 'after') || !encoded)
+          return sendDrawing(res, 400, 'Invalid history drawing');
+        let item: string;
+        try {
+          item = decodeURIComponent(encoded);
+        } catch {
+          return sendDrawing(res, 400, 'Invalid history drawing');
+        }
+        if (!/^state:[^/]+$/.test(item)) return sendDrawing(res, 400, 'Invalid history drawing');
+        const gone = new AbortController();
+        res.once('close', () => gone.abort());
+        const { status, html } = await history.draw(commit, side, item, url, gone.signal);
+        if (!res.destroyed) sendDrawing(res, status, html);
+        return;
+      }
       if (pathname.startsWith('/draw/iteration/')) {
         const match = /^\/draw\/iteration\/([1-9]\d*)\/(before|after)\/([^/]+)$/.exec(pathname);
         const id = match?.[1];
@@ -281,18 +303,43 @@ export function createHandler(o: HttpOptions) {
             json(res, 200, states);
           },
         },
+        '/api/history': {
+          method: 'GET',
+          run: async () => json(res, 200, await history.entries(bridge.historySource())),
+        },
+        '/api/history/commit': {
+          method: 'GET',
+          run: async () =>
+            json(
+              res,
+              200,
+              await history.detail(url.searchParams.get('commit'), bridge.iterationOpen),
+            ),
+        },
+        '/api/history/undo': post((body) => bridge.undoDesignCommit(body), true),
         [fontPath]: {
           method: 'GET',
           run: async () => {
             const path = url.searchParams.get('path') ?? '';
-            const id = url.searchParams.get('iteration');
-            const record = id !== null && review(id, url);
-            const data =
-              id === null
-                ? canvas.font(path)
-                : record
-                  ? await canvas.reviewFont(record, url.searchParams.get('side') ?? '', path)
-                  : undefined;
+            const commit = url.searchParams.get('commit');
+            const side = url.searchParams.get('side');
+            const iteration = url.searchParams.get('iteration');
+            let data: string | undefined;
+            if (commit !== null) {
+              if (
+                iteration !== null ||
+                (side !== 'before' && side !== 'after') ||
+                path.split('/').some((part) => part === '' || part === '.' || part === '..') ||
+                /[\\\p{Cc}]/u.test(path)
+              )
+                throw new ApiError('invalid-argument', 'Invalid history font parameters');
+              data = await history.font(commit, side, path);
+            } else if (iteration === null) {
+              data = canvas.font(path);
+            } else {
+              const record = review(iteration, url);
+              if (record) data = await canvas.reviewFont(record, side ?? '', path);
+            }
             if (data === undefined) return send(res, 404, 'Font not found');
             const type = FONT_TYPE[extname(path)] ?? 'application/octet-stream';
             return send(res, 200, Buffer.from(data, 'base64'), type);
@@ -470,7 +517,8 @@ export function createHandler(o: HttpOptions) {
       if (res.headersSent) return void res.end();
       if (draw) return sendDrawing(res, 500, 'The studio drawing failed');
       if (error instanceof ApiError) {
-        return json(res, error.status, { error: { code: error.code, message: error.message } });
+        const { code, message, files } = error;
+        return json(res, error.status, { error: { code, message, files } });
       }
       json(res, 500, { error: { code: 'internal', message: 'the studio server failed' } });
     }

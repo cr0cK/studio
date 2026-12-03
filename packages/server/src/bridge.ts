@@ -1,6 +1,6 @@
 import type { ServerResponse } from 'node:http';
 import { type Annotation, Annotations } from './annotations.js';
-import { ApiError, fields, gitId, integer, oneOf, text } from './arguments.js';
+import { ApiError, fields, gitId, integer, isSha1, oneOf, text } from './arguments.js';
 import type { DesignEvent } from './canvas.js';
 import {
   artifactExists,
@@ -12,6 +12,7 @@ import {
 } from './checkpoints.js';
 import type { DetachedAgent } from './detached-agent.js';
 import type { FindingsSnapshot } from './findings.js';
+import type { HistorySource } from './history.js';
 import { designChanges, gitHead, matchesBaseline } from './iteration-git.js';
 import {
   type IterationError,
@@ -594,6 +595,46 @@ export class Bridge {
     return value(await this.iterations[action](id, snapshot));
   }
 
+  get iterationOpen(): boolean {
+    return this.iterations.current !== null;
+  }
+
+  async undoDesignCommit(body: Record<string, unknown>): Promise<{ commit: string }> {
+    fields(body, ['commit']);
+    if (!isSha1(body.commit))
+      throw new ApiError('invalid-argument', 'commit must be a 40-character Git object id');
+    const result = await this.iterations.undoDesignCommit(body.commit.toLowerCase());
+    if (!result.ok) {
+      const { code, message, files } = result.error;
+      if (code === 'undo-conflict' || code === 'undo-unavailable' || code === 'not-undoable')
+        throw new ApiError(code, message, 409, files);
+      throw new ApiError(code === 'undo-unsafe' ? code : 'git', message, 500);
+    }
+    this.changed();
+    return result.value;
+  }
+
+  historySource() {
+    const iterations = this.iterations.list();
+    const completed = iterations.filter(({ ended }) => ended !== null);
+    const membership = new Map<number, number>();
+    for (const record of completed) {
+      for (const id of record.annotations) if (!membership.has(id)) membership.set(id, record.id);
+    }
+    return {
+      iterations,
+      completed,
+      annotations: this.annotations.pins.map(({ at: _at, ...pin }) => ({
+        ...pin,
+        queued: !this.publishedPins.has(pin.id),
+        iteration: membership.get(pin.id) ?? null,
+      })),
+    } satisfies HistorySource & {
+      completed: typeof completed;
+      annotations: Snapshot['annotations'];
+    };
+  }
+
   reviewIteration(id?: number): IterationRecord | undefined {
     const record = this.iterations.current;
     if (
@@ -814,11 +855,7 @@ export class Bridge {
       baselineMoved: current.id === checked?.id && !!baseline && baseline.ok && !baseline.value,
     };
     if (!iteration && this.iterations.error) warnings.push(this.iterations.error.message);
-    const completed = this.iterations.list().filter((record) => record.ended !== null);
-    const membership = new Map<number, number>();
-    for (const record of completed) {
-      for (const id of record.annotations) if (!membership.has(id)) membership.set(id, record.id);
-    }
+    const { completed, annotations } = this.historySource();
     const annotationAsks: Snapshot['annotationAsks'] = {};
     for (const item of this.store.chat) {
       if (item.kind === 'ask' && item.annotation !== undefined) {
@@ -882,11 +919,7 @@ export class Bridge {
         })),
       })),
       chat,
-      annotations: this.annotations.pins.map(({ at: _at, ...pin }) => ({
-        ...pin,
-        queued: !this.publishedPins.has(pin.id),
-        iteration: membership.get(pin.id) ?? null,
-      })),
+      annotations,
       annotationAsks,
       iteration,
       recentIterations: completed

@@ -1,11 +1,22 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 
 export interface GitError {
-  code: 'git' | 'changed-since-review' | 'log';
+  code:
+    | 'git'
+    | 'changed-since-review'
+    | 'log'
+    | 'not-undoable'
+    | 'undo-unavailable'
+    | 'undo-conflict'
+    | 'undo-unsafe';
   message: string;
+  files?: string[];
+  abortError?: string;
 }
 
 export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitError };
@@ -27,18 +38,24 @@ export interface AcceptIntent extends GitHead {
 
 export interface GitOptions {
   signal?: AbortSignal;
+  undoTimeoutMs?: number;
+  undoKillWaitMs?: number;
 }
 
 export const changedSinceReview: GitError = {
   code: 'changed-since-review',
   message: 'design/ changed since review',
 };
+export const unsafeUndo: GitError = {
+  code: 'undo-unsafe',
+  message: 'Undo failed and the checkout is not as it was; run git status.',
+};
 
 // The server's private files stay out of the index even while someone is editing .gitignore.
 const paths = ['design/', ':(exclude)design/.studio'];
 export const resetDesignCommand = 'git reset -q -- design/';
 
-class GitFailure extends Error {
+export class GitFailure extends Error {
   constructor(
     readonly error: GitError,
     readonly exit?: number,
@@ -47,7 +64,7 @@ class GitFailure extends Error {
   }
 }
 
-async function result<T>(operation: () => Promise<T>): Promise<GitResult<T>> {
+export async function result<T>(operation: () => Promise<T>): Promise<GitResult<T>> {
   try {
     return { ok: true, value: await operation() };
   } catch (error) {
@@ -61,11 +78,160 @@ async function result<T>(operation: () => Promise<T>): Promise<GitResult<T>> {
   }
 }
 
-function git(root: string, args: string[], options: GitOptions, index?: string): Promise<string> {
+const exec = promisify(execFile);
+
+async function waitForKilledGroup(pid: number, signal: AbortSignal): Promise<void> {
+  for (;;) {
+    signal.throwIfAborted();
+    try {
+      process.kill(-pid, 0);
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return;
+      throw error;
+    }
+    // Close waits for inherited pipes, but a hook can redirect them. Orphaned zombies
+    // may still occupy the group until their new parent reaps them.
+    const { stdout } = await exec('ps', ['-ax', '-o', 'pgid=', '-o', 'stat='], {
+      signal,
+      killSignal: 'SIGKILL',
+    });
+    const live = stdout
+      .trim()
+      .split('\n')
+      .some((line) => {
+        const [group, state] = line.trim().split(/\s+/);
+        return group === String(pid) && !state?.startsWith('Z');
+      });
+    if (!live) return;
+    await delay(10, undefined, { signal });
+  }
+}
+
+function undoGit(
+  root: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  options: GitOptions & { maxBuffer?: number },
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const {
+      signal,
+      undoTimeoutMs = 60_000,
+      undoKillWaitMs = 5000,
+      maxBuffer = 16 * 1024 * 1024,
+    } = options;
+    const command = `git ${args[0]}`;
+    if (signal?.aborted) {
+      reject(new GitFailure({ code: 'git', message: `${command} was aborted` }));
+      return;
+    }
+    const group = process.platform !== 'win32';
+    const child = spawn('git', ['-c', 'core.fsmonitor=false', ...args], {
+      cwd: root,
+      env,
+      detached: group,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stopped: string | undefined;
+    let killDeadline: AbortSignal | undefined;
+    let spawnError: Error | undefined;
+    const clean = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      killDeadline?.removeEventListener('abort', failGroup);
+    };
+    const failGroup = () => {
+      clean();
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.unref();
+      reject(
+        new GitFailure({
+          ...unsafeUndo,
+          message: `${unsafeUndo.message} A process of the revert did not exit.`,
+        }),
+      );
+    };
+    const stop = (message: string) => {
+      if (stopped) return;
+      stopped = message;
+      if (child.pid === undefined) return;
+      // Start the deadline before waiting for close. A stuck process can hold a pipe open.
+      killDeadline = AbortSignal.timeout(undoKillWaitMs);
+      killDeadline.addEventListener('abort', failGroup, { once: true });
+      try {
+        if (group) process.kill(-child.pid, 'SIGKILL');
+        else child.kill('SIGKILL');
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) {
+          spawnError = error instanceof Error ? error : new Error(String(error));
+        }
+      }
+    };
+    const timer = setTimeout(() => stop(`${command} timed out`), undoTimeoutMs);
+    const abort = () => stop(`${command} was aborted`);
+    signal?.addEventListener('abort', abort, { once: true });
+    const collect = (stream: typeof child.stdout) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      stream.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > maxBuffer) stop(`${command} exceeded its output limit`);
+        else chunks.push(chunk);
+      });
+      return () => Buffer.concat(chunks).toString('utf8');
+    };
+    const stdout = collect(child.stdout);
+    const stderr = collect(child.stderr);
+    child.once('error', (error) => {
+      spawnError = error;
+    });
+    child.once('close', (exit) => {
+      if (killDeadline?.aborted) return;
+      const groupClosed =
+        killDeadline && group && child.pid !== undefined
+          ? waitForKilledGroup(child.pid, killDeadline)
+          : Promise.resolve();
+      groupClosed.then(
+        () => {
+          clean();
+          if (exit === 0 && !stopped && !spawnError) {
+            resolve(stdout());
+            return;
+          }
+          const detail =
+            stopped ??
+            (stderr().trim() || stdout().trim() || spawnError?.message || `${command} failed`);
+          reject(
+            new GitFailure(
+              { code: 'git', message: detail.replace(/\s*\r?\n\s*/g, ' ') },
+              exit ?? undefined,
+            ),
+          );
+        },
+        () => {
+          if (!killDeadline?.aborted) failGroup();
+        },
+      );
+    });
+  });
+}
+
+export function git(
+  root: string,
+  args: string[],
+  options: GitOptions & { undo?: true; maxBuffer?: number },
+  index?: string,
+): Promise<string> {
   const env: NodeJS.ProcessEnv = { ...process.env, LC_ALL: 'C' };
   for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE'])
     delete env[key];
   if (index !== undefined) env.GIT_INDEX_FILE = index;
+  if (options.undo) {
+    env.GIT_EDITOR = 'true';
+    env.GIT_TERMINAL_PROMPT = '0';
+    return undoGit(root, args, env, options);
+  }
   return new Promise((resolve, reject) => {
     let output: string;
     let failure: GitFailure | undefined;
@@ -76,6 +242,7 @@ function git(root: string, args: string[], options: GitOptions, index?: string):
         cwd: root,
         env,
         timeout: 30_000,
+        ...(options.maxBuffer !== undefined && { maxBuffer: options.maxBuffer }),
         killSignal: 'SIGKILL',
         ...(options.signal && { signal: options.signal }),
       },
@@ -86,7 +253,10 @@ function git(root: string, args: string[], options: GitOptions, index?: string):
         }
         const detail = stderr.trim() || error.message;
         failure = new GitFailure(
-          { code: 'git', message: `git ${args[0]}: ${detail}` },
+          {
+            code: 'git',
+            message: `git ${args[0]}: ${detail}`,
+          },
           typeof error.code === 'number' ? error.code : undefined,
         );
       },
@@ -100,7 +270,7 @@ function git(root: string, args: string[], options: GitOptions, index?: string):
   });
 }
 
-async function readHead(root: string, options: GitOptions): Promise<GitHead> {
+export async function readHead(root: string, options: GitOptions): Promise<GitHead> {
   let ref: string | null;
   try {
     ref = (await git(root, ['symbolic-ref', '-q', 'HEAD'], options)).trim();

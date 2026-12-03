@@ -1,9 +1,10 @@
-/** A failure of an API call, as the studio MCP reports it: `{ code, message }`. */
+/** A failure of an API call: `{ code, message, files? }`. */
 export class ApiError extends Error {
   constructor(
     readonly code: string,
     message: string,
     readonly status = 400,
+    readonly files?: string[],
   ) {
     super(message);
   }
@@ -62,4 +63,8 @@ export function gitId(value: unknown, what: string): string | null {
     return value;
   }
   throw new ApiError('invalid-argument', `${what} must be a Git object id or null`);
+}
+
+export function isSha1(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 40 && /^[a-f0-9]{40}$/i.test(value);
 }

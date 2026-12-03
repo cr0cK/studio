@@ -9,6 +9,7 @@ import { Canvas } from './canvas.js';
 import { Commands } from './commands.js';
 import { DetachedAgent } from './detached-agent.js';
 import { type CheckRunner, Findings } from './findings.js';
+import { History } from './history.js';
 import { createHandler } from './http.js';
 import { acquireLock, type LockHandle, type LockResult } from './lock.js';
 import type { downloadImage } from './reference-download.js';
@@ -172,10 +173,12 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
   let agent: DetachedAgent | undefined;
   let bridge: Bridge;
   let canvas: Canvas;
+  let history: History;
   const findings = new Findings(o.root, o.checkRunner ?? (() => tools.checkChanged()), () =>
     bridge.findingsChanged(),
   );
   try {
+    history = new History(o.root);
     bridge = new Bridge(new Store(studioDir), {
       mode: o.mode,
       agent: o.agent,
@@ -220,6 +223,7 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
       if (detached) await bridgeClosed.catch(() => undefined);
       const servicesClosed = Promise.allSettled([
         Promise.resolve().then(() => canvas.close()),
+        history.close(),
         bridgeClosed,
         findings.close(),
         commands.close(),
@@ -248,7 +252,7 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
     const range = o.ports ?? { first: PORT_FIRST, last: PORT_LAST };
     for (let candidate = range.first; candidate <= range.last && !server; candidate++) {
       const attempt = createServer(
-        createHandler({ port: candidate, token, bridge, canvas, tools, webDir: o.webDir }),
+        createHandler({ port: candidate, token, bridge, canvas, history, tools, webDir: o.webDir }),
       );
       if ((await listenOn(attempt, candidate)) === 'listening') {
         server = attempt;

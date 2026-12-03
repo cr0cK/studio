@@ -130,6 +130,40 @@ export interface Review {
   viewports: Record<Side, ModelSnapshot['viewports']>;
 }
 
+export interface HistoryEntry {
+  id: string;
+  summary: string;
+  date: string;
+  outcome: 'accepted' | 'refused' | 'abandoned' | null;
+  seconds: number | null;
+  commit: string | null;
+  kind: 'design' | 'revert' | null;
+  iteration: number | null;
+  pins: Pick<Annotation, 'id' | 'component' | 'variant' | 'type' | 'node' | 'comment'>[];
+}
+
+export type HistoryUndo =
+  | { offered: false }
+  | { offered: true; enabled: true }
+  | { offered: true; enabled: false; reason: string };
+
+export interface HistoryCommit {
+  commit: string;
+  subject: string;
+  date: string;
+  parent: string | null;
+  states: { id: string; label: string; status: 'changed' | 'added' | 'removed' }[];
+  more: number;
+  viewports: Review['viewports'];
+  undo: HistoryUndo;
+}
+
+export interface HistoryUndoError {
+  code: string;
+  message: string;
+  files?: string[];
+}
+
 export interface ReferenceItem {
   id: string;
   title: string;
@@ -314,6 +348,25 @@ export async function postDecision(path: string, body: unknown): Promise<string 
     if (result.applied === false) return 'This action is no longer available.';
   } catch {
     return 'Couldn’t confirm the action with studio.';
+  }
+}
+
+export async function postHistoryUndo(
+  commit: string,
+): Promise<{ commit: string } | { error: HistoryUndoError }> {
+  try {
+    const res = await fetch('/api/history/undo', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ commit }),
+    });
+    const result = await res.json().catch(() => undefined);
+    if (res.ok && typeof result?.commit === 'string') return { commit: result.commit };
+    return {
+      error: result?.error ?? { code: 'response', message: `Studio answered ${res.status}.` },
+    };
+  } catch {
+    return { error: { code: 'network', message: 'Couldn’t confirm the undo with studio.' } };
   }
 }
 

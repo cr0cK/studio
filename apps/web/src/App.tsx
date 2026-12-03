@@ -7,12 +7,15 @@ import { Chat, useAnswers } from './Chat';
 import { Drawing, frameIds, PreviewDrawing, SIZES, type Size, type Theme } from './Drawing';
 import { useStudio } from './design';
 import { type FindingControls, FindingsPanel, type Preview } from './Findings';
+import { HistoryComparison, HistoryList } from './HistoryPanel';
+import { historyKey } from './history';
 import { DirtyDesignCard, IterationCard } from './Iteration';
 import { References } from './References';
 import { useReview } from './review';
+import { useHistory } from './useHistory';
 
 export const TABS = ['Pages', 'Kit', 'Layout'] as const;
-const PANELS = ['Chat', 'References', 'Activity', 'Findings'] as const;
+const PANELS = ['Chat', 'References', 'Activity', 'Findings', 'History'] as const;
 const NO_PINS: readonly Annotation[] = [];
 export type Tab = (typeof TABS)[number];
 
@@ -114,6 +117,7 @@ export function App() {
   const [tab, setTab] = useState<Tab>('Pages');
   const [panel, setPanel] = useState<(typeof PANELS)[number]>('Chat');
   const [choice, setChoice] = useState<string>();
+  const [historyCommit, setHistoryCommit] = useState<string>();
   const [size, setSize] = useState<Size>('1280');
   const [theme, setTheme] = useState<Theme>('light');
   const [extra, setExtra] = useState('');
@@ -146,6 +150,24 @@ export function App() {
       ? iteration
       : undefined;
   const { identity: reviewId, result: reviewResult, reload } = useReview(comparing, connected);
+  const [previousReviewId, setPreviousReviewId] = useState(reviewId);
+  if (previousReviewId !== reviewId) {
+    setPreviousReviewId(reviewId);
+    if (reviewId) setHistoryCommit(undefined);
+  }
+  const historyGone = useCallback((commit: string) => {
+    setHistoryCommit((current) => (current === commit ? undefined : current));
+  }, []);
+  const history = useHistory(historyCommit, historyKey(snapshot), connected, historyGone);
+  const historyEntries = history.entries;
+  const historyDetail = history.detail;
+  if (
+    historyCommit &&
+    historyEntries &&
+    !historyEntries.some(({ commit }) => commit === historyCommit)
+  ) {
+    setHistoryCommit(undefined);
+  }
   const review = reviewResult?.review;
   const [comparison, setComparison] = useState<{ reviewId: string; side: Side; item?: string }>();
   const [opened, setOpened] = useState<{ preview: Preview; reviewId: string | undefined }>();
@@ -162,17 +184,22 @@ export function App() {
   const side = reviewingTouched ? (comparisonChoice?.side ?? 'after') : 'after';
   const reviewState = states.find(({ id }) => reviewItem === `state:${id}`);
   const activeState = state ?? (selected?.startsWith('state:') ? states[0] : undefined);
-  const viewports =
-    review && !preview
+  const viewports = historyCommit
+    ? { ...historyDetail?.viewports.before, ...historyDetail?.viewports.after }
+    : review && !preview
       ? { ...review.viewports[side === 'after' ? 'before' : 'after'], ...review.viewports[side] }
       : (model?.viewports ?? {});
   const extraChoices = (
-    (review && side === 'before' ? undefined : review ? reviewState : activeState)?.viewports ??
-    Object.keys(viewports)
+    (historyCommit || (review && side === 'before')
+      ? undefined
+      : review
+        ? reviewState
+        : activeState
+    )?.viewports ?? Object.keys(viewports)
   ).filter((id) => Object.hasOwn(viewports, id));
   const viewport = extraChoices.includes(extra) ? extra : '';
   const drawingKey =
-    !preview && reviewId && reviewItem
+    !historyCommit && !preview && reviewId && reviewItem
       ? JSON.stringify([reviewId, reviewItem, side, size, viewport, theme])
       : undefined;
   const [frames, setFrames] = useState<{
@@ -237,6 +264,7 @@ export function App() {
   }
 
   function choose(item: string) {
+    setHistoryCommit(undefined);
     setOpened(undefined);
     setChoice(item);
     if (reviewId) setComparison({ reviewId, side, item });
@@ -249,6 +277,7 @@ export function App() {
   }
 
   function openPreview(preview: Preview) {
+    setHistoryCommit(undefined);
     setOpened({ preview, reviewId });
   }
 
@@ -335,7 +364,11 @@ export function App() {
             ))}
           </fieldset>
           {tree && model?.stage && (
-            <PanelTree {...{ tab, tree }} selected={preview ? undefined : item} select={choose} />
+            <PanelTree
+              {...{ tab, tree }}
+              selected={preview || historyCommit ? undefined : item}
+              select={choose}
+            />
           )}
         </nav>
         <section className="canvas" aria-label="Canvas">
@@ -364,6 +397,7 @@ export function App() {
               sessionEnded={agent === 'ended'}
               findings={snapshot?.findings}
               reviewControls={
+                !historyCommit &&
                 !preview &&
                 firstTouched && (
                   <div className="review-switch">
@@ -412,7 +446,17 @@ export function App() {
               </button>
             </div>
           )}
-          {preview ? (
+          {historyCommit ? (
+            <HistoryComparison
+              key={historyCommit}
+              detail={historyDetail}
+              error={history.detailError}
+              back={() => setHistoryCommit(undefined)}
+              reload={history.reload}
+              {...{ size, theme, viewports, annotations }}
+              extra={viewport}
+            />
+          ) : preview ? (
             <PreviewDrawing
               key={preview.href}
               {...{ preview, annotations }}
@@ -543,6 +587,26 @@ export function App() {
             hidden={panel !== 'Findings'}
           >
             <FindingsPanel result={snapshot?.findings} controls={findingControls} />
+          </div>
+          <div
+            id="panel-History"
+            className="panel-body"
+            role="tabpanel"
+            aria-labelledby="tab-History"
+            hidden={panel !== 'History'}
+          >
+            <HistoryList
+              entries={historyEntries}
+              error={history.listError}
+              detail={historyDetail}
+              selected={historyCommit}
+              connected={connected}
+              onSelect={(commit) => {
+                setOpened(undefined);
+                setHistoryCommit(commit);
+              }}
+              reload={history.reload}
+            />
           </div>
         </aside>
       </main>

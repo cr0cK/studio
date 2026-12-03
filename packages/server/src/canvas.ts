@@ -36,8 +36,8 @@ interface GoodDesign {
 
 export const fontPath = '/api/design-font';
 const reviewSide = ['before', 'after'] as const;
-type ReviewSide = (typeof reviewSide)[number];
-type ReviewDesign = {
+export type ReviewSide = (typeof reviewSide)[number];
+export type ReviewDesign = {
   snapshot: string | null;
   files: Record<string, string>;
   fonts: Record<string, string>;
@@ -77,7 +77,7 @@ function reviewDocument(html: string, snapshot: string | null) {
 
 const CODE_FILE = /\.(?:tsx?|jsx?|mjs|cjs)$/;
 const MAX_DRAW_ATTEMPTS = 5;
-type Drawing = { status: number; html: string };
+export type Drawing = { status: number; html: string };
 const reviewChangedDrawing: Drawing = { status: 409, html: 'The review changed' };
 const renderFailure = (file: string, message: string): Finding => ({
   check: 'render',
@@ -241,6 +241,105 @@ function diagnosticJob(model: Model, query: URLSearchParams): RenderJob | Drawin
     withLayout: page === '@layout' || stageAtLeast(model.studio?.stage ?? 'ia', 'layout'),
     hrefs: {},
   };
+}
+
+export function readReviewDesign(dir: string, snapshot: string | null): ReviewDesign {
+  if (snapshot === null) return { snapshot, files: {}, fonts: {} };
+  const files = readDesignFiles(dir);
+  const fonts = readFonts(dir);
+  const loaded = loadModel(files);
+  const errors = modelErrors(loaded);
+  return {
+    snapshot,
+    files,
+    fonts,
+    model: loaded.model,
+    ...(errors[0] && { error: `${errors[0].file} — ${errors[0].message}` }),
+  };
+}
+
+export function compareReviewDesigns(before: ReviewDesign, after: ReviewDesign) {
+  const changed = [
+    ...changedKeys(before.files, after.files),
+    ...changedKeys(before.fonts, after.fonts).map((path) => `design/fonts/${path}`),
+  ];
+  const states = (design: ReviewDesign) =>
+    design.model
+      ? impactedItems(design.model, changed).filter((id) => id.startsWith('state:'))
+      : [];
+  return {
+    states: [...new Set([...states(before), ...states(after)])].map((item) => {
+      const id = item.slice('state:'.length);
+      const model = after.model?.states.has(id) ? after.model : before.model;
+      const where = model?.states.get(id);
+      const state = model?.pages.find(({ id }) => id === where?.page)?.page.states[
+        where?.index ?? -1
+      ];
+      const status: 'changed' | 'added' | 'removed' = !before.model?.states.has(id)
+        ? 'added'
+        : !after.model?.states.has(id)
+          ? 'removed'
+          : 'changed';
+      return { id, label: state?.label ?? id, status };
+    }),
+    viewports: {
+      before: before.model?.studio?.viewports ?? {},
+      after: after.model?.studio?.viewports ?? {},
+    },
+  };
+}
+
+export async function drawReviewDesign(
+  design: ReviewDesign,
+  other: Model | undefined,
+  side: ReviewSide,
+  item: string,
+  url: URL,
+  fontQuery: (path: string) => URLSearchParams,
+): Promise<Drawing> {
+  const { model, fonts, snapshot, error } = design;
+  if (error) return { status: 409, html: `Could not draw: ${error}` };
+  const colon = item.indexOf(':');
+  const path =
+    colon < 0
+      ? `/draw/${item}`
+      : `/draw/${item.slice(0, colon)}/${encodeURIComponent(item.slice(colon + 1))}`;
+  const job = model && pageJob(model, path);
+  if (!job || !model) {
+    const message =
+      item === 'empty'
+        ? 'Nothing to draw yet'
+        : side === 'before'
+          ? 'No earlier version'
+          : 'No later version';
+    return {
+      status: 200,
+      html: reviewDocument(
+        `<!doctype html><html><head><meta charset="utf-8"></head><body><p>${message}</p></body></html>`,
+        snapshot,
+      ),
+    };
+  }
+  const viewportId = url.searchParams.get('viewport') ?? '1280';
+  const viewport = viewportOf(model, viewportId) ?? (other && viewportOf(other, viewportId));
+  const theme = url.searchParams.get('theme') ?? 'light';
+  if (!viewport || (theme !== 'light' && theme !== 'dark'))
+    return { status: 400, html: 'Unknown viewport or theme' };
+  // The extracted files have been read into memory. The worker needs only those bytes.
+  design.worker ??= new KitWorker(design.files, fonts, 10_000);
+  const { html } = await design.worker.render({
+    ...job,
+    viewport,
+    theme,
+    frame: sizeClassOf(viewport.width) === 'compact',
+    hrefs: Object.fromEntries(
+      [...model.states.keys()].map((id) => [id, `/draw/state/${encodeURIComponent(id)}`]),
+    ),
+    fontUrls: Object.fromEntries(
+      Object.keys(fonts).map((name) => [name, `${fontPath}?${fontQuery(name)}`]),
+    ),
+  });
+  return { status: 200, html: reviewDocument(html, snapshot) };
 }
 
 export class Canvas {
@@ -414,18 +513,7 @@ export class Canvas {
     const dir = await mkdtemp(join(studioDirOf(this.root), 'review-'));
     try {
       const snapshot = await extractDesign(this.root, source, dir, { signal });
-      if (snapshot === null) return { snapshot, files: {}, fonts: {} };
-      const files = readDesignFiles(dir);
-      const fonts = readFonts(dir);
-      const loaded = loadModel(files);
-      const errors = modelErrors(loaded);
-      return {
-        snapshot,
-        files,
-        fonts,
-        model: loaded.model,
-        ...(errors[0] && { error: `${errors[0].file} — ${errors[0].message}` }),
-      };
+      return readReviewDesign(dir, snapshot);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -498,29 +586,11 @@ export class Canvas {
 
   async reviewStates(record: IterationRecord) {
     const { before, after } = await this.reviewDesigns(this.reviewFor(record));
-    const changed = [
-      ...changedKeys(before.files, after.files),
-      ...changedKeys(before.fonts, after.fonts).map((path) => `design/fonts/${path}`),
-    ];
-    const states = (design: ReviewDesign) =>
-      design.model
-        ? impactedItems(design.model, changed).filter((id) => id.startsWith('state:'))
-        : [];
+    const { states, viewports } = compareReviewDesigns(before, after);
     return {
       snapshot: after.snapshot,
-      states: [...new Set([...states(before), ...states(after)])].map((item) => {
-        const id = item.slice('state:'.length);
-        const model = after.model?.states.has(id) ? after.model : before.model;
-        const where = model?.states.get(id);
-        const state = model?.pages.find(({ id }) => id === where?.page)?.page.states[
-          where?.index ?? -1
-        ];
-        return { id, label: state?.label ?? id };
-      }),
-      viewports: {
-        before: before.model?.studio?.viewports ?? {},
-        after: after.model?.studio?.viewports ?? {},
-      },
+      states: states.map(({ id, label }) => ({ id, label })),
+      viewports,
     };
   }
 
@@ -541,60 +611,21 @@ export class Canvas {
       review = this.reviewFor(record);
       const designs = await this.reviewDesigns(review);
       if (this.review !== review) return reviewChangedDrawing;
-      const { model, fonts, snapshot, error } = designs[side];
-      if (error) return { status: 409, html: `Could not draw: ${error}` };
-      const colon = item.indexOf(':');
-      const path =
-        colon < 0
-          ? `/draw/${item}`
-          : `/draw/${item.slice(0, colon)}/${encodeURIComponent(item.slice(colon + 1))}`;
-      const job = model && pageJob(model, path);
-      if (!job || !model) {
-        const message =
-          item === 'empty'
-            ? 'Nothing to draw yet'
-            : side === 'before'
-              ? 'No earlier version'
-              : 'No later version';
-        return {
-          status: 200,
-          html: reviewDocument(
-            `<!doctype html><html><head><meta charset="utf-8"></head><body><p>${message}</p></body></html>`,
-            snapshot,
-          ),
-        };
-      }
-      const viewportId = url.searchParams.get('viewport') ?? '1280';
-      const other = designs[side === 'before' ? 'after' : 'before'].model;
-      const viewport = viewportOf(model, viewportId) ?? (other && viewportOf(other, viewportId));
-      const theme = url.searchParams.get('theme') ?? 'light';
-      if (!viewport || (theme !== 'light' && theme !== 'dark'))
-        return { status: 400, html: 'Unknown viewport or theme' };
-      const design = designs[side];
-      // The extracted files have been read into memory. The worker needs only those bytes.
-      design.worker ??= new KitWorker(design.files, fonts, 10_000);
-      const { html } = await design.worker.render({
-        ...job,
-        viewport,
-        theme,
-        frame: sizeClassOf(viewport.width) === 'compact',
-        hrefs: Object.fromEntries(
-          [...model.states.keys()].map((id) => [id, `/draw/state/${encodeURIComponent(id)}`]),
-        ),
-        fontUrls: Object.fromEntries(
-          Object.keys(fonts).map((name) => {
-            const query = new URLSearchParams({
-              iteration: String(record.id),
-              side,
-              path: name,
-              snapshot: record.snapshot ?? '',
-            });
-            return [name, `${fontPath}?${query}`];
+      const drawing = await drawReviewDesign(
+        designs[side],
+        designs[side === 'before' ? 'after' : 'before'].model,
+        side,
+        item,
+        url,
+        (path) =>
+          new URLSearchParams({
+            iteration: String(record.id),
+            side,
+            path,
+            snapshot: record.snapshot ?? '',
           }),
-        ),
-      });
-      if (this.review !== review) return reviewChangedDrawing;
-      return { status: 200, html: reviewDocument(html, snapshot) };
+      );
+      return this.review === review ? drawing : reviewChangedDrawing;
     } catch (error) {
       if (this.closed || review?.abort.signal.aborted) return reviewChangedDrawing;
       return { status: 500, html: `Could not draw: ${describeThrown(error)}` };

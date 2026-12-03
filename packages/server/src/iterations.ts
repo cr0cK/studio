@@ -1,6 +1,7 @@
 import { closeSync, constants, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Checkpoint, CheckpointAnswer } from './checkpoints.js';
+import { undoCommit } from './history-git.js';
 import {
   type AcceptIntent,
   acceptDesign,
@@ -74,6 +75,7 @@ export type IterationError = {
     | 'no-head'
     | 'closed';
   message: string;
+  files?: GitError['files'];
 };
 
 type Failure = { ok: false; error: IterationError };
@@ -850,6 +852,17 @@ export class Iterations {
       this.changed();
       return committed;
     });
+  }
+
+  undoDesignCommit(commit: string): Promise<IterationResult<{ commit: string }>> {
+    return this.run(() =>
+      undoCommit(
+        this.root,
+        commit,
+        { iterationOpen: this.currentRecord !== null },
+        this.controller,
+      ),
+    );
   }
 
   discard(): Promise<IterationResult<void>> {
