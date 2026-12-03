@@ -1,9 +1,10 @@
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Finding } from '@studio/core';
 import { afterEach, expect, test } from 'vitest';
 import { Findings, type FindingsSnapshot } from './findings.js';
-import { cleanup, git, iterationRepo, start } from './test-support.js';
+import { cleanup, git, iterationRepo, ports, start, webDir } from './test-support.js';
 
 afterEach(cleanup);
 
@@ -136,25 +137,92 @@ test.each([
     });
 });
 
-test('close kills and waits for the running check subprocess', async () => {
-  const root = iterationRepo();
-  const entry = join(root, 'entry.mjs');
-  const marker = join(root, 'check.json');
-  writeFileSync(
-    entry,
-    `
+test('a detached command exits before running when the server closes its gate', () => {
+  const gate = new URL('../dist/command-start.js', import.meta.url).href;
+  const result = spawnSync(process.execPath, [`--import=${gate}`, '-e', 'console.log("ran")'], {
+    input: '',
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  expect(result).toMatchObject({ status: 1, stdout: '', stderr: '' });
+});
+
+test.each(['close', 'timeout'])(
+  '%s kills the running check and its process group',
+  async (stop) => {
+    const root = iterationRepo();
+    const entry = join(root, 'entry.mjs');
+    const workerEntry = join(root, 'worker.mjs');
+    const marker = join(root, 'check.json');
+    writeFileSync(
+      workerEntry,
+      `
+    import { fork } from 'node:child_process';
+    import { once } from 'node:events';
+    import { fileURLToPath } from 'node:url';
+    import { parentPort } from 'node:worker_threads';
+    if (parentPort) {
+      const probe = fork(fileURLToPath(import.meta.url), ['--probe']);
+      const [code] = await once(probe, 'exit');
+      if (code !== 0) throw new Error('the worker could not fork a process');
+      parentPort.postMessage('ready');
+    } else if (process.argv[2] !== '--probe') {
+      process.on('SIGTERM', () => {});
+      process.send('ready');
+      setInterval(() => {}, 1000);
+    }
+  `,
+    );
+    writeFileSync(
+      entry,
+      `
+    import { fork } from 'node:child_process';
+    import { once } from 'node:events';
     import { writeFileSync } from 'node:fs';
+    import { Worker } from 'node:worker_threads';
     process.on('SIGTERM', () => {});
-    writeFileSync('check.json', JSON.stringify({ pid: process.pid, args: process.argv.slice(2) }));
+    await once(new Worker(${JSON.stringify(workerEntry)}), 'message');
+    const worker = fork(${JSON.stringify(workerEntry)}, [],
+      { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+    worker.once('message', () => {
+      worker.disconnect();
+      writeFileSync('check.json', JSON.stringify({ pid: process.pid, worker: worker.pid, args: process.argv.slice(2) }));
+    });
     setInterval(() => {}, 1000);
   `,
-  );
-  writeFileSync(join(root, 'design/keep.txt'), 'changed');
-  const studio = await start(root, { entry });
-  await expect.poll(() => existsSync(marker)).toBe(true);
-  const { pid, args } = JSON.parse(readFileSync(marker, 'utf8'));
-  expect(args).toEqual(['check', '--changed', '--quick', '--json']);
-  expect(process.kill(pid, 0)).toBe(true);
-  await studio.close();
-  expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
-});
+    );
+    writeFileSync(join(root, 'design/keep.txt'), 'changed');
+    // The detached command preloads a compiled module in a separate Node process.
+    const builtStudio = new URL('../dist/studio.js', import.meta.url);
+    const { startStudio } = (await import(builtStudio.href)) as typeof import('./studio.js');
+    const studio = await startStudio({
+      root,
+      entry,
+      mode: 'detached',
+      agent: false,
+      ports: ports(),
+      webDir: webDir(),
+      commandTimeoutMs: stop === 'timeout' ? 2000 : 5000,
+    });
+    try {
+      await expect.poll(() => existsSync(marker), { timeout: 5000 }).toBe(true);
+      const { pid, worker, args } = JSON.parse(readFileSync(marker, 'utf8'));
+      expect(args).toEqual(['check', '--changed', '--quick', '--json']);
+      expect(process.kill(pid, 0)).toBe(true);
+      expect(process.kill(worker, 0)).toBe(true);
+      if (stop === 'close') await studio.close();
+      else {
+        await expect
+          .poll(async () => (await studio.bridge.snapshot()).findings?.error, { timeout: 8000 })
+          .toMatch(/timed out/);
+      }
+      expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
+      // The OS may still be reaping the orphaned worker after the group was killed.
+      await expect
+        .poll(() => execFileSync('ps', ['-eo', 'pid=,stat='], { encoding: 'utf8' }))
+        .not.toMatch(new RegExp(`^\\s*${worker}\\s+[^Z\\s]`, 'm'));
+    } finally {
+      await studio.close();
+    }
+  },
+);

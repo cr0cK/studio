@@ -4,6 +4,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -29,6 +30,7 @@ const FAKE_CLAUDE = fileURLToPath(
   new URL('../../server/fixtures/fake-claude.mjs', import.meta.url),
 );
 const CLI = new URL('../dist/index.js', import.meta.url).href;
+const CRITIC = new URL('../../critic/dist/index.js', import.meta.url).href;
 interface Launch {
   child: ChildProcess;
   done: Promise<{ code: number | null; stdout: string; stderr: string }>;
@@ -508,6 +510,82 @@ test('down kills both groups when the server stalls after losing its session fil
     if (sessionAlive(-agentPgid)) process.kill(-agentPgid, 'SIGKILL');
   }
 }, 30_000);
+
+test.each(['forced', 'graceful'])(
+  '%s down kills a running check and its Chromium',
+  async (mode) => {
+    const { root, dir, env } = project();
+    const entry = join(root, 'check-server.mjs');
+    const browserTmp = join(root, 'browser');
+    mkdirSync(browserTmp);
+    // Use the real server and browser launcher, but keep the check running until down kills it.
+    writeFileSync(
+      entry,
+      `
+      import { main } from ${JSON.stringify(CLI)};
+      import { openBrowser } from ${JSON.stringify(CRITIC)};
+      if (process.argv[2] === 'check' && process.argv.length === 4) {
+        process.env.TMPDIR = ${JSON.stringify(browserTmp)};
+        await openBrowser();
+        setInterval(() => {}, 1000);
+      } else if (process.argv[2] === 'check') {
+        console.log('[]');
+      } else {
+        process.exitCode = await main(process.argv.slice(2), {
+          cwd: process.cwd(), stdout: (text) => process.stdout.write(text),
+          stderr: (text) => process.stderr.write(text), up: { entry: process.argv[1] }
+        });
+      }
+    `,
+    );
+    const isCheck = (line: string) => line.endsWith(`${entry} check --json`);
+    const checkAndBrowser = () =>
+      execFileSync('ps', ['-eo', 'pid=,stat=,args='], { encoding: 'utf8' })
+        .split('\n')
+        .filter((line) => {
+          const [, state] = line.trim().split(/\s+/, 2);
+          return !state?.startsWith('Z') && (isCheck(line) || line.includes(browserTmp));
+        });
+    const server = launch(root, [entry, 'up', '--detached-server'], env, true);
+    const session = await current(dir);
+    const check = api(session, '/agent/check', { agent: true, body: {} }).catch(() => undefined);
+    try {
+      await expect
+        .poll(checkAndBrowser, { timeout: 10_000 })
+        .toEqual(
+          expect.arrayContaining([
+            expect.stringMatching(/check --json$/),
+            expect.stringContaining(browserTmp),
+          ]),
+        );
+      if (mode === 'forced') {
+        expect(server.child.kill('SIGSTOP')).toBe(true);
+        expect(await local(root, ['down'], { entry, termGraceMs: 150 })).toMatchObject({
+          code: 1,
+          stderr: 'studio: studio did not stop in 10 s: killed\n',
+        });
+        expect((await server.done).code).toBeNull();
+        expect(server.child.signalCode).toBe('SIGKILL');
+      } else {
+        expect(await local(root, ['down'], { entry })).toMatchObject({
+          code: 0,
+          stdout: 'studio stopped\n',
+        });
+        expect((await server.done).code).toBe(0);
+      }
+      await expect.poll(checkAndBrowser, { timeout: 3000 }).toEqual([]);
+      expect(readdirSync(dir).filter((file) => file.startsWith('command-group-'))).toEqual([]);
+    } finally {
+      for (const line of checkAndBrowser()) {
+        if (!isCheck(line)) continue;
+        const pid = Number(line.trim().split(/\s+/, 1)[0]);
+        if (sessionAlive(-pid)) process.kill(-pid, 'SIGKILL');
+      }
+      await check;
+    }
+  },
+  30_000,
+);
 
 function slowStatusServer(responseDelayMs: number, stallFirstProbe = false) {
   const { root, dir } = project();

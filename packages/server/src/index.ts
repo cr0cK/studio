@@ -1,4 +1,5 @@
 export { callStudio } from './client.js';
+export { stopCommandGroups } from './commands.js';
 export { readDesignFiles, readFonts } from './design-files.js';
 export { DETACHED_PROMPT, DetachedAgent, detachedClaudeArgs } from './detached-agent.js';
 export { ensureGitignore, GITIGNORE_LINES, withStudioIgnoreLines } from './gitignore.js';

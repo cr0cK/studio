@@ -32,6 +32,7 @@ import {
   StudioStartError,
   serverUrl,
   startStudio,
+  stopCommandGroups,
   studioDirOf,
 } from '@studio/server';
 import { cannotRun, EXIT, type Io, locate } from './commands.js';
@@ -235,14 +236,17 @@ async function stopDetached(
   pid: number,
   entry: string,
   graceMs: number,
+  initial = readSession(dir),
 ): Promise<'stopped' | 'missing' | 'killed'> {
-  let agentPgid = agentGroup(readSession(dir), pid);
+  let session = initial?.pid === pid ? initial : undefined;
+  let agentPgid = agentGroup(session, pid);
   const signalled = signal(pid, 'SIGTERM');
   const deadline = Date.now() + graceMs;
   for (;;) {
     const alive = await isStudioProcess(pid, entry);
-    const currentAgentPgid = agentGroup(readSession(dir), pid);
-    agentPgid = currentAgentPgid ?? agentPgid;
+    const current = readSession(dir);
+    if (current?.pid === pid) session ??= current;
+    agentPgid = agentGroup(current, pid) ?? agentPgid;
     if (!alive) break;
     if (!signalled) return 'missing';
     const remaining = deadline - Date.now();
@@ -250,13 +254,18 @@ async function stopDetached(
       if (agentPgid !== undefined) signal(-agentPgid, 'SIGKILL');
       // The detached server leads its group, including any Git commands in flight.
       signal(-pid, 'SIGKILL');
-      removeStoppedFiles(dir, pid);
+      try {
+        if (session) stopCommandGroups(dir, session);
+      } finally {
+        removeStoppedFiles(dir, pid);
+      }
       return 'killed';
     }
     await delay(Math.min(100, remaining));
   }
   // The server removes the session file on shutdown, so use the last group we saw.
   if (agentPgid !== undefined && signal(-agentPgid, 0)) signal(-agentPgid, 'SIGKILL');
+  if (session) stopCommandGroups(dir, session);
   return signalled ? 'stopped' : 'missing';
 }
 
@@ -389,7 +398,8 @@ async function startDetached(
     }
     if (exited) {
       if (child.pid !== undefined) {
-        const group = agentGroup(readSession(dir), child.pid);
+        const session = readSession(dir);
+        const group = agentGroup(session, child.pid);
         if (group !== undefined) signal(-group, 'SIGKILL');
         signal(-child.pid, 'SIGKILL');
         removeStoppedFiles(dir, child.pid);
@@ -440,13 +450,24 @@ export async function runDown(args: string[], io: Io): Promise<number> {
   if (session.mode !== 'detached') {
     return cannotRun(io, 'this studio runs in the foreground: stop it with Ctrl-C');
   }
-  const stopped = await stopDetached(dir, session.pid, entry, io.up?.termGraceMs ?? TERM_GRACE_MS);
-  if (stopped === 'killed') {
-    io.stderr('studio: studio did not stop in 10 s: killed\n');
+  try {
+    const stopped = await stopDetached(
+      dir,
+      session.pid,
+      entry,
+      io.up?.termGraceMs ?? TERM_GRACE_MS,
+      session,
+    );
+    if (stopped === 'killed') {
+      io.stderr('studio: studio did not stop in 10 s: killed\n');
+      return EXIT.errors;
+    }
+    io.stdout(stopped === 'missing' ? 'no studio running\n' : 'studio stopped\n');
+    return EXIT.ok;
+  } catch (error) {
+    io.stderr(`studio: cannot complete shutdown: ${(error as Error).message}\n`);
     return EXIT.errors;
   }
-  io.stdout(stopped === 'missing' ? 'no studio running\n' : 'studio stopped\n');
-  return EXIT.ok;
 }
 
 /** `studio url` (MCP §2). */
