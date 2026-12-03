@@ -380,7 +380,8 @@ test.each([
       return rawMcp(root, {
         args: ['--input-type=module', '-e', source],
         env: { TMPDIR: temp },
-        timeout: 23_000,
+        // Above the cold start, the hold wait and the SIGTERM deadline together.
+        timeout: 40_000,
       });
     };
 
@@ -388,7 +389,9 @@ test.each([
     const mcp = start(true);
     try {
       mcp.call(2, 'export', args);
-      await expect.poll(() => existsSync(held), { timeout: 5000 }).toBe(true);
+      // A cold child imports the CLI and runs export's git and model steps first: about 1 s
+      // locally, over 5 s on a loaded CI runner.
+      await expect.poll(() => existsSync(held), { timeout: 15_000 }).toBe(true);
       expect(readdirSync(temp)).toEqual([expect.stringMatching(/^studio-export-/)]);
       // HOF publishes under a synchronous lock after rendering. Seed an interrupted lock for retry.
       if (signal === 'SIGTERM') writeFileSync(lock, `${mcp.child.pid}\n`);
@@ -405,7 +408,7 @@ test.each([
       const retry = start(false);
       try {
         retry.call(2, 'export', args);
-        expect(await retry.response(2, 5000)).toMatchObject({
+        expect(await retry.response(2, 15_000)).toMatchObject({
           result: {
             structuredContent: { bundle: 'handoff', head: git(root, 'rev-parse', 'HEAD') },
           },
