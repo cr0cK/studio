@@ -534,6 +534,36 @@ describe('files that are cut short or odd', () => {
     ]);
   });
 
+  test('copyWith leaves the size unresolved when a parameter shadows the receiver class', () => {
+    const items = scan({
+      'a.dart': `
+        class Scale {
+          static const compact = TextStyle(fontSize: 13, fontFamily: 'Inter');
+        }
+        class Theme {
+          const Theme(this.compact);
+          final TextStyle compact;
+        }
+        TextStyle label(Theme Scale) => Scale.compact.copyWith(fontWeight: FontWeight.w700);
+      `,
+    }).items;
+    const style = items.find((i) => i.raw.startsWith('Scale.compact.copyWith'));
+    expect(style).toMatchObject({ kind: 'text-style', value: null, fontWeight: 700 });
+    expect(style?.fontFamily).toBeUndefined();
+  });
+
+  test.each(['(null)', '((null))'])('copyWith keeps the size with fontSize: %s', (size) => {
+    const items = scan({
+      'a.dart': `
+        const label = TextStyle(fontSize: 13);
+        final copy = label.copyWith(fontSize: ${size}, fontWeight: FontWeight.w700);
+      `,
+    }).items;
+    const style = items.find((i) => i.raw.startsWith('label.copyWith'));
+    expect(style).toMatchObject({ kind: 'text-style', value: 13, fontWeight: 700 });
+    expect(style?.unresolved).toBeUndefined();
+  });
+
   test('instances built in one function are told apart by their variable', () => {
     const items = scan({
       'a.dart':
