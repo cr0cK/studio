@@ -58,6 +58,9 @@ interface Decl {
   value: string;
   line: number;
   important?: boolean;
+  // Shorthand resets participate in the cascade without adding a source expression.
+  implicit?: boolean;
+  unresolved?: boolean;
 }
 
 /** Walks a block, calling `onBlock` with the declarations each rule holds; nested rules recurse. */
@@ -137,12 +140,16 @@ function matchBrace(
   throw new CssSyntaxError(`unclosed '{' at line ${lineAt(open)}`);
 }
 
-/** The text inside the parentheses that open at `open`. */
+/** The index of the closing parenthesis that matches `open`, or -1. */
 function groupEnd(value: string, open: number): number {
   let depth = 0;
   for (let i = open; i < value.length; i++) {
-    if (value[i] === '(') depth++;
-    else if (value[i] === ')' && --depth === 0) return i;
+    const c = value[i];
+    if (c === '"' || c === "'") {
+      i++;
+      while (i < value.length && value[i] !== c) i += value[i] === '\\' ? 2 : 1;
+    } else if (c === '(') depth++;
+    else if (c === ')' && --depth === 0) return i;
   }
   return -1;
 }
@@ -329,7 +336,8 @@ export function scanCss(path: string, src: string, out: ItemCollector): void {
       const setFont = (l: Decl) => {
         if (!font.get(l.prop)?.important || l.important) font.set(l.prop, l);
       };
-      if (/^font-(?:size|weight|family)$|^line-height$|^letter-spacing$/.test(d.prop)) setFont(d);
+      if (/^font-(?:size|weight|style|family)$|^line-height$|^letter-spacing$/.test(d.prop))
+        setFont(d);
       else if (d.prop === 'font') for (const l of fontShorthand(d)) setFont(l);
     }
     const fontDecls = [...font.values()];
@@ -341,7 +349,10 @@ export function scanCss(path: string, src: string, out: ItemCollector): void {
 function textStyle(font: Decl[], add: (draft: ItemDraft, line: number) => void): void {
   const draft: ItemDraft = {
     kind: 'text-style',
-    raw: font.map((d) => `${d.prop}: ${d.value}`).join('; '),
+    raw: font
+      .filter((d) => !d.implicit)
+      .map((d) => `${d.prop}: ${d.value}`)
+      .join('; '),
     value: null,
   };
   const unresolved: Record<string, string> = {};
@@ -363,8 +374,10 @@ function textStyle(font: Decl[], add: (draft: ItemDraft, line: number) => void):
       const n = keyword ?? (/^\d+$/.test(value) ? Number(value) : undefined);
       if (n !== undefined) draft.fontWeight = n;
       else unresolved.fontWeight = d.value;
-    } else if (d.prop === 'line-height' && /^\d*\.?\d+$/.test(value)) draft.height = Number(value);
-    else if (d.prop === 'letter-spacing') {
+    } else if (d.prop === 'line-height') {
+      if (d.unresolved) unresolved.height = d.value;
+      else if (/^\d*\.?\d+$/.test(value)) draft.height = Number(value);
+    } else if (d.prop === 'letter-spacing') {
       const m = /^(-?\d*\.?\d+)px$/.exec(value);
       if (m) draft.letterSpacing = Number(m[1]);
     }
@@ -373,30 +386,49 @@ function textStyle(font: Decl[], add: (draft: ItemDraft, line: number) => void):
   add(draft, (font[0] as Decl).line);
 }
 
-/** The longhand declarations a `font` shorthand sets; none when it is not `[weight] size[/height] family`. */
+const FONT_SIZE = new RegExp(
+  `^((?:[^\\s()/,"']+\\s+)*?)(-?\\d*\\.?\\d+(?:${UNITS}))(?=\\s|/)`,
+  'i',
+);
+
+/** Expands the tracked parts of `[style] [weight] size[/height] family`. */
 function fontShorthand(d: Decl): Decl[] {
-  const value = textOnly(d.value);
+  const size = FONT_SIZE.exec(d.value);
+  let family = size ? d.value.slice(size[0].length).trimStart() : d.value;
+  let height = 'normal';
+  let functionalHeight = false;
+  if (size && family.startsWith('/')) {
+    const afterSlash = family.slice(1).trimStart();
+    const token = /^(?:[-\w]+\(|\S+(?=\s))/.exec(afterSlash)?.[0];
+    if (!token) return [];
+    // Whitespace, commas and division inside a function are part of the height token.
+    functionalHeight = token.endsWith('(');
+    const end = functionalHeight ? groupEnd(afterSlash, token.length - 1) + 1 : token.length;
+    if (!end) return [];
+    height = afterSlash.slice(0, end);
+    family = afterSlash.slice(end).trimStart();
+  }
   // A variable supplies the whole shorthand: nothing it sets is known.
-  if (/\b(?:var|calc|min|max|clamp)\(/i.test(value)) {
-    return ['font-size', 'font-weight', 'font-family', 'line-height'].map((prop) => ({
+  if (/\b(?:var|calc|min|max|clamp)\(/i.test(textOnly(family))) {
+    return ['font-size', 'font-weight', 'font-style', 'font-family', 'line-height'].map((prop) => ({
       ...d,
       prop,
+      implicit: prop === 'font-style',
     }));
   }
-  const size = new RegExp(
-    `(?<=^|\\s)(-?\\d*\\.?\\d+(?:${UNITS}))(?:\\s*/\\s*(\\S+))?(?=\\s)`,
-    'i',
-  ).exec(d.value);
-  if (!size) return [];
-  const out: Decl[] = [{ ...d, prop: 'font-size', value: size[1] as string }];
-  const weight = d.value
-    .slice(0, size.index)
-    .split(/\s+/)
-    .find((w) => /^(?:\d{3}|bold|bolder|lighter)$/i.test(w));
+  if (!size || !family) return [];
+  const prefix = size[1] ?? '';
+  const weight = /(?:^|\s)(\d{3}|bold|bolder|lighter)(?=\s)/i.exec(prefix)?.[1];
+  const style =
+    /(?:^|\s)(italic|oblique(?:\s+[+-]?(?:\d*\.)?\d+(?:deg|grad|rad|turn))?)(?=\s)/i.exec(
+      prefix,
+    )?.[1] ?? /(?:^|\s)(normal)(?=\s)/i.exec(prefix)?.[1];
   // The shorthand resets what it does not name.
-  out.push({ ...d, prop: 'font-weight', value: weight ?? 'normal' });
-  out.push({ ...d, prop: 'line-height', value: size[2] ?? 'normal' });
-  const family = d.value.slice(size.index + size[0].length).trim();
-  if (family) out.push({ ...d, prop: 'font-family', value: family });
-  return out;
+  return [
+    { ...d, prop: 'font-size', value: size[2] as string },
+    { ...d, prop: 'font-weight', value: weight ?? 'normal' },
+    { ...d, prop: 'font-style', value: style ?? 'normal', implicit: style === undefined },
+    { ...d, prop: 'line-height', value: height, unresolved: functionalHeight },
+    { ...d, prop: 'font-family', value: family },
+  ];
 }

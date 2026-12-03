@@ -633,7 +633,9 @@ describe('files that are cut short or odd', () => {
       value: null,
     });
     expect(style('.x { font: 14px Inter; font: var(--app-font); }')?.fontFamily).toBeUndefined();
-    expect(style('.x { font: 14px Inter; font: var(--app-font); }')?.unresolved).toMatchObject({
+    expect(style('.x { font: 14px Inter; font: var(--app-font); }')?.unresolved).toEqual({
+      fontSize: 'var(--app-font)',
+      fontWeight: 'var(--app-font)',
       fontFamily: 'var(--app-font)',
     });
   });
@@ -696,6 +698,34 @@ describe('files that are cut short or odd', () => {
       value: 16,
       fontWeight: 600,
     });
+  });
+
+  test.each([
+    [
+      'font-style: oblique; line-height: 2; font: 600 16px/calc(1em + 4px) Inter, sans-serif;',
+      'calc(1em + 4px)',
+      undefined,
+    ],
+    [
+      'font: italic 600 16px / clamp(1em, calc((2em + 4px) / 2), 2em) "Inter", sans-serif;',
+      'clamp(1em, calc((2em + 4px) / 2), 2em)',
+      'italic',
+    ],
+    [
+      'font: oblique 25deg 600 16px/var(--height, 1.2)"Inter" !important; line-height: 2;',
+      'var(--height, 1.2)',
+      'oblique 25deg',
+    ],
+  ])('CSS: keeps the literal font properties in %s', (declarations, height, style) => {
+    const item = scan({ 'a.css': `.x { ${declarations} }` }).items.find(
+      (item) => item.kind === 'text-style',
+    );
+    expect(item).toMatchObject({ value: 16, unit: 'px', fontFamily: 'Inter', fontWeight: 600 });
+    expect(item?.raw.split('; ').find((part) => part.startsWith('font-style: '))).toBe(
+      style === undefined ? undefined : `font-style: ${style}`,
+    );
+    expect(item?.height).toBeUndefined();
+    expect(item?.unresolved).toEqual({ height });
   });
 });
 
