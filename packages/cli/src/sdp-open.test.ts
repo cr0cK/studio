@@ -136,7 +136,8 @@ test('open initializes and commits design, starts a detached studio, and gives a
 test('open commits only missing ignore lines when starting a studio on a detached HEAD', async () => {
   const root = project({ design: true });
   const ignore = join(root, 'design', '.gitignore');
-  writeFileSync(ignore, '/.studio/\n');
+  const incompleteIgnore = '/.studio/\n/committed-cache-\xe9/';
+  writeFileSync(ignore, incompleteIgnore, 'latin1');
   commit(root, 'incomplete ignore');
   const branch = git(root, 'branch', '--show-current');
   const base = git(root, 'rev-parse', 'HEAD');
@@ -144,15 +145,83 @@ test('open commits only missing ignore lines when starting a studio on a detache
   rejectHooks(root);
   writeFileSync(join(root, 'unrelated.txt'), 'staged\n');
   git(root, 'add', 'unrelated.txt');
+  const index = git(root, 'ls-files', '--stage');
   const client = await connectSdp(root, fakeClaude(root));
   await expectCall(client, 'open', { feature: 'orders', spec }, opened('orders'));
   expect(git(root, 'show', '--name-only', '--format=%s', 'HEAD')).toBe(
     'design: ignore studio files\n\ndesign/.gitignore',
   );
+  expect(readFileSync(ignore, 'latin1')).toBe(`${incompleteIgnore}\n/.render/\n/.export/\n`);
+  expect(git(root, 'rev-parse', 'HEAD:design/.gitignore')).toBe(
+    git(root, 'hash-object', '--no-filters', 'design/.gitignore'),
+  );
   expect(git(root, 'rev-parse', branch)).toBe(base);
-  expect(git(root, 'diff', '--cached', '--name-only')).toBe('unrelated.txt');
-  expect(git(root, 'status', '--porcelain', '--', 'design/')).toBe('');
+  expect(git(root, 'ls-files', '--stage')).toBe(index);
+  expect(git(root, 'diff', 'HEAD', '--', 'design/')).toBe('');
   expect(existsSync(join(root, '.git', 'hook-ran'))).toBe(false);
+});
+
+test('open keeps uncommitted ignore rules out of the studio ignore commit', async () => {
+  const root = project({ design: true });
+  const path = 'design/.gitignore';
+  const ignore = join(root, path);
+  const incompleteIgnore = '/.studio/\n/.render/\n';
+  writeFileSync(ignore, incompleteIgnore);
+  commit(root, 'incomplete ignore');
+  const index = join(root, '.git', 'index');
+  const originalIndex = readFileSync(index);
+  writeFileSync(ignore, `${incompleteIgnore}/owner-draft/\n`);
+
+  const client = await connectSdp(root, fakeClaude(root));
+  await expectCall(client, 'open', { feature: 'orders', spec }, opened('orders'));
+
+  expect(git(root, 'show', '--name-only', '--format=%s', 'HEAD')).toBe(
+    'design: ignore studio files\n\ndesign/.gitignore',
+  );
+  expect(git(root, 'show', `HEAD:${path}`)).toBe(`${incompleteIgnore}/.export/`);
+  expect(readFileSync(ignore, 'utf8')).toBe(`${incompleteIgnore}/owner-draft/\n/.export/\n`);
+  expect(readFileSync(index)).toEqual(originalIndex);
+  expect(git(root, '--no-optional-locks', 'status', '--porcelain', '--', path)).toBe(`MM ${path}`);
+  expect(git(root, 'diff', '--', path)).toContain('+/owner-draft/');
+});
+
+test('open creates a missing ignore file with the studio lines', async () => {
+  const root = project({ design: true });
+  const path = 'design/.gitignore';
+  git(root, 'rm', path);
+  commit(root, 'remove ignore file');
+  const index = git(root, 'ls-files', '--stage');
+
+  const client = await connectSdp(root, fakeClaude(root));
+  await expectCall(client, 'open', { feature: 'orders', spec }, opened('orders'));
+
+  const lines = '/.studio/\n/.render/\n/.export/\n';
+  expect(git(root, 'show', '--name-only', '--format=%s', 'HEAD')).toBe(
+    'design: ignore studio files\n\ndesign/.gitignore',
+  );
+  expect(git(root, 'show', `HEAD:${path}`)).toBe(lines.trimEnd());
+  expect(readFileSync(join(root, path), 'utf8')).toBe(lines);
+  expect(git(root, 'ls-files', '--stage')).toBe(index);
+});
+
+test('open refuses an ignore path that is not a regular file', async () => {
+  const root = project({ design: true });
+  const head = git(root, 'rev-parse', 'HEAD');
+  const path = join(root, 'design', '.gitignore');
+  renameSync(path, `${path}.backup`);
+  mkdirSync(path);
+
+  const client = await connectSdp(root);
+  await expectCall(
+    client,
+    'open',
+    { feature: 'orders', spec },
+    {
+      code: 'studio-failed',
+      message: 'design/.gitignore is not a regular file',
+    },
+  );
+  expect(git(root, 'rev-parse', 'HEAD')).toBe(head);
 });
 
 test('open commits ignore lines added by studio up only when HEAD lacks them', async () => {
@@ -160,6 +229,7 @@ test('open commits ignore lines added by studio up only when HEAD lacks them', a
   const ignore = join(root, 'design', '.gitignore');
   writeFileSync(ignore, '/.studio/\n');
   commit(root, 'incomplete ignore');
+  const index = git(root, 'ls-files', '--stage');
   startDetachedStudio(root);
   const ignoreLines = '/.studio/\n/.render/\n/.export/\n';
   expect(readFileSync(ignore, 'utf8')).toBe(ignoreLines);
@@ -175,7 +245,7 @@ test('open commits ignore lines added by studio up only when HEAD lacks them', a
     'design: ignore studio files\n\ndesign/.gitignore',
   );
   expect(git(root, 'show', 'HEAD:design/.gitignore')).toBe(ignoreLines.trimEnd());
-  expect(git(root, 'diff', '--cached', '--name-only')).toBe('');
+  expect(git(root, 'ls-files', '--stage')).toBe(index);
   expect(readFileSync(designNotes, 'utf8')).toBe(updatedNotes);
   expect(readFileSync(draft, 'utf8')).toBe('untracked draft\n');
 

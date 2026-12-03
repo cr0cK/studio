@@ -4,14 +4,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { loadModel } from '@studio/core';
 import {
   callStudio,
+  commitDesignFile,
   commitDesignPaths,
   ensureGitignore,
-  GITIGNORE_LINES,
   gitDirectory,
-  readCommittedFile,
   readDesignFiles,
   type Session,
   serverUrl,
+  withStudioIgnoreLines,
 } from '@studio/server';
 import type { z } from 'zod';
 import { acquireLock, ExportRefused } from './bundle-dir.js';
@@ -99,14 +99,13 @@ async function prepareDesign(root: string, io: Io, iterationOpen: boolean) {
   // Accept checks the design tree in HEAD against the iteration's baseline.
   if (iterationOpen) return;
 
-  // Studio may already have added these lines in the working tree.
-  const lines = new Set(
-    (await readCommittedFile(root, DESIGN_IGNORE)).split('\n').map((line) => line.trim()),
-  );
-  if (GITIGNORE_LINES.some((line) => !lines.has(line))) {
-    ensureGitignore(root);
-    await commit(root, [DESIGN_IGNORE], 'ignore studio files');
-  }
+  const result = await commitDesignFile(root, DESIGN_IGNORE, 'ignore studio files', (contents) => {
+    const updated = withStudioIgnoreLines(contents);
+    // The working copy may contain owner edits or lines already added by studio up.
+    if (updated !== contents) ensureGitignore(root);
+    return updated;
+  });
+  if (!result.ok) throw new SdpError('studio-failed', result.error.message);
 }
 
 async function findStudio(root: string, io: Io, signal: AbortSignal) {

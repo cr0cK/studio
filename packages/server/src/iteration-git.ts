@@ -229,7 +229,7 @@ function undoGit(
 export function git(
   root: string,
   args: string[],
-  options: GitOptions & { undo?: true; maxBuffer?: number },
+  options: GitOptions & { undo?: true; maxBuffer?: number; encoding?: BufferEncoding },
   index?: string,
 ): Promise<string> {
   const env: NodeJS.ProcessEnv = { ...process.env, LC_ALL: 'C' };
@@ -249,6 +249,7 @@ export function git(
       ['-c', `core.hooksPath=${devNull}`, '-c', 'core.fsmonitor=false', ...args],
       {
         cwd: root,
+        encoding: options.encoding ?? 'utf8',
         env,
         timeout: 30_000,
         ...(options.maxBuffer !== undefined && { maxBuffer: options.maxBuffer }),
@@ -422,16 +423,30 @@ export function designTree(
   });
 }
 
-async function stageTree(
+async function writeTreeWithIndex(
   root: string,
   head: string | null,
-  paths: string[],
   options: GitOptions,
+  stage: (index: string, dir: string) => Promise<void>,
 ): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'studio-index-'));
   const index = join(dir, 'index');
   try {
     await git(root, ['read-tree', head ?? '--empty'], options, index);
+    await stage(index, dir);
+    return (await git(root, ['write-tree'], options, index)).trim();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+function stageTree(
+  root: string,
+  head: string | null,
+  paths: string[],
+  options: GitOptions,
+): Promise<string> {
+  return writeTreeWithIndex(root, head, options, async (index, dir) => {
     // Listing eligible paths first also lets Git stage deletions and skip ignored files.
     const files = await git(
       root,
@@ -455,10 +470,7 @@ async function stageTree(
         index,
       );
     }
-    return (await git(root, ['write-tree'], options, index)).trim();
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  });
 }
 
 function commitMessage(summary: string): string {
@@ -558,15 +570,55 @@ export async function gitDirectory(root: string, options: GitOptions = {}): Prom
   return (await git(root, ['rev-parse', '--absolute-git-dir'], options)).replace(/\n$/, '');
 }
 
-/** Read the regular file at path in HEAD, without following a committed symlink. */
-export async function readCommittedFile(root: string, path: string): Promise<string> {
-  const entry = await git(
-    root,
-    ['--literal-pathspecs', 'ls-tree', '--format=%(objectmode) %(objectname)', 'HEAD', '--', path],
-    {},
-  );
-  const blob = /^100(?:644|755) ([0-9a-f]+)\n$/.exec(entry)?.[1];
-  return blob ? git(root, ['cat-file', 'blob', blob], {}) : '';
+/** Commit an edit to the parent tree's file, leaving the checkout's index untouched. */
+export function commitDesignFile(
+  root: string,
+  path: string,
+  summary: string,
+  update: (contents: Buffer) => Buffer,
+  options: GitOptions = {},
+): Promise<GitResult<{ commit?: string }>> {
+  return result(async () => {
+    const head = await readHead(root, options);
+    if (head.head === null) throw new GitFailure({ code: 'git', message: 'HEAD has no commit' });
+    const entry = await git(
+      root,
+      [
+        '--literal-pathspecs',
+        'ls-tree',
+        '--format=%(objectmode) %(objectname)',
+        head.head,
+        '--',
+        path,
+      ],
+      options,
+    );
+    const [, mode = '100644', blob] = /^(100(?:644|755)) ([0-9a-f]+)\n$/.exec(entry) ?? [];
+    // A one-byte encoding lets the Git wrapper return the blob without UTF-8 conversion.
+    const contents = blob
+      ? Buffer.from(
+          await git(root, ['cat-file', 'blob', blob], { ...options, encoding: 'latin1' }),
+          'latin1',
+        )
+      : Buffer.alloc(0);
+    const updated = update(contents);
+    if (updated.equals(contents)) return {};
+
+    const tree = await writeTreeWithIndex(root, head.head, options, async (index, dir) => {
+      const file = join(dir, 'blob');
+      await writeFile(file, updated);
+      const oid = (
+        await git(root, ['hash-object', '-w', '--no-filters', '--', file], options)
+      ).trim();
+      await git(
+        root,
+        ['update-index', '--add', '--cacheinfo', `${mode},${oid},${path}`],
+        options,
+        index,
+      );
+    });
+    return { commit: await commitTree(root, head, tree, summary, options) };
+  });
 }
 
 /** A reset failure after the ref moved is a warning, with the command for manual recovery. */
