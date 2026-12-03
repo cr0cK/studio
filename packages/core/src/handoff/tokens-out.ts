@@ -190,6 +190,11 @@ export function fontWeightOf(value: unknown): number | undefined {
     : undefined;
 }
 
+/** A `fontFiles` key can be a numeric weight or a weight keyword. */
+export function fontFileWeightOf(key: string): number | undefined {
+  return fontWeightOf(Number(key) || key);
+}
+
 const GENERIC = new Set([
   'serif',
   'sans-serif',

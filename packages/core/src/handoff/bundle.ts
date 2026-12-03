@@ -7,7 +7,7 @@ import { closureOf } from './closure.js';
 import { buildFlows } from './flows.js';
 import { handoffMarkdown, type MeasureRow, pageMarkdown } from './markdown.js';
 import { referenceManifest, referencePlan, referenceSheet } from './references.js';
-import { firstFamily, fontWeightOf, generateTokenFiles } from './tokens-out.js';
+import { firstFamily, fontFileWeightOf, fontWeightOf, generateTokenFiles } from './tokens-out.js';
 
 export interface BundleInput {
   model: Model;
@@ -126,7 +126,7 @@ export function selectHandoffFonts(
       let problem: string | undefined;
       for (const entry of declared) {
         for (const [key, path] of Object.entries(fontFilesOf(entry.extensions))) {
-          if (fontWeightOf(Number(key) || key) !== weight || chosen !== undefined) continue;
+          if (fontFileWeightOf(key) !== weight || chosen !== undefined) continue;
           if (!FONT_EXT.test(path)) problem = `${path} is neither a .ttf nor an .otf file`;
           else if (own(fonts, path) === undefined)
             problem = `${path} is missing from design/fonts/`;
@@ -210,7 +210,7 @@ function tokenSource(
     const kept: Record<string, string> = {};
     const family = firstFamily(model.tokens?.light.get(entry.path)?.value);
     for (const [key, path] of Object.entries(fontFilesOf(entry.extensions))) {
-      const weight = fontWeightOf(Number(key) || key);
+      const weight = fontFileWeightOf(key);
       if (
         selected.some(
           (font) => font.family === family && font.weight === weight && font.path === path,

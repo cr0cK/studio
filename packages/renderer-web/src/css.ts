@@ -1,5 +1,6 @@
 import {
   dimensionPx,
+  fontFileWeightOf,
   type HandoffFont,
   type Model,
   type ResolvedToken,
@@ -180,7 +181,9 @@ export function fontFaceCss(
     const resolved = model.tokens?.light.get(entry.path)?.value;
     const name = String(Array.isArray(resolved) ? resolved[0] : resolved);
     for (const [w, path] of Object.entries(files)) {
-      const key = `${name}\0${weight(Number(w) || w)}`;
+      const fileWeight = fontFileWeightOf(w);
+      if (fileWeight === undefined) continue;
+      const key = `${name}\0${fileWeight}`;
       if (!used.has(key) || seen.has(key)) continue;
       const data = fonts[path];
       if (data === undefined || data === '') continue;
@@ -189,7 +192,7 @@ export function fontFaceCss(
       const ext = path.split('.').pop() ?? '';
       const url = urls?.[path];
       const source = url ? JSON.stringify(url) : `data:${MIME[ext] ?? 'font/woff2'};base64,${data}`;
-      rules.push(fontFace(name, weight(Number(w) || w), source));
+      rules.push(fontFace(name, fileWeight, source));
     }
   }
   return rules.join('\n');

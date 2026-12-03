@@ -45,7 +45,12 @@ export {
   STANDARD_VIEWPORTS,
   THEMES,
 } from './handoff/references.js';
-export { generateTokenFiles, type TokenOutputs, tokenMemberName } from './handoff/tokens-out.js';
+export {
+  fontFileWeightOf,
+  generateTokenFiles,
+  type TokenOutputs,
+  tokenMemberName,
+} from './handoff/tokens-out.js';
 export { renderIA } from './ia.js';
 export { type ImpactTarget, impactOf, impactOfFiles } from './impact.js';
 export { initFiles } from './init.js';

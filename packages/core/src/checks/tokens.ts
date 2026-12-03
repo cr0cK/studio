@@ -1,4 +1,5 @@
 import { type Finding, finding, pointerOf } from '../finding.js';
+import { fontFileWeightOf } from '../handoff/tokens-out.js';
 import type { Model } from '../model.js';
 import { TYPE_ROLES } from '../schema/common.js';
 import type { Rgba, TokenEntry, TokenMap } from '../tokens.js';
@@ -143,6 +144,16 @@ export function fontAssets(model: Model): Finding[] {
     }
     for (const [weight, path] of Object.entries(files)) {
       const at = { pointer: `${base}/${pointerOf([weight]).slice(1)}` };
+      if (fontFileWeightOf(weight) === undefined) {
+        out.push(
+          finding(
+            'asset',
+            entry.file,
+            `invalid font weight ${JSON.stringify(weight)} in ${entry.path}`,
+            at,
+          ),
+        );
+      }
       if (typeof path !== 'string' || path.split('/').includes('..')) {
         out.push(finding('asset', entry.file, 'a font file is a path under design/fonts/', at));
       } else if (!(`design/fonts/${path}` in model.files)) {
