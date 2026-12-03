@@ -16,6 +16,7 @@ delivery is recorded as stamps in its tracking issue.
   Node 22 and pnpm 11; `pnpm check` needs Chromium, installed once with
   `pnpm --filter @studio/critic exec playwright install chromium` (a bare `pnpm exec playwright` at the root resolves another version). A visible change is looked at in the studio UI; screenshots are taken with
   `playwright-cli`.
+  `pnpm check` runs `flutter analyze` via Vitest when `flutter` is on PATH. CI installs Flutter.
 - **Live stack**: `pnpm dev` in the worktree starts the studio UI with hot reload on
   http://localhost:5173 (Vite; it moves to the next free port if taken, and prints the URL). Check
   with `ss -tlnp | grep :5173`; stop it with Ctrl-C or by killing the process it started.
