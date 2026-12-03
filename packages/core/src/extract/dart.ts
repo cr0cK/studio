@@ -62,8 +62,9 @@ interface SourceFile {
   pair: Int32Array;
   members: Member[];
   classes: ClassInfo[];
-  /** The URIs it imports or exports, and the prefixes it gives them. */
+  /** Imports and exports both participate in the unprefixed lookup heuristic. */
   imports: string[];
+  exports: string[];
   prefixes: Map<string, string[]>;
 }
 
@@ -113,6 +114,7 @@ export class DartScanner {
         members: [],
         classes: [],
         imports: [],
+        exports: [],
         prefixes: new Map(),
       };
       // Every declaration ends with `;` or `}`: a file that ends otherwise was cut.
@@ -334,19 +336,41 @@ export class DartScanner {
   // ---------------------------------------------------------------- values
 
   /** The constant a name stands for, in the file that reads it: its own, an imported one, any. */
-  private constEntry(f: SourceFile, key: string, only?: string[]): ConstEntry | undefined {
-    let entries = this.consts.get(key);
+  private constEntry(f: SourceFile, key: string): ConstEntry | undefined {
+    const entries = this.consts.get(key);
     if (!entries) return undefined;
-    // Behind an import prefix, only the files that prefix names.
-    if (only) {
-      entries = entries.filter((e) => only.some((uri) => importMatches(f.path, uri, e.file.path)));
-      if (entries.length === 0) return undefined;
-    }
     return (
       entries.find((e) => e.file === f) ??
       entries.find((e) => f.imports.some((uri) => importMatches(f.path, uri, e.file.path))) ??
       (entries[0] as ConstEntry)
     );
+  }
+
+  private prefixedConstEntry(f: SourceFile, uris: string[], key: string): ConstEntry | undefined {
+    const entries = this.consts.get(key);
+    if (!entries) return undefined;
+
+    const directlyImported = (file: SourceFile) =>
+      uris.some((uri) => importMatches(f.path, uri, file.path));
+    const direct = entries.find((e) => directlyImported(e.file));
+    if (direct) return direct;
+
+    const libraries = this.files.filter(directlyImported);
+    const seen = new Set(libraries);
+    // Follow exports from each library, including through barrels that export one another.
+    for (const library of libraries) {
+      if (library.exports.length === 0) continue;
+      for (const file of this.files) {
+        if (seen.has(file)) continue;
+        if (library.exports.some((uri) => importMatches(library.path, uri, file.path))) {
+          const entry = entries.find((e) => e.file === file);
+          if (entry) return entry;
+          seen.add(file);
+          libraries.push(file);
+        }
+      }
+    }
+    return undefined;
   }
 
   private registerConsts(file: SourceFile): void {
@@ -380,17 +404,17 @@ export class DartScanner {
   }
 
   private lookup(f: SourceFile, names: string[], scope: Member | undefined): Value {
-    // `prefix.Class.name`, with the prefix of an import.
-    let only: string[] | undefined;
-    if (names.length > 1 && f.prefixes.has(names[0] as string)) {
-      only = f.prefixes.get(names[0] as string);
-      names = names.slice(1);
+    const imports = names.length > 1 ? f.prefixes.get(names[0] as string) : undefined;
+    if (imports) {
+      if (names.length > 3) return null;
+      // The key after the prefix names either a top-level constant or an explicit class member.
+      const entry = this.prefixedConstEntry(f, imports, names.slice(1).join('.'));
+      return entry ? this.resolveConst(entry) : null;
     }
     if (names.length === 1) {
       const name = names[0] as string;
-      // A name behind an import prefix is no local, whatever the function declares.
-      if (!only && scope?.shadow.has(name) && !scope.locals.has(name)) return null;
-      const local = only ? undefined : scope?.locals.get(name);
+      if (scope?.shadow.has(name) && !scope.locals.has(name)) return null;
+      const local = scope?.locals.get(name);
       if (local) {
         // A local resolves within its own function, only once: no loop through itself.
         const key = `${f.path}#${scope?.start}#${name}`;
@@ -403,12 +427,12 @@ export class DartScanner {
         }
       }
       const entry =
-        (scope?.className && this.constEntry(f, `${scope.className}.${name}`, only)) ||
-        this.constEntry(f, name, only);
+        (scope?.className && this.constEntry(f, `${scope.className}.${name}`)) ||
+        this.constEntry(f, name);
       return entry ? this.resolveConst(entry) : null;
     }
     if (names.length === 2) {
-      const entry = this.constEntry(f, names.join('.'), only);
+      const entry = this.constEntry(f, names.join('.'));
       return entry ? this.resolveConst(entry) : null;
     }
     return null;
@@ -1036,14 +1060,16 @@ function readImports(f: SourceFile): void {
     if ((tok.text !== 'import' && tok.text !== 'export') || t[i + 1]?.type !== 'string') continue;
     if (i > 0 && (t[i - 1] as Token).text !== ';') continue;
     const uri = (t[i + 1] as Token).value;
-    if (typeof uri === 'string') f.imports.push(uri);
+    if (typeof uri !== 'string') continue;
+    f.imports.push(uri);
+    if (tok.text === 'export') {
+      f.exports.push(uri);
+      continue;
+    }
     for (let j = i + 2; j < t.length && (t[j] as Token).text !== ';'; j++) {
       if ((t[j] as Token).text === 'as' && t[j + 1]?.type === 'ident') {
         const prefix = (t[j + 1] as Token).text;
-        f.prefixes.set(prefix, [
-          ...(f.prefixes.get(prefix) ?? []),
-          ...(typeof uri === 'string' ? [uri] : []),
-        ]);
+        f.prefixes.set(prefix, [...(f.prefixes.get(prefix) ?? []), uri]);
       }
     }
   }

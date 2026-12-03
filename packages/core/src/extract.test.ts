@@ -465,6 +465,56 @@ describe('files that are cut short or odd', () => {
     ]);
   });
 
+  test('an import prefix resolves a static constant through a barrel export', () => {
+    const result = scan({
+      'lib/design_system.dart': "export 'spacing.dart';\n",
+      'lib/spacing.dart': 'class HerdrSpacing { static const double space4 = 4; }\n',
+      'lib/use.dart': `
+        import 'package:app/design_system.dart' as ds;
+        final box = SizedBox(width: ds.HerdrSpacing.space4);
+      `,
+    });
+    expect(result.items.find((i) => i.raw === 'ds.HerdrSpacing.space4')?.value).toBe(4);
+  });
+
+  test('a prefix follows transitive exports across a cycle and skips import-only libraries', () => {
+    const result = scan({
+      'lib/design_system.dart': "export 'barrel.dart';\nimport 'internal.dart';\n",
+      'lib/barrel.dart': "export 'design_system.dart';\nexport 'spacing.dart';\n",
+      'lib/spacing.dart': 'const double space4 = 4;\n',
+      'lib/internal.dart': 'const double internalGap = 12;\n',
+      'lib/use.dart': `
+        import 'package:app/design_system.dart' as ds;
+        final box = SizedBox(width: ds.space4, height: ds.internalGap);
+      `,
+    });
+    expect(result.items.find((i) => i.raw === 'ds.space4')?.value).toBe(4);
+    expect(result.items.find((i) => i.raw === 'ds.internalGap')?.value).toBeNull();
+  });
+
+  test('a bare prefixed name resolves to a top-level constant', () => {
+    const result = scan({
+      'lib/design_system.dart': `
+        const double pad = 4;
+        class Panel {
+          static const double pad = 12;
+          static const double gap = 16;
+        }
+      `,
+      'lib/use.dart': `
+        import 'package:app/design_system.dart' as ds;
+        class Panel {
+          static const double pad = 8;
+          final box = SizedBox(width: ds.pad, height: pad);
+          final gapBox = SizedBox(width: ds.gap);
+        }
+      `,
+    });
+    expect(
+      ['ds.pad', 'pad', 'ds.gap'].map((raw) => result.items.find((i) => i.raw === raw)?.value),
+    ).toEqual([4, 8, null]);
+  });
+
   test('a parameter or a variable that shadows a constant is not that constant', () => {
     const items = scan({
       'a.dart':
