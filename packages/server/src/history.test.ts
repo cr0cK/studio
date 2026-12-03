@@ -337,6 +337,53 @@ test('draws model errors and worker failures as documents', async () => {
   expect(render).toHaveBeenCalledTimes(2);
 });
 
+test.each(['rejects', 'succeeds'] as const)(
+  'drops the previous commit draw when it %s after the owner selects another commit',
+  async (outcome) => {
+    const root = demo();
+    const first = commit(root, 'design: baseline');
+    change(root, OVERVIEW, 'Storage used', 'Space used');
+    const second = commit(root, 'design: rename storage label');
+    const history = new History(root);
+    const url = new URL('http://localhost/?viewport=375&theme=dark');
+    const draw = (commit: string, signal: AbortSignal) =>
+      history.draw(commit, 'after', 'state:OVERVIEW', url, signal);
+    let start = () => {};
+    const started = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    let resume = () => {};
+    const paused = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const previous = new AbortController();
+    const render = KitWorker.prototype.render;
+    vi.spyOn(KitWorker.prototype, 'render').mockImplementationOnce(async function (
+      this: KitWorker,
+      job,
+    ) {
+      start();
+      await paused;
+      if (outcome === 'rejects') previous.signal.throwIfAborted();
+      return render.call(this, job);
+    });
+
+    const pending = draw(first, previous.signal);
+    try {
+      await started;
+      previous.abort();
+      const current = await draw(second, new AbortController().signal);
+      expect(current).toMatchObject({ status: 200, html: expect.stringContaining('Space used') });
+      resume();
+      await expect(pending).resolves.toBeUndefined();
+    } finally {
+      resume();
+      await pending;
+      await history.close();
+    }
+  },
+);
+
 test('checks current branch membership before extracting commits, including cached commits', async () => {
   const root = demo();
   const parent = commit(root, 'initial design');

@@ -197,7 +197,7 @@ export class History {
           ? undefined
           : (await this.read(other).catch(() => undefined))?.model;
       signal.throwIfAborted();
-      return await this.use(source, (design) => {
+      const drawing = await this.use(source, (design) => {
         signal.throwIfAborted();
         return drawReviewDesign(
           design,
@@ -208,7 +208,9 @@ export class History {
           (path) => new URLSearchParams({ commit, side, path }),
         );
       });
+      return signal.aborted ? undefined : drawing;
     } catch (error) {
+      if (signal.aborted) return;
       const status = error instanceof ApiError && error.code === 'unknown-commit' ? 404 : 500;
       const html =
         status === 404 ? 'Unknown design commit' : `Could not draw: ${describeThrown(error)}`;
