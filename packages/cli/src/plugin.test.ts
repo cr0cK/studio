@@ -105,6 +105,26 @@ describe('the studio plugin (FND §8)', () => {
     for (const n of [...WORKERS, 'visual-critic']) expect(skill).toContain(`studio:${n}`);
   });
 
+  test('the visual critic receives screenshot paths it can read from outside the product', () => {
+    const tools = (skill.split(/^## Your tools$/m)[1]?.split(/^## /m)[0] ?? '').replace(
+      /\s+/g,
+      ' ',
+    );
+    expect(tools).toContain(
+      'For every `studio:visual-critic` call, pass absolute paths for all rendered and input screenshots.',
+    );
+    expect(tools).toContain(
+      'Resolve product-relative paths against the directory containing `design/`.',
+    );
+    expect(tools).toContain(
+      "Resolve relative image links in a contact sheet against the sheet's directory.",
+    );
+    expect(tools).toContain('Include the relevant intent from `design/DESIGN.md` in the prompt.');
+    expect(agent('visual-critic').replace(/\s+/g, ' ')).toContain(
+      'Use each supplied absolute screenshot path as-is with `Read`',
+    );
+  });
+
   test('the art director includes the pattern file in every component item', () => {
     expect(skill.replace(/\s+/g, ' ')).toContain(
       'An item is a component (contract, implementation, stylesheet, and pattern file)',
