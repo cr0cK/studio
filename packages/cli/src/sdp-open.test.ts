@@ -438,12 +438,12 @@ esac
     `const fs = require('node:fs');
 const { join } = require('node:path');
 const { syncBuiltinESMExports } = require('node:module');
-const openSync = fs.openSync;
-fs.openSync = (path, flags, mode) => {
+const linkSync = fs.linkSync;
+fs.linkSync = (source, dest) => {
   try {
-    return openSync(path, flags, mode);
+    return linkSync(source, dest);
   } catch (error) {
-    if (error.code === 'EEXIST' && path === join(__dirname, 'studio-sdp-open.lock')) {
+    if (error.code === 'EEXIST' && dest === join(__dirname, 'studio-sdp-open.lock')) {
       fs.writeFileSync(join(__dirname, 'init-contended'), '');
       fs.writeFileSync(join(__dirname, 'init-release'), '');
     }
