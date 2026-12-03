@@ -1,11 +1,12 @@
 import { designMdFindings, patternFindings } from './checks/docs.js';
 import { fixtureFindings } from './checks/fixtures.js';
 import { iconAssets } from './checks/icons.js';
-import { cssFindings, tsxFindings } from './checks/kit-source.js';
+import { cssFindings, kitScriptFindings } from './checks/kit-source.js';
 import { composedFindings, entityText, sampleFindings, statesRequired } from './checks/pages.js';
 import { headerRefs, layoutRefs, pageDeepFindings, systemRefs } from './checks/refs.js';
 import { fontAssets, spaceGrid, tokenContrast, typeRoles } from './checks/tokens.js';
 import { dedupeFindings, type Finding, finding } from './finding.js';
+import { isKitScript } from './kit-import.js';
 import {
   type Fatal,
   FILES,
@@ -119,20 +120,22 @@ export function checkModel(files: Record<string, string>, options: CheckOptions 
   }
 
   if (stageAtLeast(stage, 'kit')) {
-    const tsx: string[] = [];
+    const scripts: string[] = [];
     const css: string[] = [];
     for (const file of Object.keys(files).sort()) {
-      if (/^design\/kit\/web\/.+\.(tsx|ts)$/.test(file)) tsx.push(file);
+      if (isKitScript(file)) scripts.push(file);
       else if (/^design\/kit\/web\/.+\.css$/.test(file)) css.push(file);
     }
-    run(KIT_TSX_IDS, [], () => tsx.flatMap((f) => tsxFindings(model, f, files[f] as string)));
+    run(KIT_TSX_IDS, [], () =>
+      scripts.flatMap((f) => kitScriptFindings(model, f, files[f] as string)),
+    );
     run(KIT_CSS_IDS, ['kit', 'tokens'], () =>
       css.flatMap((f) =>
         cssFindings(model, f, files[f] as string, /\/([A-Z][A-Za-z0-9]*)\.css$/.exec(f)?.[1]),
       ),
     );
     run(['status-cue'], ['kit'], () => statusCue(model));
-    run(['schema'], ['kit'], () => kitImplementations(model, tsx, css));
+    run(['schema'], ['kit'], () => kitImplementations(model, scripts, css));
   }
 
   if (stageAtLeast(stage, 'layout')) {
@@ -214,7 +217,7 @@ function statusCue(model: Model): Finding[] {
 }
 
 /** Each contract has its implementation and stylesheet, each implementation its contract. */
-function kitImplementations(model: Model, tsx: string[], css: string[]): Finding[] {
+function kitImplementations(model: Model, scripts: string[], css: string[]): Finding[] {
   const out: Finding[] = [];
   for (const [name, { file }] of Object.entries(model.kit)) {
     for (const ext of ['tsx', 'css']) {
@@ -225,7 +228,7 @@ function kitImplementations(model: Model, tsx: string[], css: string[]): Finding
       }
     }
   }
-  for (const file of [...tsx, ...css]) {
+  for (const file of [...scripts, ...css]) {
     const m = /^design\/kit\/web\/([A-Z][A-Za-z0-9]*)\.(tsx|css)$/.exec(file);
     if (m && !((m[1] as string) in model.kit)) {
       out.push(finding('unknown-ref', file, `${m[1]} has no contract in design/kit/`, { line: 1 }));

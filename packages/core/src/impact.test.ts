@@ -68,6 +68,33 @@ describe('studio impact', () => {
     expect(impactOf(load(files), 'design/kit/web/Chip.tsx').pages).toContain('settings');
   });
 
+  test('a JavaScript helper takes precedence over a directory index', () => {
+    const files = notesModel();
+    const js = 'design/kit/web/theme.js';
+    const index = 'design/kit/web/theme/index.tsx';
+    const nested = 'design/kit/web/nested.ts';
+    files['design/kit/web/Switch.tsx'] = `import './theme';\n${files['design/kit/web/Switch.tsx']}`;
+    files[js] = "import './nested';";
+    files[index] = 'export {};';
+    files[nested] = 'export {};';
+    const model = load(files);
+    expect(impactOf(model, js).pages).toEqual(['settings']);
+    expect(impactOf(model, nested).pages).toEqual(['settings']);
+    expect(impactOf(model, index).pages).toEqual([]);
+  });
+
+  test('a stylesheet import uses the stylesheet alongside a JavaScript helper', () => {
+    const files = notesModel();
+    const css = 'design/kit/web/theme.css';
+    const js = 'design/kit/web/theme.js';
+    files['design/kit/web/Switch.css'] = '@import "./theme";';
+    files[css] = '.theme {}';
+    files[js] = 'export {};';
+    const model = load(files);
+    expect(impactOf(model, css).pages).toEqual(['settings']);
+    expect(impactOf(model, js).pages).toEqual([]);
+  });
+
   test('an unknown target is no kind', () => {
     expect(impactOf(model, 'nothing')).toEqual({ kinds: [], pages: [] });
   });

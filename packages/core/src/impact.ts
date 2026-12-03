@@ -1,6 +1,7 @@
 import { parseFrontMatter } from './checks/docs.js';
 import { moduleSpecifiers } from './checks/kit-source.js';
 import { type CNode, composeState, layerOf, walkComposed } from './compose.js';
+import { isKitScript, resolveKitImport } from './kit-import.js';
 import { type Model, type PageEntry, walkNodes } from './model.js';
 import { own } from './own.js';
 import { PRIMITIVES, SIZE_CLASSES } from './schema/common.js';
@@ -258,17 +259,16 @@ class Reach {
 }
 
 /**
- * The relative imports of each file of `design/kit/web/` (`.ts`, `.tsx`, `.css`), each resolved to
- * a file of that directory. Source files are parsed as the kit check parses them; a stylesheet
- * has `@import`.
+ * The relative imports of kit scripts and stylesheets, each resolved to a file in the kit.
  */
 export function kitImportGraph(modelFiles: Record<string, string>): Map<string, string[]> {
-  const files = Object.keys(modelFiles).filter((f) => /^design\/kit\/web\/.+\.(tsx?|css)$/.test(f));
   const imports = new Map<string, string[]>();
-  for (const file of files) {
+  for (const file of Object.keys(modelFiles)) {
+    const stylesheet = /^design\/kit\/web\/.+\.css$/.test(file);
+    if (!stylesheet && !isKitScript(file)) continue;
     const found: string[] = [];
     const text = modelFiles[file] ?? '';
-    const specs = file.endsWith('.css')
+    const specs = stylesheet
       ? [
           ...text
             .replace(/\/\*[\s\S]*?\*\//g, (c) => ' '.repeat(c.length))
@@ -277,7 +277,7 @@ export function kitImportGraph(modelFiles: Record<string, string>): Map<string, 
       : moduleSpecifiers(file, text);
     for (const spec of specs) {
       if (!/^\.{1,2}\//.test(spec)) continue;
-      const target = resolveRelative(file, spec, files);
+      const { path: target } = resolveKitImport(modelFiles, file, spec);
       if (target) found.push(target);
     }
     imports.set(file, found);
@@ -293,30 +293,6 @@ function composeLayout(model: Model): CNode[][] {
     out.push(state.base);
   }
   return out;
-}
-
-/** Resolves a relative import of a kit file to a file of `design/kit/web/`. */
-function resolveRelative(from: string, spec: string, files: string[]): string | undefined {
-  const parts = from.split('/').slice(0, -1);
-  for (const seg of spec.split('/')) {
-    if (seg === '..') parts.pop();
-    else if (seg !== '.') parts.push(seg);
-  }
-  const base = parts.join('/');
-  const candidates = [
-    base,
-    base.replace(/\.js$/, ''),
-    `${base.replace(/\.js$/, '')}.tsx`,
-    `${base.replace(/\.js$/, '')}.ts`,
-    `${base}.tsx`,
-    `${base}.ts`,
-    `${base}.css`,
-    `${base}/index.tsx`,
-    `${base}/index.ts`,
-    `${base.replace(/\.js$/, '')}/index.tsx`,
-    `${base.replace(/\.js$/, '')}/index.ts`,
-  ];
-  return candidates.find((c) => files.includes(c));
 }
 
 const cache = new WeakMap<Model, Reach>();

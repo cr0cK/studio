@@ -1,47 +1,27 @@
 import ts from 'typescript5';
 import { type Finding, finding, pointerOf } from '../finding.js';
+import { resolveKitImport } from '../kit-import.js';
 import type { Model } from '../model.js';
 import { cssVarPaths } from '../tokens.js';
 
-const KIT_WEB = 'design/kit/web/';
 const STATUS_COMPONENTS = ['Status', 'Banner', 'Toast'];
 
 // ---- TSX ----------------------------------------------------------------------------------------
 
-function normalize(path: string): string {
-  const out: string[] = [];
-  for (const part of path.split('/')) {
-    if (part === '..') out.pop();
-    else if (part !== '.' && part !== '') out.push(part);
-  }
-  return out.join('/');
-}
-
 /** Why an import is not allowed (FND §2.5), or undefined. */
 function importProblem(model: Model, from: string, spec: string): string | undefined {
   if (spec === 'react') return undefined;
-  if (!spec.startsWith('.'))
+  if (!/^\.{1,2}\//.test(spec))
     return `imports "${spec}"; kit code imports react and design/kit/web/ only`;
-  const target = normalize(`${from.slice(0, from.lastIndexOf('/'))}/${spec}`);
-  if (!target.startsWith(KIT_WEB)) return `imports "${spec}", outside design/kit/web/`;
-  const stem = target.replace(/\.(js|jsx)$/, '');
-  const candidates = [
-    target,
-    `${stem}.tsx`,
-    `${stem}.ts`,
-    `${target}.tsx`,
-    `${target}.ts`,
-    `${target}.css`,
-    `${target}/index.tsx`,
-  ];
-  if (!candidates.some((c) => c in model.files)) return `imports "${spec}", which does not exist`;
+  const { problem } = resolveKitImport(model.files, from, spec);
+  if (problem === 'outside-kit') return `imports "${spec}", outside design/kit/web/`;
+  if (problem === 'missing') return `imports "${spec}", which does not exist`;
   return undefined;
 }
 
 /** The module specifiers a kit source file names: imports, re-exports, `import()` and `require()`. */
 export function moduleSpecifiers(file: string, text: string): string[] {
-  const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const out: string[] = [];
   const visit = (node: ts.Node): void => {
     if (
@@ -74,10 +54,9 @@ export function moduleSpecifiers(file: string, text: string): string[] {
   return out;
 }
 
-export function tsxFindings(model: Model, file: string, text: string): Finding[] {
+export function kitScriptFindings(model: Model, file: string, text: string): Finding[] {
   const out: Finding[] = [];
-  const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const at = (node: ts.Node) => ({
     line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1,
   });
