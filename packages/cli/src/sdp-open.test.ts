@@ -1,8 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readSession, studioDirOf } from '@studio/server';
 import { afterEach, expect, test } from 'vitest';
+import { BIN } from './bridge-support.js';
 import {
   cleanupSdp,
   commit,
@@ -179,6 +181,34 @@ test('open refuses a live no-agent studio and leaves a trimmed ignore file alone
     agent: 'none',
     url: `http://127.0.0.1:${session?.port}/`,
   });
+});
+
+test('open returns schema findings for a malformed page while a studio is running', async () => {
+  const root = project({ design: true });
+  const env = fakeClaude(root);
+  execFileSync(process.execPath, [BIN, 'up', '--detach'], {
+    cwd: root,
+    env: { ...process.env, ...env },
+    timeout: 10_000,
+  });
+  const file = 'design/pages/notes/notes-list.json';
+  const head = git(root, 'rev-parse', 'HEAD');
+  const client = await connectSdp(root);
+  writeFileSync(join(root, file), '{');
+  await expectCall(
+    client,
+    'open',
+    { feature: 'orders', spec },
+    {
+      code: 'invalid-model',
+      message: 'the design model has schema errors',
+      findings: [expect.objectContaining({ check: 'schema', file, severity: 'error' })],
+    },
+  );
+  expect(git(root, 'rev-parse', 'HEAD')).toBe(head);
+  expect(git(root, 'status', '--porcelain')).toBe(`M ${file}`);
+  expect(existsSync(join(root, 'design', 'pages', 'orders'))).toBe(false);
+  expect(existsSync(join(studioDirOf(root), 'state.json'))).toBe(false);
 });
 
 test('open waits for a live starting studio to receive hello', async () => {

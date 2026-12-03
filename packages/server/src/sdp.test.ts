@@ -75,32 +75,41 @@ test('activates a feature, delivers its event and treats concurrent opens of it 
   expect(await status()).toMatchObject({ active: 'orders', queued: null, awaiting: null });
 });
 
-test('a fresh studio reuses a pending active open and reannounces an acknowledged one once', async () => {
-  const root = iterationRepo();
-  const first = await start(root);
-  await api(first).open(orders);
-  const pending = openEvents(first)[0];
-  if (!pending) throw new Error('Expected an open event');
-  await first.close();
+test.each([false, true])(
+  'reopening the active feature after restart is a no-op (restored ready: %s)',
+  async (ready) => {
+    const root = iterationRepo();
+    const first = await start(root);
+    await api(first).open(orders);
+    const pending = openEvents(first)[0];
+    if (!pending) throw new Error('Expected an open event');
+    await first.close();
 
-  const second = await start(root);
-  const secondApi = api(second);
-  await secondApi.worker('ack', { id: pending.id });
-  expect(await secondApi.open(orders)).toEqual(activated);
-  expect(openEvents(second)).toEqual([pending]);
-  await second.close();
+    const second = await start(root);
+    const secondApi = api(second);
+    expect(await secondApi.open(orders)).toEqual(activated);
+    expect(openEvents(second)).toEqual([pending]);
+    await secondApi.worker('ack', { id: pending.id });
+    if (ready) {
+      const iteration = await secondApi.plan();
+      await secondApi.worker('ready', { iteration, summary: 'Order list' });
+    }
+    await second.close();
 
-  const third = await start(root);
-  const dir = studioDirOf(root);
-  writeSdpState(dir, { active: 'orders', queued: customers });
-  const thirdApi = api(third);
-  expect(await Promise.all([thirdApi.open(orders), thirdApi.open(orders)])).toEqual([
-    activated,
-    activated,
-  ]);
-  expect(openEvents(third).map((event) => event.payload)).toEqual([orders, orders]);
-  expect(readSdpState(dir)).toEqual({ active: 'orders', queued: customers });
-});
+    const third = await start(root);
+    const dir = studioDirOf(root);
+    writeSdpState(dir, { active: 'orders', queued: customers });
+    const thirdApi = api(third);
+    const before = await thirdApi.status();
+    expect(before.iteration?.state ?? null).toBe(ready ? 'ready' : null);
+    expect(
+      await Promise.all([thirdApi.open(orders), thirdApi.open({ ...orders, spec: 'other.md' })]),
+    ).toEqual([activated, activated]);
+    expect(openEvents(third)).toEqual([pending]);
+    expect(readSdpState(dir)).toEqual({ active: 'orders', queued: customers });
+    expect(await thirdApi.status()).toEqual(before);
+  },
+);
 
 test('replaces a queued switch and delivers it once after the owner accepts the active iteration', async () => {
   const root = iterationRepo();

@@ -132,7 +132,6 @@ export class Bridge {
   private ownerQueueError: string | undefined;
   private referencesReadyError: string | undefined;
   private queuedOpenError: string | undefined;
-  private readonly openedFeatures = new Set<string>();
   private featureTask: Promise<unknown> = Promise.resolve();
   private planning = false;
   private dirtyPlan = false;
@@ -157,9 +156,6 @@ export class Bridge {
   ) {
     for (const e of store.pending()) {
       if (e.kind === 'ping' || e.kind === 'resume') store.ack(e.id);
-      if (e.kind === 'open' && typeof e.payload.feature === 'string') {
-        this.openedFeatures.add(e.payload.feature);
-      }
     }
     const studioDir = studioDirOf(options.root);
     this.annotations = new Annotations(studioDir);
@@ -456,10 +452,7 @@ export class Bridge {
       if (this.closed) throw new ApiError('closed', 'the bridge is closed', 503);
       const studioDir = studioDirOf(this.options.root);
       const { active, queued } = readSdpState(studioDir);
-      if (request.feature === active) {
-        if (!this.openedFeatures.has(active)) this.deliverOpen(request);
-        return { active: true, queuedBehind: null };
-      }
+      if (request.feature === active) return { active: true, queuedBehind: null };
       const current = this.iterations.current;
       if (!current) {
         if (queued && this.queuedOpenError) {
@@ -482,12 +475,6 @@ export class Bridge {
     });
   }
 
-  private deliverOpen(request: SdpOpen): void {
-    const event = this.store.addEvent('open', request);
-    this.openedFeatures.add(request.feature);
-    this.deliver(event);
-  }
-
   private activateFeature(request: SdpOpen): void {
     const { feature, spec, code } = request;
     const last = this.store.events.findLast((event) => event.kind === 'open');
@@ -497,7 +484,7 @@ export class Bridge {
       last.payload.spec !== spec ||
       last.payload.code !== code
     ) {
-      this.deliverOpen(request);
+      this.deliver(this.store.addEvent('open', request));
     }
     writeSdpState(studioDirOf(this.options.root), { active: feature, queued: null });
     this.queuedOpenError = undefined;

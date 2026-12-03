@@ -4,13 +4,13 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -198,12 +198,6 @@ function snapshotOutsideDesign(root: string) {
   return files;
 }
 
-function studioTempDirs() {
-  return readdirSync(tmpdir(), { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && /^studio-(index|export)-/.test(entry.name))
-    .map((entry) => entry.name);
-}
-
 interface LogEntry {
   type: string;
   id?: number;
@@ -231,6 +225,7 @@ async function openHome() {
   const log = join(studioDirOf(root), 'sdp-test.jsonl');
   mkdirSync(fakeBin);
   mkdirSync(config);
+  const temp = mkdtempSync(join(root, '.git', 'test-tmp-'));
   symlinkSync(FAKE_CLAUDE, join(fakeBin, 'claude'));
   writeFileSync(control, JSON.stringify({ build: 'demo' }));
   const before = snapshotOutsideDesign(root);
@@ -238,6 +233,7 @@ async function openHome() {
 
   studios.add(root);
   const { client, errors } = await connect(root, {
+    TMPDIR: temp,
     PATH: `${fakeBin}${delimiter}${process.env.PATH ?? ''}`,
     CLAUDE_CONFIG_DIR: config,
     FAKE_CLAUDE_CONTROL: control,
@@ -304,7 +300,20 @@ async function openHome() {
     return current.id;
   }
 
-  return { root, client, errors, result, page, checkpoint, events, before, control, ia, buildDemo };
+  return {
+    root,
+    client,
+    errors,
+    result,
+    page,
+    checkpoint,
+    events,
+    before,
+    control,
+    ia,
+    buildDemo,
+    temp,
+  };
 }
 
 function committedDemo() {
@@ -322,8 +331,7 @@ function committedDemo() {
 test('opens, builds and accepts a feature, reads decisions, answers a question and exports HEAD', {
   timeout: 240_000,
 }, async () => {
-  const beforeTemp = new Set(studioTempDirs());
-  const { root, client, errors, page, before, ia, buildDemo, events } = await openHome();
+  const { root, client, errors, page, before, ia, buildDemo, events, temp } = await openHome();
   expect(await refused(client, 'export', HOME, 'busy')).toMatchObject({
     message: `iteration ${ia.iteration.id} is open`,
   });
@@ -396,7 +404,9 @@ test('opens, builds and accepts a feature, reads decisions, answers a question a
     references.count,
   );
   expect(snapshotOutsideDesign(root)).toEqual(before);
-  await expect.poll(() => studioTempDirs().filter((dir) => !beforeTemp.has(dir))).toEqual([]);
+  await expect
+    .poll(() => readdirSync(temp).filter((entry) => /^studio-(index|export|kit)-/.test(entry)))
+    .toEqual([]);
   expect(errors).toEqual([]);
 });
 

@@ -27,12 +27,19 @@ function offlineStatus(root: string, feature: string): z.infer<typeof liveStatus
   const state = isDirectory(dir) ? readSdpState(dir) : { active: null, queued: null };
   const journal = isDirectory(dir) ? readJournalSummary(root, feature) : { open: null, last: null };
   const { open } = journal;
-  const iteration =
-    open?.state === 'planned' || open?.state === 'working' ? { ...open, state: 'failed' } : open;
+  const iteration = open && {
+    ...open,
+    state:
+      open.state === 'accepting'
+        ? 'ready'
+        : open.state === 'planned' || open.state === 'working'
+          ? 'failed'
+          : open.state,
+  };
   return liveStatus.parse({
     agent: 'none',
     starting: false,
-    awaiting: null,
+    awaiting: iteration ? 'owner' : null,
     findings: null,
     active: state.active,
     queued: state.queued?.feature ?? null,

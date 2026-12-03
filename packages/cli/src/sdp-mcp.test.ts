@@ -1,13 +1,23 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   CallToolResultSchema,
   ErrorCode,
+  JSONRPCMessageSchema,
   LATEST_PROTOCOL_VERSION,
 } from '@modelcontextprotocol/sdk/types.js';
-import { readSession, studioDirOf, writeSdpState } from '@studio/server';
+import { callStudio, readSession, type Session, studioDirOf, writeSdpState } from '@studio/server';
 import { afterEach, expect, test } from 'vitest';
 import { BIN } from './bridge-support.js';
 import {
@@ -20,6 +30,7 @@ import {
   project,
   spec,
 } from './sdp-test-support.js';
+import { addDemoFonts } from './test-support.js';
 
 afterEach(cleanupSdp);
 
@@ -39,6 +50,92 @@ const emptyStatus = {
   dirty: false,
   proposed: 0,
 };
+
+function rawMcp(root: string, { args = [BIN, 'mcp', '--sdp'], env = {}, timeout = 10_000 } = {}) {
+  const child = spawn(process.execPath, args, {
+    cwd: root,
+    env: { ...process.env, ...env },
+    stdio: ['pipe', 'pipe', 'ignore'],
+    timeout,
+    killSignal: 'SIGKILL',
+  });
+  const closed = once(child, 'close');
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  const stdout: string[] = [];
+  lines.on('line', (line) => stdout.push(line));
+  const send = (message: Record<string, unknown>) =>
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+  send({
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: LATEST_PROTOCOL_VERSION,
+      capabilities: {},
+      clientInfo: { name: 'signal-test', version: '0.0.0' },
+    },
+  });
+  send({ method: 'notifications/initialized' });
+  return {
+    child,
+    closed,
+    send,
+    call: (id: number, name: string, args: Record<string, unknown>) =>
+      send({ id, method: 'tools/call', params: { name, arguments: args } }),
+    async response(id: number, timeout = 2000) {
+      const read = () =>
+        stdout
+          .map((line) => JSONRPCMessageSchema.parse(JSON.parse(line)))
+          .find((message) => 'id' in message && message.id === id);
+      await expect.poll(read, { timeout }).toBeDefined();
+      return read();
+    },
+    async cleanup() {
+      lines.close();
+      child.stdin.destroy();
+      child.kill('SIGKILL');
+      await closed;
+    },
+  };
+}
+
+async function heldStudio(root: string, use: (session: Session) => Promise<void>) {
+  const env = fakeClaude(root);
+  writeFileSync(env.FAKE_CLAUDE_CONTROL, '{"holdHello":true}');
+  const starter = spawn(process.execPath, [BIN, 'up', '--detach'], {
+    cwd: root,
+    env: { ...process.env, ...env },
+    stdio: 'ignore',
+    timeout: 12_000,
+  });
+  const closed = once(starter, 'close');
+  const sessionOf = () => readSession(studioDirOf(root));
+  try {
+    await expect.poll(sessionOf, { timeout: 5000 }).toBeDefined();
+    const session = sessionOf();
+    if (!session) throw new Error('The studio session disappeared');
+    await use(session);
+  } finally {
+    writeFileSync(env.FAKE_CLAUDE_CONTROL, '{}');
+    expect(await closed).toEqual([0, null]);
+  }
+}
+
+function observeStatus(root: string) {
+  const log = join(root, '.git', 'status-requests');
+  writeFileSync(log, '');
+  const source = `
+    import { appendFileSync } from 'node:fs';
+    const fetch = globalThis.fetch;
+    globalThis.fetch = (url, options) => {
+      if (new URL(url).pathname === '/sdp/status') appendFileSync(${JSON.stringify(log)}, '.');
+      return fetch(url, options);
+    };
+  `;
+  return {
+    args: ['--import', `data:text/javascript,${encodeURIComponent(source)}`, BIN, 'mcp', '--sdp'],
+    count: () => readFileSync(log, 'utf8').length,
+  };
+}
 
 test('advertises strict inputs and validates successes and errors through the SDK client', async () => {
   const client = await connectSdp(project());
@@ -140,37 +237,84 @@ test('SIGTERM exits cleanly while open is waiting for a detached startup', async
   const root = project({ design: true });
   const env = fakeClaude(root);
   writeFileSync(env.FAKE_CLAUDE_CONTROL, '{"holdHello":true}');
-  const child = spawn(process.execPath, [BIN, 'mcp', '--sdp'], {
-    cwd: root,
-    env: { ...process.env, ...env },
-    stdio: ['pipe', 'ignore', 'ignore'],
-    timeout: 15_000,
-    killSignal: 'SIGKILL',
-  });
-  const closed = once(child, 'close');
-  const send = (message: Record<string, unknown>) =>
-    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+  const mcp = rawMcp(root, { env, timeout: 15_000 });
   try {
-    send({
-      id: 1,
-      method: 'initialize',
-      params: {
-        protocolVersion: LATEST_PROTOCOL_VERSION,
-        capabilities: {},
-        clientInfo: { name: 'signal-test', version: '0.0.0' },
-      },
-    });
-    send({ method: 'notifications/initialized' });
-    send({ id: 2, method: 'tools/call', params: { name: 'open', arguments: open } });
+    mcp.call(2, 'open', open);
     await expect.poll(() => readSession(studioDirOf(root)), { timeout: 10_000 }).toBeDefined();
-    expect(child.kill('SIGTERM')).toBe(true);
+    expect(mcp.child.kill('SIGTERM')).toBe(true);
     // Keep stdin open so the signal, rather than EOF, must shut down the MCP server.
-    expect(await closed).toEqual([0, null]);
+    expect(await mcp.closed).toEqual([0, null]);
     expect(readSession(studioDirOf(root))).toBeUndefined();
   } finally {
-    child.stdin.destroy();
-    child.kill('SIGKILL');
-    await closed;
+    await mcp.cleanup();
+  }
+});
+
+test('SIGTERM interrupts the hello wait and leaves the other process’s studio running', async () => {
+  const root = project({ design: true });
+  await heldStudio(root, async (session) => {
+    const { args, count } = observeStatus(root);
+    const mcp = rawMcp(root, { args });
+    try {
+      mcp.call(2, 'open', open);
+      await expect.poll(count).toBeGreaterThan(0);
+      expect(mcp.child.kill('SIGTERM')).toBe(true);
+      await expect.poll(() => mcp.child.exitCode, { timeout: 2000 }).toBe(0);
+      expect(
+        await callStudio(
+          session,
+          '/sdp/status?feature=orders',
+          undefined,
+          AbortSignal.timeout(1000),
+        ),
+      ).toMatchObject({ ok: true, value: { starting: true, active: null } });
+      expect(existsSync(join(root, 'design/pages/orders'))).toBe(false);
+    } finally {
+      await mcp.cleanup();
+    }
+  });
+});
+
+test('MCP cancellation stops polling for hello and releases the mutation queue', async () => {
+  const root = project({ design: true });
+  await heldStudio(root, async () => {
+    const { args, count } = observeStatus(root);
+    const mcp = rawMcp(root, { args });
+    try {
+      mcp.call(2, 'open', open);
+      await expect.poll(count).toBeGreaterThan(0);
+      mcp.send({ method: 'notifications/cancelled', params: { requestId: 2 } });
+      // The SDK drops responses for a cancelled call. The next mutation must still finish.
+      mcp.call(3, 'export', { ...notes, out: '..' });
+      expect(await mcp.response(3)).toMatchObject({
+        result: { isError: true, structuredContent: { code: 'invalid-path' } },
+      });
+      const atCancellation = count();
+      await delay(600);
+      expect(count()).toBe(atCancellation);
+      expect(existsSync(join(root, 'design/pages/orders'))).toBe(false);
+    } finally {
+      await mcp.cleanup();
+    }
+  });
+});
+
+test('MCP cancellation stops the detached startup that open launched', async () => {
+  const root = project({ design: true });
+  const env = fakeClaude(root);
+  writeFileSync(env.FAKE_CLAUDE_CONTROL, '{"holdHello":true}');
+  const mcp = rawMcp(root, { env });
+  try {
+    mcp.call(2, 'open', open);
+    await expect.poll(() => readSession(studioDirOf(root)), { timeout: 5000 }).toBeDefined();
+    mcp.send({ method: 'notifications/cancelled', params: { requestId: 2 } });
+    mcp.call(3, 'export', { ...notes, out: '..' });
+    expect(await mcp.response(3)).toMatchObject({
+      result: { isError: true, structuredContent: { code: 'invalid-path' } },
+    });
+    expect(readSession(studioDirOf(root))).toBeUndefined();
+  } finally {
+    await mcp.cleanup();
   }
 });
 
@@ -198,6 +342,83 @@ test('export checks iteration, dirty files, and HOF stage in order', async () =>
   await expectCall(client, 'export', notes, error('busy', 'iteration 7 is open'));
 });
 
+test.each([
+  { signal: 'SIGTERM', code: 143, deadline: 17_000 },
+  { signal: 'SIGINT', code: 130, deadline: 2000 },
+] as const)(
+  '$signal stops a held export and removes its committed model copy',
+  async ({ signal, code, deadline }) => {
+    const root = project({ design: true });
+    addDemoFonts(join(root, 'design'));
+    commit(root, 'fixture fonts');
+    const temp = join(root, '.git', 'export-tmp');
+    const held = join(root, '.git', 'export-held');
+    mkdirSync(temp);
+    const args = { ...notes, out: 'handoff' };
+    const start = (hold: boolean) => {
+      const source = `
+      import { writeFileSync } from 'node:fs';
+      import { setTimeout as delay } from 'node:timers/promises';
+      import { main } from ${JSON.stringify(join(dirname(BIN), 'index.js'))};
+      import { noBrowserReferences } from ${JSON.stringify(join(dirname(BIN), 'test-support.js'))};
+      process.exitCode = await main(['mcp', '--sdp'], {
+        cwd: process.cwd(), stdout: () => {}, stderr: () => {},
+        critic: {
+          runRenderChecks: async () => [],
+          renderPictures: async () => ({ written: [], findings: [] }),
+          renderReferences: async (options) => {
+            if (${hold}) {
+              writeFileSync(${JSON.stringify(held)}, '');
+              await delay(60_000);
+            }
+            return noBrowserReferences(options);
+          },
+        },
+      });
+    `;
+      return rawMcp(root, {
+        args: ['--input-type=module', '-e', source],
+        env: { TMPDIR: temp },
+        timeout: 23_000,
+      });
+    };
+
+    const lock = join(root, 'handoff.lock');
+    const mcp = start(true);
+    try {
+      mcp.call(2, 'export', args);
+      await expect.poll(() => existsSync(held), { timeout: 5000 }).toBe(true);
+      expect(readdirSync(temp)).toEqual([expect.stringMatching(/^studio-export-/)]);
+      // HOF publishes under a synchronous lock after rendering. Seed an interrupted lock for retry.
+      if (signal === 'SIGTERM') writeFileSync(lock, `${mcp.child.pid}\n`);
+      expect(mcp.child.kill(signal)).toBe(true);
+      await expect.poll(() => mcp.child.exitCode, { timeout: deadline }).toBe(code);
+      expect(await mcp.closed).toEqual([code, null]);
+      expect(readdirSync(temp)).toEqual([]);
+      expect(existsSync(join(root, 'handoff'))).toBe(false);
+    } finally {
+      await mcp.cleanup();
+    }
+
+    if (signal === 'SIGTERM') {
+      const retry = start(false);
+      try {
+        retry.call(2, 'export', args);
+        expect(await retry.response(2, 5000)).toMatchObject({
+          result: {
+            structuredContent: { bundle: 'handoff', head: git(root, 'rev-parse', 'HEAD') },
+          },
+        });
+        expect(existsSync(lock)).toBe(false);
+        retry.child.stdin.end();
+        expect(await retry.closed).toEqual([0, null]);
+      } finally {
+        await retry.cleanup();
+      }
+    }
+  },
+);
+
 test('reports every offline status field using disk state, journal and page schemas', async () => {
   const root = project({ design: true });
   mkdirSync(studioDirOf(root));
@@ -214,6 +435,7 @@ test('reports every offline status field using disk state, journal and page sche
   const client = await connectSdp(root);
   const expected = {
     ...emptyStatus,
+    awaiting: 'owner',
     stage: 'pages',
     dirty: true,
     active: 'home',
@@ -223,12 +445,19 @@ test('reports every offline status field using disk state, journal and page sche
     pages: 3,
     states: 12,
   };
-  for (const outcome of ['ready', 'planned', 'working']) {
+  for (const [outcome, state] of [
+    ['ready', 'ready'],
+    ['accepting', 'ready'],
+    ['failed', 'failed'],
+    ['refusing', 'refusing'],
+    ['planned', 'failed'],
+    ['working', 'failed'],
+  ]) {
     const contents = `${history.join('\n')}\n${JSON.stringify({ id: 3, outcome, feature: 'home' })}\n`;
     writeFileSync(journal, contents);
     await expectCall(client, 'status', notes, {
       ...expected,
-      iteration: { ...expected.iteration, state: outcome === 'ready' ? 'ready' : 'failed' },
+      iteration: { ...expected.iteration, state },
     });
     expect(readFileSync(journal, 'utf8')).toBe(contents);
   }
@@ -237,5 +466,12 @@ test('reports every offline status field using disk state, journal and page sche
     ...expected,
     stage: null,
     iteration: { ...expected.iteration, state: 'failed' },
+  });
+  writeFileSync(journal, `${history.join('\n')}\n`);
+  await expectCall(client, 'status', notes, {
+    ...expected,
+    stage: null,
+    iteration: null,
+    awaiting: null,
   });
 });

@@ -72,7 +72,8 @@ a letter and have two to eight characters.
 Initializes a missing `design/` and commits it as `design: init`, or commits a repair of missing
 ignore lines as `design: ignore studio files`. It creates the feature directory and starts a
 detached Studio if needed. The returned URL has no access token. Opening the active feature
-leaves it active. If another feature's iteration is open, `active` is false and `queuedBehind`
+leaves the Studio state as it is, delivers no event, and returns `active: true, queuedBehind: null`.
+If another feature's iteration is open, `active` is false and `queuedBehind`
 is that iteration's ID. A later switch request replaces the queued one. Studio delivers the
 queued request once the iteration ends.
 
@@ -81,9 +82,10 @@ Errors include `invalid-input`, `invalid-path`, `no-commit`, `invalid-model` and
 ### `status`
 
 Poll for progress after `open`. A feature is ready to export when `stage` is `pages`,
-`iteration` is null, and `dirty` is false. While `awaiting` is `"owner"`, tell the user to open
-Studio with `studio url` in the product repository. Continue polling while the owner acts or
-the art director works.
+`iteration` is null, and `dirty` is false. If `running` is false and an iteration is open, tell
+the user and call `open` again to restart Studio and restore the iteration. While `awaiting` is
+`"owner"`, tell the user to open Studio with `studio url` in the product repository. `studio url`
+requires a running Studio. Continue polling while the owner acts or the art director works.
 
 `iteration` is the globally open iteration. `last`, `pages`, `states` and `proposed` refer to
 the requested feature. `active` and `queued` name the Studio's current and next features.
@@ -91,9 +93,12 @@ When `running` is true, `url` is the live Studio URL without a token. Otherwise 
 `agent` distinguishes a running art director, a delivery failure (`deaf`), an ended session
 and no connected art director (`none`).
 
-With Studio running, `awaiting` is `owner` for an iteration ready for review, a failure requiring
-an owner decision, an unanswered question, or a plan blocked by dirty files. It is `agent` while
-an iteration is planned or working or a non-ping event is pending. It is null otherwise.
+`awaiting` is `owner` for a `ready` or `failed` iteration, or a `refusing` iteration that needs
+the owner to retry. Offline status reports interrupted `planned` and `working` iterations as
+`failed` and an `accepting` iteration as `ready`. It reports `awaiting: "owner"` whenever an
+iteration is open. With Studio running, an unanswered question or a plan blocked by dirty files
+also waits for the owner. It waits for the `agent` while an iteration is planned or working or a
+non-ping event is pending. Otherwise `awaiting` is null.
 `findings` gives feature counts from Studio's latest findings snapshot, or null without one.
 Polling never runs a check.
 

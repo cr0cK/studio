@@ -1,3 +1,4 @@
+import { constants } from 'node:os';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -94,7 +95,7 @@ const payload = (obj: Record<string, unknown>) => ({
   structuredContent: obj,
 });
 
-export function createSdpMcp(io: Io, { progressIntervalMs = 5000 } = {}): Server {
+function sdpMcp(io: Io, { progressIntervalMs = 5000 } = {}) {
   const root = inGitRepository(io.cwd)
     ? (findDesignRoot(io.cwd) ?? workTreeTop(io.cwd))
     : undefined;
@@ -151,30 +152,48 @@ export function createSdpMcp(io: Io, { progressIntervalMs = 5000 } = {}): Server
       clearInterval(timer);
     }
   });
-  return server;
+  return { server, waitForMutations: () => mutations };
+}
+
+export function createSdpMcp(io: Io, options?: { progressIntervalMs?: number }): Server {
+  return sdpMcp(io, options).server;
 }
 
 export async function runSdpMcp(io: Io): Promise<number> {
   const stdin = io.stdin ?? process.stdin;
-  const server = createSdpMcp(io);
+  const { server, waitForMutations } = sdpMcp(io);
   let stop!: () => void;
   const closed = new Promise<void>((resolve) => {
     stop = resolve;
   });
+  let deadline: NodeJS.Timeout | undefined;
+  const stopOnSignal = (signal: 'SIGINT' | 'SIGTERM') => () => {
+    deadline ??= setTimeout(() => process.exit(128 + constants.signals[signal]), 15_000).unref();
+    stop();
+  };
+  const onSigint = stopOnSignal('SIGINT');
+  const onSigterm = stopOnSignal('SIGTERM');
   stdin.once('end', stop);
   stdin.once('close', stop);
-  process.on('SIGINT', stop);
-  process.on('SIGTERM', stop);
+  // Remove our SIGINT listener before HOF checks whether it owns SIGINT cleanup and exit.
+  process.once('SIGINT', onSigint);
+  process.on('SIGTERM', onSigterm);
   server.onclose = stop;
   try {
     await server.connect(new StdioServerTransport(stdin, io.stdoutStream ?? process.stdout));
     if (!stdin.readableEnded && !stdin.destroyed) await closed;
   } finally {
-    await server.close().catch(() => undefined);
-    stdin.off('end', stop);
-    stdin.off('close', stop);
-    process.off('SIGINT', stop);
-    process.off('SIGTERM', stop);
+    try {
+      await server.close().catch(() => undefined);
+      // Transport close aborts the requests. Give mutations time to finish their cleanup.
+      if (deadline) await waitForMutations();
+    } finally {
+      clearTimeout(deadline);
+      stdin.off('end', stop);
+      stdin.off('close', stop);
+      process.off('SIGINT', onSigint);
+      process.off('SIGTERM', onSigterm);
+    }
   }
   return 0;
 }

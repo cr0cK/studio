@@ -141,10 +141,12 @@ export async function openFeature(
   if (!resolveCommit(root, 'HEAD')) throw new SdpError('no-commit', 'the repository has no commit');
   let session = await findStudio(root, io, signal);
   signal.throwIfAborted();
+  if (session) await waitForAgent(session, feature, signal);
+  signal.throwIfAborted();
+  await prepareDesign(root, io);
+  signal.throwIfAborted();
+  makeFeature(root, feature);
   if (!session) {
-    await prepareDesign(root, io);
-    signal.throwIfAborted();
-    makeFeature(root, feature);
     const captured = captureIo(io, root);
     const failure = await runUp(['--detach'], captured.io, signal).then(
       (exit) => (exit === EXIT.ok ? undefined : captured.stderr().trim()),
@@ -160,10 +162,9 @@ export async function openFeature(
       );
       throw new SdpError('studio-failed', message);
     }
+    await waitForAgent(session, feature, signal);
   }
-  await waitForAgent(session, feature, signal);
   signal.throwIfAborted();
-  makeFeature(root, feature);
   const reply = await callStudio(
     session,
     '/sdp/open',

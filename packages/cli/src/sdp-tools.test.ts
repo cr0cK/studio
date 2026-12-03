@@ -9,6 +9,7 @@ import { BrowserUnavailable } from '@studio/critic';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { Io } from './commands.js';
 import { createSdpMcp } from './sdp-mcp.js';
+import * as projectApi from './sdp-project.js';
 import { cleanupSdp, commit, expectCall, project, spec } from './sdp-test-support.js';
 import { addDemoFonts, noBrowserReferences } from './test-support.js';
 
@@ -85,6 +86,38 @@ test('open sends increasing progress, serializes export, and captures subcommand
     expect(stdout).not.toHaveBeenCalled();
     expect(stderr).not.toHaveBeenCalled();
   });
+});
+
+test('cancellation interrupts open while a live studio has not published its session', async () => {
+  const root = project({ design: true });
+  const discover = vi.spyOn(projectApi, 'discoverStudio').mockResolvedValue({
+    pid: process.pid,
+    session: undefined,
+  });
+  const controller = new AbortController();
+  try {
+    await withClient({ cwd: root, stdout: vi.fn(), stderr: vi.fn() }, async (client) => {
+      const opening = client.callTool(
+        { name: 'open', arguments: { feature: 'orders', spec } },
+        CallToolResultSchema,
+        { signal: controller.signal, timeout: 5000 },
+      );
+      void opening.catch(() => undefined);
+      await expect.poll(() => discover.mock.calls.length).toBeGreaterThan(1);
+      controller.abort(new Error('Cancel open'));
+      await expect(opening).rejects.toThrow('Cancel open');
+      expect(
+        await client.callTool(
+          { name: 'export', arguments: { feature: 'notes', out: '..' } },
+          CallToolResultSchema,
+          { timeout: 2000 },
+        ),
+      ).toMatchObject({ isError: true, structuredContent: { code: 'invalid-path' } });
+    });
+  } finally {
+    controller.abort();
+    discover.mockRestore();
+  }
 });
 
 test('maps HOF destination, live lock, check findings and unavailable browser to typed errors', async () => {
