@@ -720,9 +720,10 @@ describe('start (LIV §1)', () => {
     const { unlinkSync } = await import('node:fs');
     unlinkSync(lock);
     writeFileSync(lock, '999999\n');
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(lost).toBe(true);
-    expect((await http(studio.port, { path: '/' }).catch(() => ({ status: 0 }))).status).toBe(0);
+    await expect.poll(() => lost, { timeout: 5000 }).toBe(true);
+    await expect
+      .poll(() => http(studio.port, { path: '/' }).catch(() => ({ status: 0 })), { timeout: 5000 })
+      .toHaveProperty('status', 0);
   });
 
   test('notifies the owner of lock loss even if a service fails to close', async () => {
