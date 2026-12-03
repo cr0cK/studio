@@ -297,6 +297,30 @@ describe('studio impact', () => {
     });
   });
 
+  test('reads a deleted path on HEAD when a tracked fixture exceeds 1 MiB', async () => {
+    const dir = project();
+    const fixture = join(dir, 'design/data/note.json');
+    writeFileSync(fixture, `${readFileSync(fixture, 'utf8')}${' '.repeat(1 << 20)}`);
+    commit(dir);
+
+    const path = 'design/patterns/switch.md';
+    rmSync(join(dir, path));
+
+    const calls: Call[] = [];
+    expect(await run(dir, recorder(calls), 'check', '--changed')).toMatchObject({
+      code: 1,
+      out: expect.stringContaining('pattern switch does not exist'),
+      err: '',
+    });
+    expect(calls[0]?.pages).toEqual(['settings']);
+
+    expect(await run(dir, none, 'impact', path, '--json')).toEqual({
+      code: 0,
+      out: '["settings"]\n',
+      err: '',
+    });
+  });
+
   test('an unknown target, no target, no model: exit 2', async () => {
     const dir = project();
     expect((await run(dir, none, 'impact', 'Nope')).code).toBe(2);

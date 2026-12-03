@@ -243,7 +243,9 @@ export function readHeadFiles(root: string): Record<string, string> {
     // `ls-tree` names are relative to `root`, the directory that holds `design/`.
     const path = name;
     if (!path.startsWith('design/')) throw new Error(`unexpected path ${JSON.stringify(name)}`);
-    files[path] = TEXT.test(path) ? git(root, ['show', `HEAD:${prefix}${path}`]) : '';
+    files[path] = TEXT.test(path)
+      ? git(root, ['show', `HEAD:${prefix}${path}`], { maxBuffer: 1 << 28 })
+      : '';
   }
   return files;
 }
