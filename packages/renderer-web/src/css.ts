@@ -178,7 +178,7 @@ export function fontFaceCss(
  * below it, with the layers anchored to it, and nothing moves or blinks.
  */
 export function referenceCss(height: number): string {
-  return `.studio-screen { height: ${height}px; overflow: hidden; }
+  return `.studio-screen--reference { height: ${height}px; overflow: hidden; }
 *, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }`;
 }
 

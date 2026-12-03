@@ -256,20 +256,17 @@ export function measure(args: MeasureArgs): RawFinding[] {
     if (scroller) continue;
     const clippedX =
       ['hidden', 'clip'].includes(cs.overflowX) && el.scrollWidth > el.clientWidth + 1;
+    // HOF §6 compares the viewport with the rendered screen box, including its borders.
+    const referenceClip =
+      el.classList.contains('studio-screen--reference') &&
+      Math.abs(el.getBoundingClientRect().height - window.innerHeight) <= 1;
     const clippedY =
-      ['hidden', 'clip'].includes(cs.overflowY) && el.scrollHeight > el.clientHeight + 1;
+      !referenceClip &&
+      ['hidden', 'clip'].includes(cs.overflowY) &&
+      el.scrollHeight > el.clientHeight + 1;
     const ellipsis = cs.textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth + 1;
     const clamped =
       clamp !== undefined && clamp !== 'none' && el.scrollHeight > el.clientHeight + 1;
-    // A reference clips its screen to the viewport on purpose (HOF §6): that is not cut text.
-    if (
-      el.classList.contains('studio-screen') &&
-      !clippedX &&
-      !ellipsis &&
-      !clamped &&
-      Math.abs(el.clientHeight - window.innerHeight) <= 1
-    )
-      continue;
     if (!clippedX && !clippedY && !ellipsis && !clamped) continue;
     const comp = el.closest('[data-studio-component]');
     const name = comp?.getAttribute('data-studio-component');
