@@ -79,7 +79,7 @@ export function renderDocument(input: RenderInput): RenderOutput {
   const state = entry.page.states[input.stateIndex];
   const stateId = state?.id ?? '';
   const screenClass =
-    input.reference === true ? 'studio-screen studio-screen--reference' : 'studio-screen';
+    input.reference !== undefined ? 'studio-screen studio-screen--reference' : 'studio-screen';
   const failures: RenderFailure[] = [];
   const origins = new Map<string, { file: string; pointer: string }>();
   const ctx: Ctx = {
@@ -266,7 +266,7 @@ export function renderDocument(input: RenderInput): RenderOutput {
       );
       return `[data-studio-node="${selector}"] { outline: 2px solid #e11d48 !important; outline-offset: -2px !important; }`;
     }),
-    ...(input.reference ? [referenceCss(viewport.height)] : []),
+    ...(input.reference !== undefined ? [referenceCss(viewport.height)] : []),
   ]
     .join('\n')
     .replaceAll('</style', '<\\/style');
