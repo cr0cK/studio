@@ -1,11 +1,13 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, type SpawnSyncReturns, spawnSync } from 'node:child_process';
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -20,17 +22,25 @@ import {
   scanSources,
   tokenizeDart,
 } from '@studio/core';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { type Critic, main } from './index.js';
 import { noBrowserReferences } from './test-support.js';
 
 const TREE = fileURLToPath(new URL('../../core/fixtures/extract', import.meta.url));
+const BIN = fileURLToPath(new URL('../dist/bin.js', import.meta.url));
 const HERDR = fileURLToPath(
   new URL('../../../evals/herdr-nav/input/design_system', import.meta.url),
 );
 const made: string[] = [];
 
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, lstatSync: vi.fn(fs.lstatSync), renameSync: vi.fn(fs.renameSync) };
+});
+
 afterEach(() => {
+  vi.mocked(lstatSync).mockReset();
+  vi.mocked(renameSync).mockReset();
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -84,6 +94,30 @@ const inventoryOf = (dir: string): Inventory =>
   );
 
 describe('studio init --extract', () => {
+  test('keeps the initialized model when another writer holds the extraction lock', async () => {
+    const dir = product();
+    const model = join(dir, 'design/studio.json');
+    const output = join(dir, 'design/extract');
+    const lock = join(output, '.lock');
+    const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      fs.renameSync(from, to);
+      if (to === model) {
+        mkdirSync(output, { recursive: true });
+        writeFileSync(lock, 'existing writer\n');
+      }
+    });
+
+    expect(await run(dir, 'init', '--extract', 'app')).toMatchObject({
+      code: 2,
+      out: expect.stringContaining('wrote design/'),
+      err: expect.stringContaining('another extraction is in progress'),
+    });
+    expect((await run(dir, 'check')).code).toBe(0);
+    expect(readdirSync(output)).toEqual(['.lock']);
+    expect(readFileSync(lock, 'utf8')).toBe('existing writer\n');
+  });
+
   test('writes the model and the extraction of the paths, locations relative to the repository', async () => {
     const dir = product();
     const result = await run(dir, 'init', '--extract', 'app');
@@ -189,6 +223,35 @@ describe('studio extract', () => {
     expect(tree(join(dir, 'design/extract'))).toEqual(second);
   });
 
+  test.each(['extract', 'init --extract'])(
+    'refuses a second extraction process while %s publishes its reports',
+    async (command) => {
+      const dir = command === 'extract' ? await modelled() : product();
+      const output = join(dir, 'design/extract');
+      const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
+      let second: SpawnSyncReturns<string> | undefined;
+      vi.mocked(renameSync).mockImplementation((from, to) => {
+        fs.renameSync(from, to);
+        if (dirname(to.toString()) === output && second === undefined) {
+          second = spawnSync(process.execPath, [BIN, 'extract', 'app/web'], {
+            cwd: dir,
+            encoding: 'utf8',
+            timeout: 10_000,
+          });
+        }
+      });
+
+      expect(await run(dir, ...command.split(' '), 'app')).toMatchObject({ code: 0 });
+      expect(second?.error).toBeUndefined();
+      expect.soft(second, 'the subprocess uses dist/bin.js built by pnpm typecheck').toMatchObject({
+        status: 2,
+        stderr: expect.stringContaining('another extraction is in progress'),
+      });
+      expect.soft(readFileSync(join(output, 'debt.md'), 'utf8')).toBe(renderDebt(inventoryOf(dir)));
+      expect(existsSync(join(output, '.lock'))).toBe(false);
+    },
+  );
+
   test('from a subdirectory, locations stay relative to the repository', async () => {
     const dir = await modelled();
     expect((await run(join(dir, 'app'), 'extract', 'lib')).code).toBe(0);
@@ -289,6 +352,37 @@ describe('studio extract', () => {
     const result = await run(dir, 'extract', 'app');
     expect(result.code).toBe(2);
     expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
+  test('rechecks the output directory at write time', async () => {
+    const dir = await modelled();
+    const source = join(dir, 'colors.css');
+    writeFileSync(source, ':root { --color: #010203; }\n');
+    expect((await run(dir, 'extract', source)).code).toBe(0);
+    const output = join(dir, 'design/extract');
+    const before = tree(output);
+    const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
+    const link = join(dir, 'alias');
+    symlinkSync('app', link);
+    let checkedInventory = false;
+    let reportedLink = false;
+    vi.mocked(lstatSync).mockImplementation((path, options) => {
+      if (path === join(output, 'inventory.json')) checkedInventory = true;
+      // Simulate the changed directory metadata without redirecting any real writes.
+      if (path === output && checkedInventory && !reportedLink) {
+        reportedLink = true;
+        return fs.lstatSync(link, options);
+      }
+      return fs.lstatSync(path, options);
+    });
+
+    writeFileSync(source, ':root { --color: #030201; }\n');
+    const result = await run(dir, 'extract', source);
+    expect.soft(result).toMatchObject({
+      code: 2,
+      err: expect.stringContaining('design/extract is a symbolic link'),
+    });
+    expect(tree(output)).toEqual(before);
   });
 });
 
@@ -470,6 +564,24 @@ describe('the sources it is given', () => {
       ...before,
       [`debt.md.${process.pid}.tmp`]: 'mine',
     });
+    expect(existsSync(join(dir, 'design/extract/.lock'))).toBe(false);
+  });
+
+  test('keeps the write error when lock cleanup also fails', async () => {
+    const dir = await modelled();
+    const lock = join(dir, 'design/extract/.lock');
+    mkdirSync(join(dir, 'design/extract/debt.md'), { recursive: true });
+    const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
+    vi.mocked(lstatSync).mockImplementation((path, options) => {
+      if (path === lock) throw new Error('cannot inspect lock');
+      return fs.lstatSync(path, options);
+    });
+
+    expect(await run(dir, 'extract', 'app')).toMatchObject({
+      code: 2,
+      err: expect.stringContaining('design/extract/debt.md exists and is not a file'),
+    });
+    expect(readFileSync(lock, 'utf8')).toBe(`${process.pid}\n`);
   });
 
   test('no cut of a real file throws: the scan lists it or reads it', () => {

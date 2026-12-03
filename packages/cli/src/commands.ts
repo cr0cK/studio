@@ -28,8 +28,8 @@ import {
   readHeadFiles,
   readSeedFiles,
   readSources,
+  writeExtractionFiles,
   writeFileReplacing,
-  writeFilesReplacing,
 } from './design-dir.js';
 
 /** The critic's entry points, injectable so a test need not start Chromium. */
@@ -360,12 +360,7 @@ export function runIa(args: string[], io: Io): number {
 }
 
 /** The scan of §6 over the given paths, as the files of `design/extract/`, and its summary. */
-function extractFiles(
-  paths: string[],
-  cwd: string,
-  base: string,
-  skipDir: string,
-): { files: Record<string, string>; summary: string; skipped: string[] } {
+function extractFiles(paths: string[], cwd: string, base: string, skipDir: string) {
   const { files: sources, unread } = readSources(paths, cwd, base, skipDir);
   // readSources has already applied the scanner's path rules to the inputs and directory walks.
   const inventory = scanSources(sources, { filterDirs: false });
@@ -373,13 +368,22 @@ function extractFiles(
   inventory.skipped.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
   const count = Object.keys(sources).length;
   return {
-    files: {
-      'design/extract/inventory.json': `${JSON.stringify(inventory, null, 2)}\n`,
-      'design/extract/debt.md': renderDebt(inventory),
-    },
+    inventoryJson: `${JSON.stringify(inventory, null, 2)}\n`,
+    debtMarkdown: renderDebt(inventory),
     summary: `extracted ${inventory.items.length} items from ${count} file${count === 1 ? '' : 's'} into design/extract/ (${inventory.skipped.length} skipped)\n`,
     skipped: inventory.skipped.map((s) => `skipped ${s.file}: ${s.reason}\n`),
   };
+}
+
+function publishExtraction(design: string, scan: ReturnType<typeof extractFiles>, io: Io): number {
+  try {
+    writeExtractionFiles(design, scan);
+  } catch (error) {
+    return cannotRun(io, `cannot write design/extract: ${(error as Error).message}`);
+  }
+  for (const line of scan.skipped) io.stdout(line);
+  io.stdout(scan.summary);
+  return EXIT.ok;
 }
 
 /** `studio init [--extract <path>...]`: writes `design/` from the seed catalog, at `stage: ia`. */
@@ -427,7 +431,6 @@ export function runInit(args: string[], io: Io): number {
     } catch (error) {
       return cannotRun(io, (error as Error).message);
     }
-    files = { ...files, ...scan.files };
   }
   try {
     mkdirSync(target);
@@ -447,13 +450,10 @@ export function runInit(args: string[], io: Io): number {
     rmSync(target, { recursive: true, force: true });
     throw error;
   }
-  const written = Object.keys(files).length - (scan ? Object.keys(scan.files).length : 0);
-  io.stdout(`wrote design/ (${written} files, stage ia)\n`);
-  if (scan) {
-    for (const line of scan.skipped) io.stdout(line);
-    io.stdout(scan.summary);
-  }
-  return EXIT.ok;
+  io.stdout(`wrote design/ (${Object.keys(files).length} files, stage ia)\n`);
+  // Extraction can contend with a command that now sees the model. Keep the initialized model
+  // and any concurrent reports if optional extraction fails.
+  return scan ? publishExtraction(target, scan, io) : EXIT.ok;
 }
 
 /** `studio extract <path>...`: scans again; writes only `design/extract/` (FND §5, §6). */
@@ -463,36 +463,14 @@ export function runExtract(args: string[], io: Io): number {
   if (args.length === 0) return cannotRun(io, 'extract takes the paths to scan');
   const where = locate(io);
   if ('error' in where) return cannotRun(io, where.error);
-  const dir = join(where.root, 'design', 'extract');
+  const design = join(where.root, 'design');
   let scan: ReturnType<typeof extractFiles>;
   try {
-    scan = extractFiles(args, resolve(io.cwd), where.root, join(where.root, 'design'));
+    scan = extractFiles(args, resolve(io.cwd), where.root, design);
   } catch (error) {
     return cannotRun(io, (error as Error).message);
   }
-  // Checked after the scan, just before the writes: a link at design/extract would send them out of
-  // the model, and a directory at a target would fail the second write after the first went through.
-  try {
-    mkdirSync(dir, { recursive: true });
-    if (!lstatSync(dir).isDirectory()) return cannotRun(io, 'design/extract is not a directory');
-    for (const path of Object.keys(scan.files)) {
-      try {
-        if (!lstatSync(join(where.root, path)).isFile()) {
-          return cannotRun(io, `${path} exists and is not a file`);
-        }
-      } catch {
-        // none yet
-      }
-    }
-    writeFilesReplacing(
-      Object.entries(scan.files).map(([path, text]) => [join(where.root, path), text]),
-    );
-  } catch (error) {
-    return cannotRun(io, `cannot write design/extract: ${(error as Error).message}`);
-  }
-  for (const line of scan.skipped) io.stdout(line);
-  io.stdout(scan.summary);
-  return EXIT.ok;
+  return publishExtraction(design, scan, io);
 }
 
 /** `studio fixtures`: rewrites the derived fixture sets of every entity (FND §2.4). */
