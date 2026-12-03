@@ -2,6 +2,7 @@ import { type ExecFileSyncOptions, execFileSync } from 'node:child_process';
 import {
   closeSync,
   fchmodSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -88,25 +89,47 @@ export function writeFileReplacing(
 
 /**
  * Writes several files like `writeFileReplacing`, all staged before the first is put in place: a
- * name that cannot be staged fails the whole write before any file is replaced.
+ * name that cannot be staged fails the whole write before any file is replaced. An optional parent
+ * check guards path-based writes and cleanup.
  */
 export function writeFilesReplacing(
   files: [path: string, content: string | Uint8Array, mode?: number | undefined][],
+  checkParent?: () => void,
 ): void {
   const staged: { temp: string; path: string }[] = [];
   try {
     for (const [path, content, mode] of files) {
-      staged.push({ temp: stageFile(path, content, mode), path });
+      staged.push({ temp: stageFile(path, content, mode, checkParent), path });
     }
-    for (const { temp, path } of staged) renameSync(temp, path);
+    for (const { temp, path } of staged) {
+      checkParent?.();
+      renameSync(temp, path);
+    }
   } catch (error) {
-    for (const { temp } of staged) rmSync(temp, { force: true });
+    for (const { temp } of staged) {
+      if (canCleanUp(checkParent)) rmSync(temp, { force: true });
+    }
     throw error;
   }
 }
 
+function canCleanUp(checkParent: (() => void) | undefined): boolean {
+  try {
+    checkParent?.();
+    return true;
+  } catch {
+    // The path can no longer be trusted for cleanup either.
+    return false;
+  }
+}
+
 /** Writes the content to a new temporary file next to `path`, and returns its name. */
-function stageFile(path: string, content: string | Uint8Array, mode?: number): string {
+function stageFile(
+  path: string,
+  content: string | Uint8Array,
+  mode?: number,
+  checkParent?: () => void,
+): string {
   const temp = `${path}.${process.pid}.tmp`;
   if (mode === undefined) {
     try {
@@ -118,6 +141,7 @@ function stageFile(path: string, content: string | Uint8Array, mode?: number): s
     }
   }
   // `wx` throws before creating anything when the name is taken, so a colliding file is never removed.
+  checkParent?.();
   const fd = openSync(temp, 'wx', 0o600);
   try {
     try {
@@ -127,10 +151,85 @@ function stageFile(path: string, content: string | Uint8Array, mode?: number): s
       closeSync(fd);
     }
   } catch (error) {
-    rmSync(temp, { force: true });
+    if (canCleanUp(checkParent)) rmSync(temp, { force: true });
     throw error;
   }
   return temp;
+}
+
+function requireWriteDirectory(path: string, name: string): void {
+  const stat = lstatSync(path);
+  if (stat.isSymbolicLink()) throw new Error(`${name} is a symbolic link`);
+  if (!stat.isDirectory()) throw new Error(`${name} is not a directory`);
+}
+
+function releaseExtractionLock(lock: string, fd: number, checkParent: () => void): void {
+  try {
+    checkParent();
+    const held = fstatSync(fd);
+    const entry = lstatSync(lock, { throwIfNoEntry: false });
+    if (entry?.dev === held.dev && entry.ino === held.ino) rmSync(lock, { force: true });
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Publishes both extraction reports under one writer lock (FND §5 and §6). */
+export function writeExtractionFiles(
+  design: string,
+  reports: { inventoryJson: string; debtMarkdown: string },
+): void {
+  const dir = join(design, 'extract');
+  const lock = join(dir, '.lock');
+  // Node's path operations here cannot be anchored to a directory descriptor. Recheck both
+  // directories before each mutation as a best-effort guard against a concurrent replacement.
+  const checkDesign = () => requireWriteDirectory(design, 'design');
+  const checkParent = () => {
+    checkDesign();
+    requireWriteDirectory(dir, 'design/extract');
+  };
+  checkDesign();
+  try {
+    mkdirSync(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
+  checkParent();
+  let fd: number;
+  try {
+    fd = openSync(lock, 'wx', 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    throw new Error(
+      `another extraction is in progress or left a lock at ${lock}. Remove it and retry only after confirming that no extraction is running`,
+    );
+  }
+  let releaseError: Error | undefined;
+  try {
+    writeFileSync(fd, `${process.pid}\n`);
+    const writes: [string, string][] = [
+      [join(dir, 'inventory.json'), reports.inventoryJson],
+      [join(dir, 'debt.md'), reports.debtMarkdown],
+    ];
+    for (const [path] of writes) {
+      const name = `design/extract/${basename(path)}`;
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (stat?.isSymbolicLink()) throw new Error(`${name} is a symbolic link`);
+      if (stat && !stat.isFile()) throw new Error(`${name} exists and is not a file`);
+    }
+    writeFilesReplacing(writes, checkParent);
+  } finally {
+    try {
+      releaseExtractionLock(lock, fd, checkParent);
+    } catch (error) {
+      releaseError = new Error(
+        `reports were written, but releasing ${lock} failed: ${(error as Error).message}`,
+        { cause: error },
+      );
+    }
+  }
+  // A report write failure takes precedence over any failure to release the lock.
+  if (releaseError) throw releaseError;
 }
 
 /** The seed catalog: `packages/core/seed/`, next to `src/` and `dist/` of this package. */
