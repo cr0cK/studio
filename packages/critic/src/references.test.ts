@@ -421,6 +421,48 @@ describe('what a reference draws with', () => {
       address: 'https://example.test/x.png',
     },
     {
+      kind: 'a W3C resource in an inactive rule',
+      css: '.button:hover { background-image: url(https://www.w3.org/a.png); }',
+      address: 'https://www.w3.org/a.png',
+    },
+    {
+      kind: 'a scheme-relative image-set() string in a hover rule',
+      css: '.button:hover { background-image: image-set(url(data:,a) 1x, "//x/a.png" 2x); }',
+      address: '//x/a.png',
+    },
+    {
+      kind: 'a CSS-escaped scheme-relative image-set() string',
+      css: String.raw`.button:focus { background-image: image-set("\2f\2f x/a.png" 1x); }`,
+      address: '//x/a.png',
+    },
+    {
+      kind: 'a scheme-relative image-set() fallback',
+      css: '.button:hover { background-image: image-set(var(--hero, "//x/a.png") 1x); }',
+      address: '//x/a.png',
+    },
+    {
+      kind: 'escaped selector punctuation before a scheme-relative URL',
+      css: String.raw`.content-\[\"x\"\]::before { --tw-content: "x"; }
+.button:hover { background-image: url(//x/a.png); }
+.unused { font-family: "F"; }`,
+      address: '//x/a.png',
+    },
+    {
+      kind: 'escaped selector punctuation before a scheme-relative @import',
+      css: String.raw`.unused\( { color: red; } @import "//x/theme.css";`,
+      address: '//x/theme.css',
+    },
+    {
+      kind: 'an HTTPS address supplied by a custom property',
+      css: ':root { --hero: "https://x/a.png"; } .button:hover { background-image: image-set(var(--hero) 1x); }',
+      address: 'https://x/a.png',
+    },
+    {
+      kind: 'an HTTPS URL with omitted slashes',
+      css: '.button:hover { background-image: url(https:x/a.png); }',
+      address: 'https:x/a.png',
+    },
+    {
       kind: 'an uppercase HTTPS address in a hover rule',
       css: '.button:hover { background-image: url(HTTPS://example.test/x.png); }',
       address: 'HTTPS://example.test/x.png',
@@ -428,22 +470,22 @@ describe('what a reference draws with', () => {
     {
       kind: 'a scheme-relative url() in a hover rule',
       css: '.button:hover { background-image: url("//example.test/y.png"); }',
-      address: 'url("//example.test/y.png',
+      address: '//example.test/y.png',
     },
     {
       kind: 'a scheme-relative URL() in a hover rule',
       css: '.button:hover { background-image: URL("//example.test/y.png"); }',
-      address: 'URL("//example.test/y.png',
+      address: '//example.test/y.png',
     },
     {
       kind: 'a scheme-relative @import',
       css: '@import "//example.test/theme.css";',
-      address: '@import "//example.test/theme.css',
+      address: '//example.test/theme.css',
     },
     {
       kind: 'a scheme-relative @IMPORT',
       css: '@IMPORT "//example.test/theme.css";',
-      address: '@IMPORT "//example.test/theme.css',
+      address: '//example.test/theme.css',
     },
   ])(
     'the self-contained CSS scan reports $kind',
@@ -466,12 +508,14 @@ describe('what a reference draws with', () => {
     TIMEOUT,
   );
 
-  test(
-    'the self-contained CSS scan allows the SVG namespace address',
-    async () => {
+  test.each([
+    { kind: 'an address in a comment', css: '/* see https://x */' },
+    { kind: 'the SVG namespace address', css: '@namespace svg url(http://www.w3.org/2000/svg);' },
+  ])(
+    'the self-contained CSS scan allows $kind',
+    async ({ css }) => {
       const files = fontedFiles((f) => {
-        f['design/kit/web/Button.css'] =
-          `@namespace svg url(http://www.w3.org/2000/svg);\n${f['design/kit/web/Button.css']}`;
+        f['design/kit/web/Button.css'] = `${css}\n${f['design/kit/web/Button.css']}`;
       });
       const { findings } = await references(
         files,
@@ -479,6 +523,36 @@ describe('what a reference draws with', () => {
         (r) => r.theme === 'light' && r.viewport === '375',
       );
       expect(findings.filter((f) => f.check === 'render' && f.severity === 'error')).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  test.each([
+    { kind: 'a scheme-relative URL in a style attribute', background: 'url(//x/a.png)' },
+    {
+      kind: 'a URL before an unterminated inline comment',
+      background: 'url(//x/a.png); /* see https://ignored.test',
+    },
+  ])(
+    'the self-contained CSS scan reports $kind',
+    async ({ background }) => {
+      const files = fontedFiles((f) => {
+        f['design/kit/web/Status.tsx'] = `import type { KitProps } from './types';
+export default function Status({ props }: KitProps) {
+  return <span style={{ background: ${JSON.stringify(background)} }}>{String(props.label)}</span>;
+}
+`;
+      });
+      const { findings } = await references(
+        files,
+        ['NOTES-ERROR'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      expect(findings.filter((f) => f.check === 'render' && f.severity === 'error')).toEqual([
+        expect.objectContaining({
+          message: 'the reference refers to the network (//x/a.png): it must be self-contained',
+        }),
+      ]);
     },
     TIMEOUT,
   );
