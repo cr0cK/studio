@@ -27,6 +27,11 @@ owner what is missing (`studio` is built with `pnpm build` and linked with `pnpm
 
 One command per Bash call (no `&&`, pipe, `cd` or heredoc); run `studio` and `git` from the repository root.
 
+For every `studio:visual-critic` call, pass absolute paths for all rendered and input screenshots.
+Resolve product-relative paths against the directory containing `design/`. Resolve relative image
+links in a contact sheet against the sheet's directory. Keep any absolute paths from the brief.
+Include the relevant intent from `design/DESIGN.md` in the prompt.
+
 ## Change plan
 
 Turn each request into `{ level, targets, reason }`: `level` is `token`, `entity`, `component`,
@@ -310,7 +315,7 @@ accepts the work you mark ready.
 The owner's checkpoints are the IA (step 1) and the direction (step 2); the owner's acceptance of
 the first version is the last. At each one after step 1, before the owner decides: run
 `studio render --all` and `studio:visual-critic` on 3 to 6 screenshots of representative states
-(`design/.render/<STATE>.light.375.png`, and a `.1280.` one), telling it the paths and the intent.
+(`design/.render/<STATE>.light.375.png`, and a `.1280.` one).
 It returns at most 10 findings; turn them into one more change plan, run it once, re-check, run
 `studio render --all` again, and give the owner `design/.render/index.html` (the contact sheet).
 Several directions: run the critic once on the sample of every direction (its findings go to the
