@@ -218,6 +218,21 @@ describe('the studio plugin (FND §8)', () => {
     expect(skill).toMatch(/Run `studio check` again after each edit of `DESIGN.md`/);
   });
 
+  test('the standalone final report requires a fresh whole-model check after the last edit', () => {
+    const section = (skill.split(/^## Final report$/m)[1]?.split(/^## /m)[0] ?? '').replace(
+      /\s+/g,
+      ' ',
+    );
+    expect(section).toContain(
+      'after all edits (including the last edit to `design/DESIGN.md`) and any commits, run `studio check --json` from the repository root as the last command before the final report',
+    );
+    expect(section).toContain('Report the model clean only if this check exits 0');
+    expect(section).toContain(
+      'If it exits 1, fix the errors within the edit and worker retry limits above and repeat this step, or report `FAILED` with the findings',
+    );
+    expect(section).toContain('If it exits 2 or cannot run, report `FAILED`');
+  });
+
   // The help lists each usage form at two spaces of indent, then its wrapped flags and its
   // description below: `render <page>` and `render --all` are two forms with their own flags.
   // A form's flags are its synopsis: its first column and the bracketed lines that wrap it.
