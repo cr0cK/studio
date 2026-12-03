@@ -224,6 +224,25 @@ describe('safety (LIV §2)', () => {
     expect(both.status).toBe(401);
   });
 
+  test.each([
+    { path: '/api/chat', body: { text: 'Hello' } },
+    { path: '/api/answer', body: { ask: 1, answer: 'Yes' } },
+  ])('$path requires the owner session', async ({ path, body }) => {
+    const studio = await start(repo());
+    const ask = await postJson(studio.port, '/agent/ask', agent(studio), { question: 'Continue?' });
+    expect(ask.status).toBe(200);
+    expect(JSON.parse(ask.body)).toEqual({ id: 1 });
+
+    const denied = await postJson(studio.port, path, agent(studio), body);
+    expect(denied.status).toBe(401);
+    expect(JSON.parse(denied.body)).toEqual({
+      error: { code: 'unauthorized', message: 'an owner cookie is required' },
+    });
+    expect(studio.bridge.store.events).toHaveLength(0);
+    expect((await postJson(studio.port, path, owner(studio), body)).status).toBe(200);
+    expect(studio.bridge.store.events).toHaveLength(1);
+  });
+
   test('two studios in two checkouts on two ports each refuse the other cookie', async () => {
     const a = await start(repo());
     const b = await start(repo());

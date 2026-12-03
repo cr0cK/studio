@@ -356,14 +356,8 @@ export function createHandler(o: HttpOptions) {
           method: 'GET',
           run: () => stream(res, () => bridge.attachPage(res, () => canvas.initialError())),
         },
-        '/api/chat': {
-          method: 'POST',
-          run: async () => json(res, 200, bridge.chat(await readJson(req))),
-        },
-        '/api/answer': {
-          method: 'POST',
-          run: async () => json(res, 200, bridge.answer(await readJson(req))),
-        },
+        '/api/chat': post((body) => bridge.chat(body), true),
+        '/api/answer': post((body) => bridge.answer(body), true),
         '/api/annotate': post((body) => bridge.annotate(body), true),
         '/api/reference': post((body) => bridge.reference(body), true),
         '/api/checkpoint-answer': post((body) => bridge.checkpointAnswer(body), true),
