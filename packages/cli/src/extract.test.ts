@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   type Inventory,
@@ -242,6 +242,79 @@ describe('the sources it is given', () => {
     expect((await run(dir, 'init')).code).toBe(0);
     return dir;
   }
+
+  test('skips an explicit file under build/ in the repository', async () => {
+    const dir = await modelled();
+    mkdirSync(join(dir, 'build'));
+    writeFileSync(join(dir, 'build/x.dart'), 'const c = Color(0xFF010203);\n');
+
+    expect(await run(dir, 'extract', 'build/x.dart')).toMatchObject({ code: 0 });
+    expect(inventoryOf(dir)).toEqual({
+      items: [],
+      skipped: [{ file: 'build/x.dart', reason: 'an ignored directory' }],
+    });
+  });
+
+  test('skips an explicit symlink to a file', async () => {
+    const dir = await modelled();
+    symlinkSync('app/lib/theme.dart', join(dir, 'link.dart'));
+
+    expect(await run(dir, 'extract', 'link.dart')).toMatchObject({ code: 0 });
+    expect(inventoryOf(dir)).toEqual({
+      items: [],
+      skipped: [{ file: 'link.dart', reason: 'a symbolic link' }],
+    });
+  });
+
+  test('skips an explicit file below a symlinked directory in the repository', async () => {
+    const dir = await modelled();
+    symlinkSync('app', join(dir, 'linked-app'), 'dir');
+
+    expect(await run(dir, 'extract', 'linked-app/lib/theme.dart')).toMatchObject({ code: 0 });
+    expect(inventoryOf(dir)).toEqual({
+      items: [],
+      skipped: [{ file: 'linked-app/lib/theme.dart', reason: 'a symbolic link' }],
+    });
+  });
+
+  test('skips an explicit node_modules directory outside the repository', async () => {
+    const dir = await modelled();
+    const outside = mkdtempSync(join(tmpdir(), 'studio-outside-'));
+    made.push(outside);
+    const input = join(outside, 'node_modules');
+    mkdirSync(input);
+    writeFileSync(join(input, 'x.dart'), 'const c = Color(0xFF010203);\n');
+
+    expect(await run(dir, 'extract', input)).toMatchObject({ code: 0 });
+    expect(inventoryOf(dir)).toEqual({
+      items: [],
+      skipped: [{ file: input, reason: 'an ignored directory' }],
+    });
+  });
+
+  test('reads a regular explicit file', async () => {
+    const dir = await modelled();
+    writeFileSync(join(dir, 'x.dart'), 'const c = Color(0xFF010203);\n');
+
+    expect(await run(dir, 'extract', 'x.dart')).toMatchObject({ code: 0 });
+    const { items, skipped } = inventoryOf(dir);
+    expect(items).toMatchObject([{ value: '#010203ff', locations: ['x.dart:1'] }]);
+    expect(skipped).toEqual([]);
+  });
+
+  test('reads an explicit file when the repository is reached through a symlinked parent', async () => {
+    const dir = await modelled();
+    const outside = mkdtempSync(join(tmpdir(), 'studio-outside-'));
+    made.push(outside);
+    const parent = join(outside, 'parent');
+    symlinkSync(dirname(dir), parent, 'dir');
+    writeFileSync(join(dir, 'x.dart'), 'const c = Color(0xFF010203);\n');
+
+    expect(await run(join(parent, basename(dir)), 'extract', 'x.dart')).toMatchObject({ code: 0 });
+    const { items, skipped } = inventoryOf(dir);
+    expect(items).toMatchObject([{ value: '#010203ff', locations: ['x.dart:1'] }]);
+    expect(skipped).toEqual([]);
+  });
 
   test('two paths outside the repository with the same file name are both read', async () => {
     const dir = await modelled();

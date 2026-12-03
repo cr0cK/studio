@@ -10,10 +10,9 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IGNORED_DIRS, isScanned } from '@studio/core';
 
@@ -360,23 +359,38 @@ export function readSources(
   };
   const skipped = skipDir === undefined ? undefined : real(skipDir);
   const posix = (path: string) => path.split(sep).join('/');
+  const inspectInput = (root: string, parents: string[]) => {
+    // Start at the model's parent so links and ignored directories above it are allowed.
+    let path = base;
+    for (const name of parents) {
+      path = join(path, name);
+      const stat = lstatSync(path);
+      if (stat.isSymbolicLink()) return 'a symbolic link';
+      if (stat.isDirectory() && ignored.has(name)) return 'an ignored directory';
+    }
+
+    const stat = lstatSync(root);
+    if (stat.isSymbolicLink()) return 'a symbolic link';
+    if (ignored.has(basename(root))) return 'an ignored directory';
+    return stat;
+  };
   for (const input of inputs) {
     const root = resolve(cwd, input);
-    // The input itself may be a link: the user named it.
-    let stat: import('node:fs').Stats;
+    const rel = relative(base, root);
+    const inside = rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+    let inspected: ReturnType<typeof inspectInput>;
     try {
-      stat = statSync(root);
+      inspected = inspectInput(root, inside ? rel.split(sep).slice(0, -1) : []);
     } catch {
       throw new Error(`no such path: ${input}`);
     }
-    const inside = !relative(resolve(base), root).startsWith('..');
     // Outside the repository a path is shown whole: two inputs cannot share a name.
     const display = (full: string) => {
       if (!inside) return posix(full);
       const rel = posix(relative(resolve(base), full));
       return rel === '' ? basename(full) : rel;
     };
-    // Compared as real paths: a link or an alias of design/ is design/.
+    // Keep the model's own skip reason even when it is reached through an alias.
     const realRoot = real(root);
     if (
       skipped !== undefined &&
@@ -388,6 +402,10 @@ export function readSources(
       });
       continue;
     }
+    if (typeof inspected === 'string') {
+      unread.push({ file: display(root), reason: inspected });
+      continue;
+    }
     const read = (full: string) => {
       try {
         files[display(full)] = readFileSync(full, 'utf8');
@@ -395,7 +413,7 @@ export function readSources(
         unread.push({ file: display(full), reason: `cannot read: ${(error as Error).message}` });
       }
     };
-    if (stat.isFile()) {
+    if (inspected.isFile()) {
       if (!isScanned(basename(realRoot), false)) {
         const generated = /\.(g|freezed)\.dart$/.test(realRoot);
         unread.push({
@@ -403,12 +421,6 @@ export function readSources(
           reason: generated ? 'a generated file' : 'not a Dart or CSS file',
         });
       } else read(root);
-      continue;
-    }
-    // The directories the scanner ignores are ignored when named too; what lies above one is not
-    // judged. The name is the real one: a link called `src` to `build` is `build`.
-    if (ignored.has(basename(realRoot))) {
-      unread.push({ file: display(root), reason: 'an ignored directory' });
       continue;
     }
     const walk = (dir: string) => {
