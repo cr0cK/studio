@@ -14,6 +14,7 @@ import {
 } from '@studio/core';
 import { criticHeight, KitWorker, RenderError, type RenderJob } from '@studio/critic';
 import { describeThrown, entityPage, kitSheetPage, sizeClassOf } from '@studio/renderer-web';
+import { ApiError } from './arguments.js';
 import { readArtifact } from './checkpoints.js';
 import { readDesignFiles, readFonts } from './design-files.js';
 import type { Findings } from './findings.js';
@@ -79,6 +80,15 @@ const CODE_FILE = /\.(?:tsx?|jsx?|mjs|cjs)$/;
 const MAX_DRAW_ATTEMPTS = 5;
 export type Drawing = { status: number; html: string };
 const reviewChangedDrawing: Drawing = { status: 409, html: 'The review changed' };
+
+export function reviewChangedError(): ApiError {
+  return new ApiError(
+    'changed-since-review',
+    reviewChangedDrawing.html,
+    reviewChangedDrawing.status,
+  );
+}
+
 const renderFailure = (file: string, message: string): Finding => ({
   check: 'render',
   severity: 'error',
@@ -529,7 +539,7 @@ export class Canvas {
     const review = this.review;
     if (!review) return;
     this.review = undefined;
-    review.abort.abort();
+    review.abort.abort(reviewChangedError());
     const retired = review.designs.then(
       ({ before, after }) => {
         try {
@@ -558,7 +568,7 @@ export class Canvas {
   }
 
   private reviewFor(record: IterationRecord): Review {
-    if (this.closed) throw new Error('The studio is closing');
+    if (this.closed) throw reviewChangedError();
     let review = this.review;
     if (review?.id !== record.id || review.snapshot !== record.snapshot) {
       this.retireReview();
@@ -578,20 +588,20 @@ export class Canvas {
     return review;
   }
 
-  private async reviewDesigns(review: Review) {
-    try {
-      const designs = await review.designs;
+  private reviewDesigns(review: Review) {
+    return review.designs.catch((error: unknown) => {
+      // Git can report its own abort error. Use the review's error in that case.
       review.abort.signal.throwIfAborted();
-      return designs;
-    } catch (error) {
       // Both loads have settled and no worker has started. Let the next request retry.
       if (this.review === review) this.review = undefined;
       throw error;
-    }
+    });
   }
 
   async reviewStates(record: IterationRecord) {
-    const { before, after } = await this.reviewDesigns(this.reviewFor(record));
+    const review = this.reviewFor(record);
+    const { before, after } = await this.reviewDesigns(review);
+    review.abort.signal.throwIfAborted();
     const { states, viewports } = compareReviewDesigns(before, after);
     return {
       snapshot: after.snapshot,
@@ -602,7 +612,9 @@ export class Canvas {
 
   async reviewFont(record: IterationRecord, side: string, name: string) {
     if (side !== 'before' && side !== 'after') return;
-    const designs = await this.reviewDesigns(this.reviewFor(record));
+    const review = this.reviewFor(record);
+    const designs = await this.reviewDesigns(review);
+    review.abort.signal.throwIfAborted();
     return own(designs[side].fonts, name);
   }
 
@@ -616,6 +628,7 @@ export class Canvas {
     try {
       review = this.reviewFor(record);
       const designs = await this.reviewDesigns(review);
+      // The review can retire before this continuation runs. Do not start a worker for it.
       if (this.review !== review) return reviewChangedDrawing;
       const drawing = await drawReviewDesign(
         designs[side],

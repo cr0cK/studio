@@ -623,6 +623,8 @@ async function openReview() {
   const { iteration } = JSON.parse(plan.body);
   const file = join(root, OVERVIEW);
   writeFileSync(file, readFileSync(file, 'utf8').replace('Storage used', 'Space remaining'));
+  mkdirSync(join(root, 'design/fonts'));
+  writeFileSync(join(root, 'design/fonts/review.woff2'), 'review font bytes');
   const done = await postJson(studio.port, '/agent/ready', agent(studio), {
     iteration,
     summary: 'Updated overview',
@@ -663,6 +665,61 @@ test('returns 409 when a review is retired while its designs are loading', async
   }
 });
 
+test.each(['resolves', 'rejects'])(
+  'returns 409 for the review manifest and font when a retired load %s',
+  async (loadOutcome) => {
+    const { get, studio, iteration, snapshot } = await openReview();
+    const query = new URLSearchParams({ iteration: String(iteration), snapshot });
+    const paths = [
+      `/api/iteration/review?${query}`,
+      `/api/design-font?${query}&side=after&path=review.woff2`,
+    ];
+    let resume: () => void = () => undefined;
+    const paused = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const extract = iterationGit.extractDesign;
+    const load = vi.spyOn(iterationGit, 'extractDesign').mockImplementation(async (...args) => {
+      await paused;
+      const [root, source, destination, options] = args;
+      // Simulate extraction completing even after the caller has aborted it.
+      return extract(root, source, destination, loadOutcome === 'resolves' ? {} : options);
+    });
+    const states = vi.spyOn(Canvas.prototype, 'reviewStates');
+    const font = vi.spyOn(Canvas.prototype, 'reviewFont');
+    const pending = Promise.all(paths.map(get));
+    try {
+      await expect
+        .poll(() => [load.mock.calls.length, states.mock.calls.length, font.mock.calls.length])
+        .toEqual([2, 1, 1]);
+      const result = await postJson(studio.port, '/api/iteration/accept', owner(studio), {
+        iteration,
+        snapshot,
+      });
+      expect(result.status, result.body).toBe(200);
+      expect(JSON.parse(result.body)).toEqual({ applied: true });
+      resume();
+      const inFlight = await pending;
+      const late = await Promise.all(paths.map(get));
+      const responses = [...inFlight, ...late].map(({ status, body }) => ({ status, body }));
+      expect(responses).toEqual(
+        Array.from({ length: 4 }, () => ({
+          status: 409,
+          body: JSON.stringify({
+            error: { code: 'changed-since-review', message: 'The review changed' },
+          }),
+        })),
+      );
+    } finally {
+      resume();
+      await pending.catch(() => undefined);
+      font.mockRestore();
+      states.mockRestore();
+      load.mockRestore();
+    }
+  },
+);
+
 test('returns 500 for a render failure while the review stays current', async () => {
   const { draw } = await openReview();
   const render = vi.spyOn(KitWorker.prototype, 'render');
@@ -675,29 +732,72 @@ test('returns 500 for a render failure while the review stays current', async ()
   }
 });
 
-test('returns 409 for a review drawing requested after the canvas closes', async () => {
+test('returns 409 for review requests after the canvas closes', async () => {
   const canvas = new Canvas(repo(), () => undefined);
   await canvas.close();
+  const record = {
+    id: 1,
+    request: 'New design',
+    annotations: [],
+    branch: null,
+    baseline: null,
+    feature: null,
+    started: '2026-01-01T00:00:00Z',
+    ready: '2026-01-01T00:00:01Z',
+    summary: 'New design',
+    snapshot: null,
+    outcome: 'ready' as const,
+    ended: null,
+  };
   const drawing = await canvas.drawReview(
-    {
-      id: 1,
-      request: 'New design',
-      annotations: [],
-      branch: null,
-      baseline: null,
-      feature: null,
-      started: '2026-01-01T00:00:00Z',
-      ready: '2026-01-01T00:00:01Z',
-      summary: 'New design',
-      snapshot: null,
-      outcome: 'ready',
-      ended: null,
-    },
+    record,
     'before',
     'empty',
     new URL('http://localhost/draw/iteration/1/before/empty?snapshot='),
   );
   expect(drawing).toEqual({ status: 409, html: 'The review changed' });
+  const retired = { status: 409, code: 'changed-since-review', message: 'The review changed' };
+  await expect(canvas.reviewStates(record)).rejects.toMatchObject(retired);
+  await expect(canvas.reviewFont(record, 'before', 'review.woff2')).rejects.toMatchObject(retired);
+});
+
+test('discards a successful render that resolves after its review is retired', async () => {
+  const { get, studio, iteration, snapshot, draw } = await openReview();
+  let resume: () => void = () => undefined;
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const render = vi.spyOn(KitWorker.prototype, 'render').mockImplementationOnce(async () => {
+    await paused;
+    return { html: '<head></head><p>Retired drawing</p>', failures: [], origins: {} };
+  });
+  const close = vi.spyOn(KitWorker.prototype, 'close');
+  const pending = draw('after');
+  try {
+    await expect.poll(() => render.mock.calls.length).toBe(1);
+    const result = await postJson(studio.port, '/api/iteration/refuse', owner(studio), {
+      iteration,
+      snapshot,
+    });
+    expect(result.status, result.body).toBe(200);
+    expect(JSON.parse(result.body)).toEqual({ applied: true });
+    expect(close.mock.contexts).toContain(render.mock.contexts[0]);
+    const retiredState = JSON.parse((await get('/api/state')).body);
+    expect(studio.bridge.reviewIteration()).toBeUndefined();
+    resume();
+    expect(await check(pending, 409)).toContain('The review changed');
+    await check(draw('after'), 409);
+    expect(render).toHaveBeenCalledTimes(1);
+    const state = JSON.parse((await get('/api/state')).body);
+    expect(state.iteration).toEqual(retiredState.iteration);
+    expect(state.recentIterations).toEqual(retiredState.recentIterations);
+    expect(state.findings.findings).toEqual(retiredState.findings.findings);
+  } finally {
+    resume();
+    await pending.catch(() => undefined);
+    close.mockRestore();
+    render.mockRestore();
+  }
 });
 
 test.each(['accept', 'refuse', 'abandon'])(

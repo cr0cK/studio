@@ -5,7 +5,7 @@ import { extname, join, normalize, sep } from 'node:path';
 import type { AgentTools } from './agent-tools.js';
 import { ApiError } from './arguments.js';
 import { type Bridge, decisions } from './bridge.js';
-import { type Canvas, fontPath } from './canvas.js';
+import { type Canvas, fontPath, reviewChangedError } from './canvas.js';
 import type { History } from './history.js';
 
 const MAX_BODY = 256 * 1024;
@@ -287,11 +287,12 @@ export function createHandler(o: HttpOptions) {
           method: 'GET',
           run: async () => {
             const record = review(url.searchParams.get('iteration') ?? '', url);
-            if (!record) throw new ApiError('changed-since-review', 'The review changed', 409);
+            if (!record) throw reviewChangedError();
             let states: Awaited<ReturnType<Canvas['reviewStates']>>;
             try {
               states = await canvas.reviewStates(record);
             } catch (error) {
+              if (error instanceof ApiError) throw error;
               const reason = error instanceof Error ? error.message : String(error);
               throw new ApiError('review-drawing', `Could not load review: ${reason}`, 500);
             }
@@ -333,7 +334,8 @@ export function createHandler(o: HttpOptions) {
               data = canvas.font(path);
             } else {
               const record = review(iteration, url);
-              if (record) data = await canvas.reviewFont(record, side ?? '', path);
+              if (!record) throw reviewChangedError();
+              data = await canvas.reviewFont(record, side ?? '', path);
             }
             if (data === undefined) return send(res, 404, 'Font not found');
             const type = FONT_TYPE[extname(path)] ?? 'application/octet-stream';
