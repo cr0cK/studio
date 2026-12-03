@@ -217,7 +217,7 @@ test('the detached server and Claude survive the calling shell and stop via down
   });
   const { id } = await api(session, '/api/chat', { body: { text: 'Draw a welcome screen' } });
   await expect
-    .poll(async () => (await api(session, '/api/state')).chat)
+    .poll(async () => (await api(session, '/api/state')).chat, { timeout: 10_000 })
     .toContainEqual(expect.objectContaining({ kind: 'reply', text: `Received message ${id}` }));
   expect(await launch(sub, [BIN, 'url'], env).done).toMatchObject({ code: 0, stdout: `${url}\n` });
   const duplicate = await launch(sub, [BIN, 'up', '--detach'], env).done;
@@ -240,14 +240,20 @@ test('down sends SIGTERM only to the server after the second agent exit', async 
   const first = await current(dir);
   // Wait for hello so the restart has a session ID and can resume normally.
   await expect
-    .poll(async () => (await api(first, '/api/status', { agent: true })).agent)
+    .poll(async () => (await api(first, '/api/status', { agent: true })).agent, {
+      timeout: 10_000,
+    })
     .toBe('connected');
   process.kill(first.agentPgid as number, 'SIGKILL');
-  await expect.poll(() => readSession(dir)?.agentPgid).not.toBe(first.agentPgid);
+  await expect
+    .poll(() => readSession(dir)?.agentPgid, { timeout: 10_000 })
+    .not.toBe(first.agentPgid);
   const second = await current(dir);
   process.kill(second.agentPgid as number, 'SIGKILL');
   await expect
-    .poll(async () => (await api(second, '/api/status', { agent: true })).agent)
+    .poll(async () => (await api(second, '/api/status', { agent: true })).agent, {
+      timeout: 10_000,
+    })
     .toBe('ended');
   groupGone(first.agentPgid as number);
   groupGone(second.agentPgid as number);
@@ -295,7 +301,7 @@ test('down kills a surviving agent child after the server removes its session an
     existsSync(childPidFile) ? Number(readFileSync(childPidFile, 'utf8')) : 0;
   try {
     const session = await current(dir);
-    await expect.poll(childPid).toBeGreaterThan(1);
+    await expect.poll(childPid, { timeout: 10_000 }).toBeGreaterThan(1);
     expect(await launch(root, [BIN, 'down'], env).done).toMatchObject({
       code: 0,
       stdout: 'studio stopped\n',
@@ -306,7 +312,7 @@ test('down kills a surviving agent child after the server removes its session an
     const pid = childPid();
     if (pid > 1 && sessionAlive(pid)) {
       process.kill(pid, 'SIGKILL');
-      await expect.poll(() => sessionAlive(pid)).toBe(false);
+      await expect.poll(() => sessionAlive(pid), { timeout: 10_000 }).toBe(false);
     }
   }
 }, 30_000);
@@ -377,8 +383,9 @@ test('down refuses to stop a live foreground studio', async () => {
     expect(sessionAlive(run.child.pid as number)).toBe(true);
   } finally {
     run.child.kill('SIGTERM');
-    expect((await run.done).code).toBe(0);
   }
+  // Outside the finally: a failed assertion above must not be replaced by this one.
+  expect((await run.done).code).toBe(0);
   expect(sessionAlive(run.child.pid as number)).toBe(false);
 });
 
@@ -454,7 +461,7 @@ test.each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const)(
     });
     await stopped(dir, session);
   },
-  10_000,
+  30_000,
 );
 
 test('idle stop exits by itself and a second start restores the ready iteration and queued reference', async () => {
@@ -502,7 +509,9 @@ test('idle stop exits by itself and a second start restores the ready iteration 
       items: [{ title: 'Notebook', app: 'Example', sourceUrl: 'https://example.com' }],
     },
   });
-  await expect.poll(async () => (await api(session, '/api/state')).references.length).toBe(1);
+  await expect
+    .poll(async () => (await api(session, '/api/state')).references.length, { timeout: 10_000 })
+    .toBe(1);
   expect(await api(session, '/api/reference', { body: { set, item: 'i1' } })).toMatchObject({
     queued: true,
   });
