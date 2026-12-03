@@ -118,7 +118,7 @@ export const PATTERN_FAMILIES = [
 ];
 
 /** Splits on commas outside quotes and brackets. */
-function splitTop(s: string): string[] {
+function splitTop(s: string): { parts: string[]; openQuote: boolean } {
   const parts: string[] = [];
   let depth = 0;
   let quote = '';
@@ -135,20 +135,20 @@ function splitTop(s: string): string[] {
     } else cur += ch;
   }
   parts.push(cur);
-  return parts;
+  return { parts, openQuote: quote !== '' };
 }
 
 function scalar(v: string): unknown {
   const t = v.trim();
   if (t.startsWith('[') && t.endsWith(']')) {
     return splitTop(t.slice(1, -1))
-      .map((s) => s.trim())
+      .parts.map((s) => s.trim())
       .filter(Boolean)
       .map(unquote);
   }
   if (t.startsWith('{') && t.endsWith('}')) {
     const obj: Record<string, unknown> = {};
-    for (const part of splitTop(t.slice(1, -1))) {
+    for (const part of splitTop(t.slice(1, -1)).parts) {
       const i = part.indexOf(':');
       if (i > 0) obj[part.slice(0, i).trim()] = scalar(part.slice(i + 1));
     }
@@ -158,12 +158,20 @@ function scalar(v: string): unknown {
 }
 const unquote = (s: string) => s.replace(/^(["'])(.*)\1$/, '$2');
 
+function hasUnterminatedQuote(value: string): boolean {
+  const text = value.trim();
+  const first = text[0];
+  if (first === '"' || first === "'") return !text.includes(first, 1);
+  return (first === '[' || first === '{') && splitTop(text).openQuote;
+}
+
 /** A small front matter reader: `key: value`, flow lists and maps, one level of indented block. */
 export function parseFrontMatter(
   text: string,
+  { rejectUnterminatedQuotes = false } = {},
 ):
   | { data: Record<string, unknown>; bodyLine: number; keyLines: Record<string, number> }
-  | { error: string } {
+  | { error: string; unterminatedQuoteLine?: number } {
   const lines = text.split('\n');
   if (lines[0]?.trim() !== '---') return { error: 'the file starts with a front matter (---)' };
   const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
@@ -172,21 +180,36 @@ export function parseFrontMatter(
   const keyLines: Record<string, number> = {};
   let key: string | undefined;
   let sub: string | undefined;
+  const quoteError = (value: string, line: number) => {
+    if (rejectUnterminatedQuotes && hasUnterminatedQuote(value)) {
+      return {
+        error: `unterminated quote in front matter on line ${line}`,
+        unterminatedQuoteLine: line,
+      };
+    }
+  };
   for (const [offset, raw] of lines.slice(1, end).entries()) {
     if (raw.trim() === '') continue;
+    const line = offset + 2;
     const top = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(raw);
     if (top && !/^\s/.test(raw)) {
+      const value = top[2] as string;
+      const error = quoteError(value, line);
+      if (error) return error;
       key = top[1] as string;
-      keyLines[key] = offset + 2;
+      keyLines[key] = line;
       sub = undefined;
-      data[key] = (top[2] as string) === '' ? undefined : scalar(top[2] as string);
+      data[key] = value === '' ? undefined : scalar(value);
       continue;
     }
     const nested = /^\s+(?:- (.+)|([A-Za-z][\w-]*):\s*(.*))$/.exec(raw);
     if (!nested || key === undefined)
       return { error: `cannot read front matter line "${raw.trim()}"` };
+    const value = (nested[1] ?? nested[3]) as string;
+    const error = quoteError(value, line);
+    if (error) return error;
     if (nested[1] !== undefined) {
-      const item = unquote(nested[1].trim());
+      const item = unquote(value.trim());
       const holder = sub !== undefined ? (data[key] as Record<string, unknown>) : data;
       const name = sub ?? key;
       const list = Array.isArray(holder[name]) ? (holder[name] as unknown[]) : [];
@@ -198,8 +221,8 @@ export function parseFrontMatter(
         unknown
       >;
       sub = undefined;
-      if ((nested[3] as string) === '') sub = nested[2] as string;
-      map[nested[2] as string] = scalar(nested[3] as string);
+      if (value === '') sub = nested[2] as string;
+      map[nested[2] as string] = scalar(value);
       data[key] = map;
     }
   }
@@ -212,9 +235,11 @@ export function patternFindings(model: Model, file: string, text: string): Findi
     out.push(finding('pattern', file, message, { line }));
   const name = /([^/]+)\.md$/.exec(file)?.[1] ?? '';
   if (!RE.kebab.test(name)) err(1, 'a pattern is named in kebab-case');
-  const fm = parseFrontMatter(text);
+  const fm = parseFrontMatter(text, { rejectUnterminatedQuotes: true });
   if ('error' in fm) {
-    err(1, fm.error);
+    if (fm.unterminatedQuoteLine !== undefined) {
+      out.push(finding('schema', file, fm.error, { line: fm.unterminatedQuoteLine }));
+    } else err(1, fm.error);
     return out;
   }
   for (const key of Object.keys(fm.data)) {
