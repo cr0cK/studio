@@ -261,7 +261,7 @@ exits 2 when `design` exists, even as an empty directory. Remove an empty `desig
 and run it again; a `design/` that holds files but no `studio.json` is not yours to delete: stop
 and report it to the owner. Each step ends with
 its work done, you set `stage` in `design/studio.json` to the step's stage (`ia`, `direction`, `kit`,
-`layout`, `pages`) and `studio check` is clean at it (`error` findings gone); it is committed on the owner's acceptance (interactive: after the IA, after
+`layout`, `pages`; Direction sets it earlier, before its candidates) and `studio check` is clean at it (`error` findings gone); it is committed on the owner's acceptance (interactive: after the IA, after
 the direction, at the end; unattended: after each step). No page beyond the sample is filled before
 step 5.
 
