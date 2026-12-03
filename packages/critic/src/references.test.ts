@@ -71,6 +71,39 @@ describe('references (HOF §6)', () => {
   );
 
   test(
+    'a bordered reference screen can clip content vertically without a truncation finding',
+    async () => {
+      const files = fontedFiles((f) => {
+        f['design/kit/web/IconButton.css'] +=
+          '\n.studio-screen { border: 1px solid; }\n.studio-zone--main { min-height: 1000px; }\n';
+      });
+      const { references: out, findings } = await references(
+        files,
+        ['NOTES-LIST'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      expect(out).toHaveLength(1);
+      expect(findings.filter((f) => f.check === 'truncation')).toEqual([]);
+      const browser = await chromium.launch();
+      try {
+        const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+        await page.setContent(out[0]?.html as string, { waitUntil: 'load' });
+        const clip = await page.locator('body > .studio-screen').evaluate((el) => ({
+          height: el.getBoundingClientRect().height,
+          clientHeight: el.clientHeight,
+          scrollHeight: el.scrollHeight,
+          overflowY: getComputedStyle(el).overflowY,
+        }));
+        expect(clip).toMatchObject({ height: 812, clientHeight: 810, overflowY: 'hidden' });
+        expect(clip.scrollHeight).toBeGreaterThan(clip.clientHeight);
+      } finally {
+        await browser.close();
+      }
+    },
+    TIMEOUT,
+  );
+
+  test(
     'a document loads with the network disabled and its fonts applied',
     async () => {
       const { references: out } = await references(

@@ -78,6 +78,8 @@ export function renderDocument(input: RenderInput): RenderOutput {
   });
   const state = entry.page.states[input.stateIndex];
   const stateId = state?.id ?? '';
+  const screenClass =
+    input.reference === true ? 'studio-screen studio-screen--reference' : 'studio-screen';
   const failures: RenderFailure[] = [];
   const origins = new Map<string, { file: string; pointer: string }>();
   const ctx: Ctx = {
@@ -193,7 +195,7 @@ export function renderDocument(input: RenderInput): RenderOutput {
     return createElement(
       'div',
       {
-        className: 'studio-screen',
+        className: screenClass,
         'data-studio-page': entry.id,
         'data-studio-state': stateId,
         style: { minHeight: `${viewport.height}px` },
@@ -228,7 +230,7 @@ export function renderDocument(input: RenderInput): RenderOutput {
         return `<div class="studio-error-box" data-studio-index="${i}">${escapeHtml(c.type)}: failed</div>`;
       }
     });
-    markup = `<div class="studio-screen" style="min-height:${viewport.height}px"><main>${pieces.join('')}</main></div>`;
+    markup = `<div class="${screenClass}" style="min-height:${viewport.height}px"><main>${pieces.join('')}</main></div>`;
   }
 
   const used = new Set<string>();

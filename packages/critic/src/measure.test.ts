@@ -91,6 +91,29 @@ test('truncation: allowed with a title, a finding without one or without the con
   ).toEqual(['truncation']);
 });
 
+test('truncation: a viewport-height component with the studio-screen class still reports clipped text', async () => {
+  const found = await run(
+    '<h1>t</h1><div class="studio-screen" data-studio-component="Plain" style="height:800px;overflow:hidden"><p style="margin-top:792px">a cut label</p></div>',
+  );
+  expect(found.filter((f) => f.check === 'truncation')).toMatchObject([
+    { severity: 'error', component: 'Plain' },
+  ]);
+});
+
+test.each([
+  ['horizontal clipping', 'overflow:hidden;white-space:nowrap'],
+  ['ellipsis', 'overflow:hidden;white-space:nowrap;text-overflow:ellipsis'],
+  [
+    'line clamping',
+    'overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1',
+  ],
+])('truncation: a reference screen still reports %s', async (_kind, style) => {
+  const found = await run(
+    `<h1>t</h1><div class="studio-screen studio-screen--reference" style="width:50px;${style}">a long label that is cut</div>`,
+  );
+  expect(ids(found)).toEqual(['truncation']);
+});
+
 test('line length: over 75 characters per line is an error, under 45 a warning at expanded', async () => {
   const text = 'word '.repeat(60).trim();
   const long = await run(
