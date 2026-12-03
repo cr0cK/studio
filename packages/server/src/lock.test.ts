@@ -88,10 +88,16 @@ describe('the lock of a checkout (LIV §1)', () => {
     const entry = join(realpathSync(dir), 'bin.js');
     writeFileSync(entry, 'setTimeout(() => {}, 30000);');
     const up = spawn(process.execPath, [entry, 'up'], { stdio: 'ignore' });
+    children.push(up);
     const mcp = spawn(process.execPath, [entry, 'mcp'], { stdio: 'ignore' });
-    children.push(up, mcp);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(await isStudioProcess(up.pid as number, entry)).toBe(true);
+    children.push(mcp);
+    await expect
+      .poll(() => isStudioProcess(up.pid as number, entry), {
+        interval: 25,
+        timeout: 5000,
+        message: 'Expected the up child to be recognized as a studio process within 5 seconds',
+      })
+      .toBe(true);
     expect(await isStudioProcess(mcp.pid as number, entry)).toBe(false);
     expect(await isStudioProcess(DEAD, entry)).toBe(false);
   });
