@@ -335,6 +335,105 @@ test('open waits for a live starting studio to receive hello', async () => {
   }
 });
 
+test('concurrent opens on a fresh repository share one design init commit', async () => {
+  const root = project();
+  const env = fakeClaude(root);
+  const marker = (name: string) => join(root, '.git', name);
+  // Hold the first client at update-ref, with design/ on disk and still absent from HEAD.
+  // Without a lock, let the first update the ref before the second tries its own update.
+  writeFileSync(
+    marker('test-bin/git'),
+    `#!/bin/sh
+export PATH="\${PATH#*:}"
+case "$TEST_OPEN_CLIENT $*" in
+  'first '*update-ref*)
+    touch .git/init-pending
+    while [ ! -f .git/init-release ]; do sleep 0.02; done
+    git "$@" || exit $?
+    touch .git/init-updated
+    ;;
+  'second '*update-ref*)
+    touch .git/init-release
+    while [ ! -f .git/init-updated ]; do sleep 0.02; done
+    exec git "$@"
+    ;;
+  *) exec git "$@" ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  // Release the first client only once the second has tried to take the live lock.
+  writeFileSync(
+    marker('observe-init-lock.cjs'),
+    `const fs = require('node:fs');
+const { join } = require('node:path');
+const { syncBuiltinESMExports } = require('node:module');
+const openSync = fs.openSync;
+fs.openSync = (path, flags, mode) => {
+  try {
+    return openSync(path, flags, mode);
+  } catch (error) {
+    if (error.code === 'EEXIST' && path === join(__dirname, 'studio-sdp-open.lock')) {
+      fs.writeFileSync(join(__dirname, 'init-contended'), '');
+      fs.writeFileSync(join(__dirname, 'init-release'), '');
+    }
+    throw error;
+  }
+};
+syncBuiltinESMExports();
+`,
+  );
+  const [first, second] = await Promise.all([
+    connectSdp(root, { ...env, TEST_OPEN_CLIENT: 'first' }),
+    connectSdp(root, {
+      ...env,
+      TEST_OPEN_CLIENT: 'second',
+      NODE_OPTIONS: '--require ./.git/observe-init-lock.cjs',
+    }),
+  ]);
+  const request = { name: 'open', arguments: { feature: 'orders', spec } };
+  const opening = first.callTool(request);
+  void opening.catch(() => undefined);
+  try {
+    await expect.poll(() => existsSync(marker('init-pending')), { timeout: 10_000 }).toBe(true);
+    const results = await Promise.all([opening, second.callTool(request)]);
+    expect(results.map((result) => result.structuredContent)).toEqual([
+      opened('orders'),
+      opened('orders'),
+    ]);
+    expect(git(root, 'log', '--format=%s')).toBe('design: init\ninitial');
+    expect(existsSync(marker('init-contended'))).toBe(true);
+  } finally {
+    writeFileSync(marker('init-release'), '');
+    await opening;
+  }
+});
+
+test('open reports a git failure during init and releases the preparation lock', async () => {
+  const root = project();
+  const env = fakeClaude(root);
+  writeFileSync(
+    join(root, '.git', 'test-bin', 'git'),
+    `#!/bin/sh
+export PATH="\${PATH#*:}"
+case "$*" in
+  *' update-ref '*) echo 'test ref update failure' >&2; exit 1 ;;
+  *) exec git "$@" ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const client = await connectSdp(root, env);
+  await expectCall(
+    client,
+    'open',
+    { feature: 'orders', spec },
+    { code: 'studio-failed', message: 'git update-ref: test ref update failure' },
+  );
+  expect(git(root, 'log', '--format=%s')).toBe('initial');
+  expect(existsSync(join(root, '.git', 'studio-sdp-open.lock'))).toBe(false);
+});
+
 test('concurrent opens from two MCP clients succeed through one detached studio', async () => {
   const root = project({ design: true });
   const env = fakeClaude(root);

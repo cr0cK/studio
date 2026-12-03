@@ -7,12 +7,14 @@ import {
   commitDesignPaths,
   ensureGitignore,
   GITIGNORE_LINES,
+  gitDirectory,
   readCommittedFile,
   readDesignFiles,
   type Session,
   serverUrl,
 } from '@studio/server';
 import type { z } from 'zod';
+import { acquireLock, ExportRefused } from './bundle-dir.js';
 import { EXIT, type Io, runInit } from './commands.js';
 import { resolveCommit } from './design-dir.js';
 import { SdpError } from './sdp-error.js';
@@ -24,6 +26,7 @@ import { runUp } from './up.js';
 const NO_AGENT = 'studio runs without an art director: stop it and call open again';
 const HELLO_TIMEOUT = 120_000;
 const DESIGN_IGNORE = 'design/.gitignore';
+const DESIGN_PREPARE_TIMEOUT = 30_000;
 
 function normalizeCode(raw: string): string {
   const code = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -49,6 +52,26 @@ function codeFromSpec(path: string): string {
 async function commit(root: string, paths: string[], summary: string): Promise<void> {
   const result = await commitDesignPaths(root, paths, summary);
   if (!result.ok) throw new SdpError('studio-failed', result.error.message);
+}
+
+async function lockDesignPreparation(root: string, signal: AbortSignal): Promise<() => void> {
+  const path = join(await gitDirectory(root, { signal }), 'studio-sdp-open.lock');
+  const deadline = Date.now() + DESIGN_PREPARE_TIMEOUT;
+  for (;;) {
+    signal.throwIfAborted();
+    try {
+      return acquireLock(path);
+    } catch (error) {
+      if (!(error instanceof ExportRefused) || error.kind !== 'busy') throw error;
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      const takeover = `${path}.takeover`;
+      const blocker = lstatSync(takeover, { throwIfNoEntry: false }) ? takeover : path;
+      throw new SdpError('studio-failed', `timed out waiting for ${blocker}`);
+    }
+    await delay(Math.min(100, remaining), undefined, { signal });
+  }
 }
 
 async function prepareDesign(root: string, io: Io, iterationOpen: boolean) {
@@ -147,7 +170,14 @@ export async function openFeature(
   signal.throwIfAborted();
   const iteration = session ? await waitForAgent(session, feature, signal) : null;
   signal.throwIfAborted();
-  await prepareDesign(root, io, iteration !== null);
+  // Init creates design/ before committing it. Hold the lock across both, including the first
+  // existence check, so a second open sees the complete model and commit together.
+  const release = await lockDesignPreparation(root, signal);
+  try {
+    await prepareDesign(root, io, iteration !== null);
+  } finally {
+    release();
+  }
   signal.throwIfAborted();
   makeFeature(root, feature);
   if (!session) {
