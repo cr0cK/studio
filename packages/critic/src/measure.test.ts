@@ -1,13 +1,20 @@
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { type BrowserSession, openBrowser } from './browser.js';
 import { type MeasureArgs, measure, type RawFinding } from './measure.js';
+import { isolateTempDir } from './test-temp.js';
 
 let session: BrowserSession;
+let cleanTempDir: (() => void) | undefined;
 beforeAll(async () => {
+  cleanTempDir = isolateTempDir();
   session = await openBrowser();
 }, 60_000);
 afterAll(async () => {
-  await session.close();
+  try {
+    await session?.close();
+  } finally {
+    cleanTempDir?.();
+  }
 });
 
 const ARGS: MeasureArgs = {

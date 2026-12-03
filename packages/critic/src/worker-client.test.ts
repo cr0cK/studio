@@ -1,7 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { expect, test } from 'vitest';
+import { beforeEach, expect, test } from 'vitest';
 import { demoFiles } from './test-support.js';
+import { isolateTempDir } from './test-temp.js';
 import { KitWorker, RenderError, type RenderJob } from './worker-client.js';
+
+beforeEach(isolateTempDir);
 
 test('a kit component logging to stdout reaches the parent stderr', () => {
   const files = demoFiles();
