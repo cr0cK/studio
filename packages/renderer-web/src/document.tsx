@@ -8,7 +8,7 @@ import {
 } from '@studio/core';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { fontFaceCss, referenceCss, shellCss, tokenCss } from './css.js';
+import { fontFaceCss, referenceCss, referenceFontCss, shellCss, tokenCss } from './css.js';
 import { aloneProps, type Ctx, describeThrown, drawNode, KitNodeForCheck } from './draw.js';
 import { nodeName } from './names.js';
 import type { RenderFailure, RenderInput, RenderOutput } from './types.js';
@@ -79,7 +79,7 @@ export function renderDocument(input: RenderInput): RenderOutput {
   const state = entry.page.states[input.stateIndex];
   const stateId = state?.id ?? '';
   const screenClass =
-    input.reference === true ? 'studio-screen studio-screen--reference' : 'studio-screen';
+    input.reference !== undefined ? 'studio-screen studio-screen--reference' : 'studio-screen';
   const failures: RenderFailure[] = [];
   const origins = new Map<string, { file: string; pointer: string }>();
   const ctx: Ctx = {
@@ -249,10 +249,13 @@ export function renderDocument(input: RenderInput): RenderOutput {
             `.studio-section [data-studio-component="${name}"] { position: relative !important; inset: auto !important; transform: none !important; }`,
         )
     : [];
+  const fonts = input.fonts ?? {};
   const css = [
     tokenCss(model, theme),
     `:root { --studio-min-target-px: ${model.studio?.minTarget ?? 44}px; }`,
-    fontFaceCss(model, input.fonts ?? {}, input.fontUrls),
+    input.reference
+      ? referenceFontCss(input.reference.fonts, fonts)
+      : fontFaceCss(model, fonts, input.fontUrls),
     shellCss(model, sizeClass),
     kitCss,
     ...inlineLayers,
@@ -263,7 +266,7 @@ export function renderDocument(input: RenderInput): RenderOutput {
       );
       return `[data-studio-node="${selector}"] { outline: 2px solid #e11d48 !important; outline-offset: -2px !important; }`;
     }),
-    ...(input.reference === true ? [referenceCss(viewport.height)] : []),
+    ...(input.reference !== undefined ? [referenceCss(viewport.height)] : []),
   ]
     .join('\n')
     .replaceAll('</style', '<\\/style');

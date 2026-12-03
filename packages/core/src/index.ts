@@ -25,7 +25,13 @@ export {
   renderFixtureFile,
   withoutDerivedSets,
 } from './fixtures.js';
-export { type Bundle, type BundleInput, buildBundle } from './handoff/bundle.js';
+export {
+  type Bundle,
+  type BundleInput,
+  buildBundle,
+  type HandoffFont,
+  selectHandoffFonts,
+} from './handoff/bundle.js';
 export { type Closure, closureOf, pageClosure } from './handoff/closure.js';
 export { buildFlows, type FlowEdge, type Flows } from './handoff/flows.js';
 export { decisionsOf, type MeasureRow } from './handoff/markdown.js';

@@ -1,5 +1,5 @@
 import type { Finding, Model, PlannedReference } from '@studio/core';
-import { referenceName, STANDARD_VIEWPORTS } from '@studio/core';
+import { referenceName, STANDARD_VIEWPORTS, selectHandoffFonts } from '@studio/core';
 import { describeThrown, sizeClassOf } from '@studio/renderer-web';
 import { openBrowser } from './browser.js';
 import { type Context, type Job, measureArgsOf, mergeWidths, runAxe, toFinding } from './checks.js';
@@ -36,7 +36,7 @@ export interface ReferenceFile {
 
 export interface ReferenceResult {
   references: ReferenceFile[];
-  /** `render` errors, geometry and `axe` findings of the references (HOF §6 "Checks"). */
+  /** Font asset, render, geometry and `axe` findings (HOF §§2, 6). */
   findings: Finding[];
 }
 
@@ -47,6 +47,11 @@ export interface ReferenceResult {
  */
 export async function renderReferences(options: ReferenceOptions): Promise<ReferenceResult> {
   const { model, plan } = options;
+  const { selected: referenceFonts, findings: fontFindings } = selectHandoffFonts(
+    model,
+    options.fonts,
+  );
+  if (fontFindings.length > 0) return { references: [], findings: fontFindings };
   const locale = model.studio?.locale ?? 'en';
   const names = new Set(plan.map(referenceName));
   const stateIds = [...new Set(model.pages.flatMap((p) => p.page.states.map((s) => s.id)))];
@@ -101,7 +106,7 @@ export async function renderReferences(options: ReferenceOptions): Promise<Refer
           viewport: { id: ref.viewport, width: ref.width, height: ref.height },
           theme: ref.theme,
           withLayout: options.withLayout,
-          reference: true,
+          reference: { fonts: referenceFonts },
           hrefs: hrefsFor(ref),
         });
         for (const failure of rendered.failures) {

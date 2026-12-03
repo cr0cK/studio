@@ -1,4 +1,4 @@
-import type { RenderFailure } from '@studio/renderer-web';
+import type { RenderFailure, RenderInput } from '@studio/renderer-web';
 
 export interface Viewport {
   id: string;
@@ -31,7 +31,7 @@ export type WorkerRequest =
       withLayout: boolean;
       frame?: boolean | undefined;
       /** A reference of a handoff bundle (HOF §6). */
-      reference?: boolean | undefined;
+      reference?: RenderInput['reference'];
       /** The file an action to a state leads to. */
       hrefs: Record<string, string>;
       fontUrls?: Record<string, string>;

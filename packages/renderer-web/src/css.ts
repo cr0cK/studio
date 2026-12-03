@@ -1,4 +1,11 @@
-import { dimensionPx, type Model, type ResolvedToken, type SizeClass, toRgba } from '@studio/core';
+import {
+  dimensionPx,
+  type HandoffFont,
+  type Model,
+  type ResolvedToken,
+  type SizeClass,
+  toRgba,
+} from '@studio/core';
 
 type Theme = 'light' | 'dark';
 
@@ -124,6 +131,23 @@ const MIME: Record<string, string> = {
   otf: 'font/otf',
 };
 
+function fontFace(name: string, weight: string | number, source: string): string {
+  return `@font-face {\n  font-family: "${name.replaceAll('"', '')}";\n  font-weight: ${weight};\n  src: url(${source});\n}`;
+}
+
+/** CSS for the font assignments selected by the handoff bundle (HOF §§2, 6). */
+export function referenceFontCss(
+  selected: readonly HandoffFont[],
+  fonts: Record<string, string>,
+): string {
+  return selected
+    .map(({ family, weight, path }) => {
+      const ext = path.split('.').pop()?.toLowerCase() ?? '';
+      return fontFace(family, weight, `data:${MIME[ext]};base64,${fonts[path]}`);
+    })
+    .join('\n');
+}
+
 /** The `(family, weight)` pairs the type roles use, as `family\0weight`. */
 function usedFonts(model: Model): Set<string> {
   const used = new Set<string>();
@@ -160,14 +184,12 @@ export function fontFaceCss(
       if (!used.has(key) || seen.has(key)) continue;
       const data = fonts[path];
       if (data === undefined || data === '') continue;
-      // One file for a (family, weight), the first, as the bundle keeps it.
+      // One available file per (family, weight) for the live renderer.
       seen.add(key);
       const ext = path.split('.').pop() ?? '';
       const url = urls?.[path];
       const source = url ? JSON.stringify(url) : `data:${MIME[ext] ?? 'font/woff2'};base64,${data}`;
-      rules.push(
-        `@font-face {\n  font-family: "${name.replaceAll('"', '')}";\n  font-weight: ${weight(Number(w) || w)};\n  src: url(${source});\n}`,
-      );
+      rules.push(fontFace(name, weight(Number(w) || w), source));
     }
   }
   return rules.join('\n');
