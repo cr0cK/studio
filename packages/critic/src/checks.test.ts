@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { jobsOf, runRenderChecks } from './checks.js';
+import { runRenderChecks } from './checks.js';
 import { demoFiles, edit, errorIds, load, renderChecks, replaceIn } from './test-support.js';
 
 const TIMEOUT = 60_000;
@@ -18,7 +18,7 @@ test(
 );
 
 test(
-  'reports the timed-out render and every check skipped for the state',
+  'reports all timed-out jobs and skipped checks in one finding for the state',
   async () => {
     const files = edit((f) => {
       replaceIn(
@@ -28,6 +28,18 @@ test(
         'export default function Chip({ state, props }: KitProps) {\n  for (;;);',
       );
       replaceIn(f, 'design/kit/web/Switch.css', '.switch {', '.switch {\n  min-width: 2000px;');
+      replaceIn(
+        f,
+        'design/studio.json',
+        '"viewports": {}',
+        '"viewports": {"landscape": {"width": 844, "height": 390}}',
+      );
+      replaceIn(
+        f,
+        'design/pages/notes/notes-list.json',
+        '"id": "NOTES-LIST",',
+        '"id": "NOTES-LIST", "viewports": ["landscape", "landscape"],',
+      );
     });
     const model = load(files);
     const notes = model.pages.find((page) => page.id === 'notes-list');
@@ -45,31 +57,24 @@ test(
     expect(findings).toContainEqual(
       expect.objectContaining({ check: 'overflow', state: 'SETTINGS' }),
     );
-    const reports = findings.filter((f) => f.check === 'render' && f.state === 'NOTES-LIST');
     // The four lanes submit one request each before the first timeout.
-    expect
-      .soft(reports.filter((f) => f.severity === 'error').map((f) => f.width))
-      .toEqual([360, 599, 600, 839]);
-    expect.soft(reports.find((f) => f.width === 360 && !f.fixture)).toMatchObject({
-      severity: 'error',
-      message: expect.stringMatching(
-        /render failed \(light viewport 360\).*a render exceeded 3000 ms.*heading-order, axe/,
-      ),
-    });
-    expect.soft(reports.find((f) => f.theme === 'dark')).toMatchObject({
-      severity: 'warning',
-      message: expect.stringMatching(
-        /render skipped \(dark viewport 1280\).*Skipped checks were axe\.$/,
-      ),
-    });
-    const jobKey = ({
-      width,
-      viewport,
-      theme,
-      fixture,
-    }: Pick<(typeof reports)[number], 'width' | 'viewport' | 'theme' | 'fixture'>) =>
-      [width, viewport, theme, fixture].join('/');
-    expect(reports.map(jobKey).sort()).toEqual(jobsOf(model, page, 0, false).map(jobKey).sort());
+    expect(findings.filter((f) => f.state === 'NOTES-LIST')).toEqual([
+      {
+        check: 'render',
+        severity: 'error',
+        file: 'design/pages/notes/notes-list.json',
+        page: 'notes-list',
+        state: 'NOTES-LIST',
+        message:
+          'the state could not be drawn: a render exceeded 3000 ms (light 360, light 599, light 600, light 839). ' +
+          'Not checked: light 840, light 1280 ' +
+          '(off-scale-spacing, kit-margin, alignment, touch-target, overflow, truncation, line-length, heading-order, axe), ' +
+          'dark 1280 (axe), light 360 (long), light 1280 (long), ' +
+          'light 360 (many), light 1280 (many), light 360 (sparse), light 1280 (sparse), ' +
+          'light 360 (i18n), light 1280 (i18n), light landscape ' +
+          '(off-scale-spacing, kit-margin, alignment, touch-target, overflow, truncation, line-length, heading-order).',
+      },
+    ]);
   },
   TIMEOUT,
 );
