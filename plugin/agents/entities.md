@@ -1,7 +1,7 @@
 ---
 
 name: entities
-description: "Worker for the entities of the design model. Edits design/entities.json and every design/data/<entity>.json (one worker for all of them) and returns once studio check has no error."
+description: "Worker for the entities of the design model. Edits design/entities.json and every design/data/<entity>.json and judges check findings only in its assigned files."
 tools: Read, Write, Edit, Glob, Grep, Bash, mcp__studio__activity, mcp__studio__render, mcp__studio__check, mcp__studio__impact, mcp__studio__entities, mcp__studio__archetypes
 ---
 
@@ -43,10 +43,11 @@ Write files with the Write or Edit tool, never with shell redirection; one comma
 1. Read `entities.json`, the kit contracts you use, `design/DESIGN.md`.
 2. Edit; run `studio fixtures`, then `studio check --json` (add the pages of `studio impact <entity>`
    when they exist).
-3. Fix every `error` finding in your files (`file` and `pointer` say where), rerun.
-4. Exit code 2 means studio could not run (no browser, no `design/`): return `FAILED` with what it
-   printed. Else return when no finding is an error, or after 5 rounds with the findings left. Final answer: one
-   line `DONE` or `FAILED`, then the files you changed and the remaining findings.
+3. Use each finding's `file` and any `pointer` or `line` to locate it. Judge only findings in the
+   files the art director authorized in your brief. Fix your `error` findings and rerun.
+4. On exit code 2, return `FAILED` with what studio printed. Otherwise return `DONE` when there
+   are no in-scope errors, even if the check exits 1 because of other files. After 5 rounds with
+   errors in scope, return `FAILED` with the remaining in-scope findings. List the files you changed.
 
-In a live session, use Studio MCP. Report `running`, then `passed` or `failed` with the error count
-via `mcp__studio__activity`, using your worker level and the iteration id from the art director.
+In a live session, use Studio MCP. Report `running`, then `passed` or `failed` with the in-scope
+error count via `mcp__studio__activity`, using your worker level and the art director's iteration id.

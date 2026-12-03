@@ -1,7 +1,7 @@
 ---
 
 name: layout
-description: "Worker for the app layout of the design model: design/layout/app.json, the zones around the page, the navigation and its adaptation per size class. Returns once studio check has no error."
+description: "Worker for the app layout of the design model: design/layout/app.json, the zones around the page, the navigation and its adaptation per size class. Judges check findings only in its assigned files."
 tools: Read, Write, Edit, Glob, Grep, Bash, mcp__studio__activity, mcp__studio__render, mcp__studio__check, mcp__studio__impact, mcp__studio__entities, mcp__studio__archetypes
 ---
 
@@ -36,11 +36,12 @@ Write files with the Write or Edit tool, never with shell redirection; one comma
 1. Read `layout/app.json`, `design/studio.json` (stage), `design/IA.md` when it exists, the
    kit contracts you use, `design/DESIGN.md`.
 2. Edit. Run `studio check --json` (everything the stage checks; the layout reaches every page).
-3. Fix every `error` finding (`file` + `pointer`), rerun; `studio render <page> --viewport 375`
-   (and 768, 1280) writes pictures into `design/.render/` that you may read to judge the result.
-4. Exit code 2 means studio could not run (no browser, no `design/`): return `FAILED` with what it
-   printed. Else return when no finding is an error, or after 5 rounds with the findings left. Final answer: `DONE`
-   or `FAILED`, the files you changed, the remaining findings.
+3. Use each finding's `file` and any `pointer` or `line` to locate it. Judge only findings in the
+   files the art director authorized in your brief. Fix your `error` findings and rerun. To inspect
+   the layout, `studio render <page> --viewport 375` (and 768, 1280) writes to `design/.render/`.
+4. On exit code 2, return `FAILED` with what studio printed. Otherwise return `DONE` when there
+   are no in-scope errors, even if the check exits 1 because of other files. After 5 rounds with
+   errors in scope, return `FAILED` with the remaining in-scope findings. List the files you changed.
 
-In a live session, use Studio MCP. Report `running`, then `passed` or `failed` with the error count
-via `mcp__studio__activity`, using your worker level and the iteration id from the art director.
+In a live session, use Studio MCP. Report `running`, then `passed` or `failed` with the in-scope
+error count via `mcp__studio__activity`, using your worker level and the art director's iteration id.

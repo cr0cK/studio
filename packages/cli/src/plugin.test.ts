@@ -11,7 +11,7 @@ import { errorSchema } from './sdp-schemas.js';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
-const WORKERS = ['tokens', 'entities', 'kit', 'layout', 'page'];
+const WORKERS = ['tokens', 'entities', 'kit', 'layout', 'page'] as const;
 const WORKER_TOOLS = ['activity', 'render', 'check', 'impact', 'entities', 'archetypes'];
 
 const referenceExample = z.object({
@@ -103,6 +103,53 @@ describe('the studio plugin (FND §8)', () => {
   test('the art director skill names every worker and the critic', () => {
     expect(frontMatter(skill).name).toBe('direct');
     for (const n of [...WORKERS, 'visual-critic']) expect(skill).toContain(`studio:${n}`);
+  });
+
+  test.each(WORKERS)('%s: only findings in assigned files affect DONE', (name) => {
+    const checks = {
+      tokens: ['`studio check --json`', '`studio impact <token path>`'],
+      entities: ['`studio check --json`', '`studio impact <entity>`'],
+      kit: ['`studio check <pages from studio impact <Name>> --json`'],
+      layout: ['`studio check --json`'],
+      page: ['`studio check <page id> --json`'],
+    };
+    const prompt = agent(name);
+    const loop = (prompt.split(/^## Loop$/m)[1] ?? '').replace(/\s+/g, ' ');
+    for (const command of checks[name]) expect(loop).toContain(command);
+    expect(frontMatter(prompt).description).toContain('its assigned files');
+    expect(loop).toContain("Use each finding's `file` and any `pointer` or `line` to locate it.");
+    expect(loop).toContain(
+      'Judge only findings in the files the art director authorized in your brief.',
+    );
+    expect(loop).toContain('On exit code 2, return `FAILED`');
+    expect(loop).toContain(
+      'return `DONE` when there are no in-scope errors, even if the check exits 1 because of other files',
+    );
+    expect(loop).toContain(
+      'After 5 rounds with errors in scope, return `FAILED` with the remaining in-scope findings',
+    );
+    expect(loop).toContain('the in-scope error count');
+  });
+
+  test('the art director checks once after the whole batch returns and routes findings by file', () => {
+    const dispatch = (skill.split(/^## Dispatching workers$/m)[1]?.split(/^## /m)[0] ?? '').replace(
+      /\s+/g,
+      ' ',
+    );
+    expect(dispatch).toContain(
+      'After every worker in the batch has returned, run one shared `studio check --json`.',
+    );
+    expect(dispatch.match(/`studio check --json`/g)).toHaveLength(1);
+    expect(dispatch).toContain('including checks skipped while a file was incomplete');
+    expect(dispatch).toContain('Send each finding to the worker allowed to edit its `file`.');
+    expect(dispatch).toContain("finding's `component` or `studio impact <target>`");
+    expect(dispatch).toContain(
+      'Dispatch the worker who owns the file that needs the fix. In its brief, name the change needed in its own file and include the cross-file finding as context. Verify the fix in the next shared check.',
+    );
+    expect(dispatch).toContain(
+      'Treat retries as a new batch and run the shared check after they all return.',
+    );
+    expect(dispatch).toContain('If the shared check exits 2, stop and report what it printed.');
   });
 
   test('the visual critic receives screenshot paths it can read from outside the product', () => {
