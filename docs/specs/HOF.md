@@ -1,6 +1,6 @@
 ---
 code: HOF
-status: active
+status: done
 version: v0.3
 created: 2026-12-02
 tracking: "#6"
