@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Finding, Model, PageEntry } from '@studio/core';
 import { describeThrown, sizeClassOf } from '@studio/renderer-web';
@@ -185,11 +185,21 @@ async function repairActionLinks(
   if (repaired !== undefined) writeFileSync(path, repaired);
 }
 
-/** Draws the pictures into `outDir`: each as `<name>.html` and a full-height `<name>.png`. */
-export async function renderPictures(options: PictureOptions): Promise<PictureResult> {
+function removePicturePair(outDir: string, name: string): void {
+  for (const extension of ['html', 'png']) {
+    try {
+      rmSync(join(outDir, `${name}.${extension}`), { force: true });
+    } catch {
+      // The output may be unwritable. Preserve the original render finding.
+    }
+  }
+}
+
+async function drawPictures(
+  options: PictureOptions,
+): Promise<PictureResult & { failed: Set<string> }> {
   const { model, outDir } = options;
   const pictures = planPictures(options);
-  mkdirSync(outDir, { recursive: true });
   const names = new Set(pictures.map((p) => p.name));
   const stateIds = [...new Set(pictures.map((p) => p.name.split('.')[0] as string))];
   /** The file an action to `stateId` leads to: the same viewport and theme, else the 375 one. */
@@ -212,15 +222,10 @@ export async function renderPictures(options: PictureOptions): Promise<PictureRe
   const session = await openBrowser({ deviceScaleFactor: 2 });
   let done: Picture[] = [];
   const findings = new Map<string, Finding>();
-  const failPicture = (picture: Picture, error: unknown, extensions: string[]) => {
-    // Remove any half-written pair, preserving the original failure as the finding.
-    for (const extension of extensions) {
-      try {
-        rmSync(join(outDir, `${picture.name}.${extension}`), { force: true });
-      } catch {
-        // The output may be unwritable. The pair is still excluded from this run.
-      }
-    }
+  const failedPictures = new Set<string>();
+  const failPicture = (picture: Picture, error: unknown) => {
+    removePicturePair(outDir, picture.name);
+    failedPictures.add(picture.name);
     findings.set(JSON.stringify([picture.name, 'draw']), {
       check: 'render',
       severity: 'error',
@@ -277,7 +282,7 @@ export async function renderPictures(options: PictureOptions): Promise<PictureRe
           writeFileSync(join(outDir, `${picture.name}.html`), rendered.html);
           done.push(picture);
         } catch (error) {
-          failPicture(picture, error, ['png']);
+          failPicture(picture, error);
         }
       }
     };
@@ -310,7 +315,7 @@ export async function renderPictures(options: PictureOptions): Promise<PictureRe
           );
           survivors.push(picture);
         } catch (error) {
-          failPicture(picture, error, ['html', 'png']);
+          failPicture(picture, error);
         }
       }
       done = survivors;
@@ -320,10 +325,42 @@ export async function renderPictures(options: PictureOptions): Promise<PictureRe
     worker.close();
     await session.close();
   }
-  const written = done.flatMap(({ name }) => [`${name}.html`, `${name}.png`]);
+  const written = done.flatMap(({ name }) => [`${name}.png`, `${name}.html`]);
   if (options.contactSheet) {
     writeFileSync(join(outDir, 'index.html'), contactSheet(model, done));
     written.push('index.html');
   }
-  return { written: written.sort(), findings: [...findings.values()] };
+  return { written, findings: [...findings.values()], failed: failedPictures };
+}
+
+function removeStaleStaging(outDir: string): void {
+  for (const entry of readdirSync(outDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const pid = Number(/^\.render-staging-([1-9]\d*)$/.exec(entry.name)?.[1]);
+    if (!pid || pid > 0x7fff_ffff) continue;
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') {
+        rmSync(join(outDir, entry.name), { recursive: true, force: true });
+      }
+    }
+  }
+}
+
+/** Publishes the pictures after all drawing and link repair finish. */
+export async function renderPictures(options: PictureOptions): Promise<PictureResult> {
+  const { outDir } = options;
+  mkdirSync(outDir, { recursive: true });
+  removeStaleStaging(outDir);
+  const stage = join(outDir, `.render-staging-${process.pid}`);
+  mkdirSync(stage);
+  try {
+    const { written, findings, failed } = await drawPictures({ ...options, outDir: stage });
+    for (const name of failed) removePicturePair(outDir, name);
+    for (const name of written) renameSync(join(stage, name), join(outDir, name));
+    return { written: written.sort(), findings };
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
 }

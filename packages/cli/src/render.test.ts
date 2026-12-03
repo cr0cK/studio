@@ -11,7 +11,7 @@ import fs, {
 } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BrowserUnavailable, type RenderChecksOptions } from '@studio/critic';
 import { readDesignFiles } from '@studio/server';
@@ -321,6 +321,140 @@ describe('studio render (Chromium)', () => {
     return { code, out, err };
   };
 
+  async function withRenderWrites<T>(
+    beforeWrite: (path: string) => void,
+    render: () => Promise<T>,
+  ) {
+    const realWrite = fs.writeFileSync;
+    const write = vi.spyOn(fs, 'writeFileSync').mockImplementation((path, data, options) => {
+      beforeWrite(String(path));
+      realWrite(path, data, options);
+    });
+    syncBuiltinESMExports();
+    try {
+      return await render();
+    } finally {
+      write.mockRestore();
+      syncBuiltinESMExports();
+    }
+  }
+
+  const renderSignIn = (dir: string) => real(dir, 'render', 'sign-in#SIGN-IN', '--viewport', '768');
+
+  test(
+    'a run that throws after drawing leaves the previous pictures byte-identical',
+    async () => {
+      const dir = project();
+      const out = join(dir, 'design/.render');
+      const previous = {
+        'SIGN-IN.dark.768.html': '<p>Previous render</p>',
+        'SIGN-IN.dark.768.png': Buffer.from([137, 80, 78, 71]),
+        'index.html': '<p>Previous contact sheet</p>',
+      };
+      mkdirSync(out);
+      for (const [file, contents] of Object.entries(previous))
+        writeFileSync(join(out, file), contents);
+
+      let drawn = false;
+      const render = withRenderWrites(
+        (path) => {
+          if (basename(path) !== 'index.html') return;
+          drawn = readFileSync(join(dirname(path), 'SIGN-IN.dark.768.html'), 'utf8').includes(
+            '<title>SIGN-IN</title>',
+          );
+          throw new Error('test contact sheet write failed');
+        },
+        () => real(dir, 'render', '--all'),
+      );
+      await expect(render).rejects.toThrow('test contact sheet write failed');
+      expect(drawn).toBe(true);
+      for (const [file, contents] of Object.entries(previous))
+        expect.soft(readFileSync(join(out, file)).equals(Buffer.from(contents)), file).toBe(true);
+      expect(readdirSync(out).sort()).toEqual(Object.keys(previous).sort());
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'removes staging from a dead PID and leaves a live PID alone',
+    async () => {
+      const dir = project();
+      const out = join(dir, 'design/.render');
+      const dead = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' });
+      expect(await exited(dead)).toBe(0);
+      const stale = join(out, `.render-staging-${dead.pid}`);
+      const live = join(out, `.render-staging-${process.ppid}`);
+      mkdirSync(stale, { recursive: true });
+      writeFileSync(join(stale, 'SIGN-IN.dark.768.png'), 'interrupted render');
+      mkdirSync(live);
+
+      expect((await renderSignIn(dir)).code).toBe(0);
+      expect(existsSync(stale)).toBe(false);
+      expect(existsSync(live)).toBe(true);
+      expect(existsSync(join(out, `.render-staging-${process.pid}`))).toBe(false);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'publishes pictures in a shared output without altering unrelated files or folders',
+    async () => {
+      const dir = project();
+      const out = join(dir, 'design/.render');
+      mkdirSync(join(out, 'agent-review'), { recursive: true });
+      const notes = join(out, 'notes.txt');
+      const agent = join(out, 'agent-review', 'index.html');
+      const png = join(out, 'SIGN-IN.dark.768.png');
+      writeFileSync(notes, 'notes');
+      writeFileSync(agent, 'agent render');
+      writeFileSync(png, 'previous PNG');
+
+      let previousPngDuringDraw = false;
+      const result = await withRenderWrites(
+        (path) => {
+          if (basename(path) === 'SIGN-IN.dark.768.html')
+            previousPngDuringDraw = readFileSync(png, 'utf8') === 'previous PNG';
+        },
+        () => renderSignIn(dir),
+      );
+      expect(result.code).toBe(0);
+      expect(readFileSync(notes, 'utf8')).toBe('notes');
+      expect(readFileSync(agent, 'utf8')).toBe('agent render');
+      expect(readFileSync(png).subarray(1, 4).toString()).toBe('PNG');
+      expect(previousPngDuringDraw).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'a partial picture failure reports the finding and publishes the successful pair',
+    async () => {
+      const dir = project();
+      const out = join(dir, 'design/.render');
+      const failed = 'SIGN-IN.dark.768';
+      mkdirSync(out);
+      writeFileSync(join(out, `${failed}.html`), 'previous HTML');
+      writeFileSync(join(out, `${failed}.png`), 'previous PNG');
+
+      let previousPngDuringDraw = false;
+      const result = await withRenderWrites(
+        (path) => {
+          if (basename(path) !== `${failed}.html`) return;
+          previousPngDuringDraw =
+            readFileSync(join(out, `${failed}.png`), 'utf8') === 'previous PNG';
+          throw new Error('test picture write failed');
+        },
+        () => renderSignIn(dir),
+      );
+      expect(result.code).toBe(1);
+      expect(result.out).toContain('test picture write failed');
+      expect(result.out).toContain('wrote 2 files');
+      expect(previousPngDuringDraw).toBe(true);
+      expect(readdirSync(out).sort()).toEqual(['SIGN-IN.light.768.html', 'SIGN-IN.light.768.png']);
+    },
+    TIMEOUT,
+  );
+
   test(
     'writes <STATE>.<theme>.<viewport>.html and .png, to design/.render by default',
     async () => {
@@ -411,13 +545,18 @@ describe('studio render (Chromium)', () => {
       const dir = project();
       const out = join(dir, 'design/.render');
       const blocked = ['SIGN-IN.light.375', 'SIGN-IN.light.1280', 'SIGN-IN.dark.768'];
-      for (const name of blocked) mkdirSync(join(out, `${name}.png`), { recursive: true });
-
-      const result = await real(dir, 'render', '--all');
+      const result = await withRenderWrites(
+        (path) => {
+          const name = basename(path, '.html');
+          if (blocked.includes(name)) throw new Error(`test failed to write ${name}.html`);
+        },
+        () => real(dir, 'render', '--all'),
+      );
       expect(result.code).toBe(1);
       for (const name of blocked) {
-        expect(result.out).toContain(`open '${join(out, `${name}.png`)}'`);
+        expect(result.out).toContain(`test failed to write ${name}.html`);
         expect(existsSync(join(out, `${name}.html`))).toBe(false);
+        expect(existsSync(join(out, `${name}.png`))).toBe(false);
       }
 
       const settings = (theme: string, viewport: string) =>
@@ -458,25 +597,20 @@ describe('studio render (Chromium)', () => {
         readFileSync(note, 'utf8').replace('"to": "NOTES-LIST"', '"to": "SETTINGS"'),
       );
       const out = join(dir, 'design/.render');
-      mkdirSync(join(out, 'SIGN-IN.light.375.png'), { recursive: true });
-
       const settings = join(out, 'SETTINGS.light.375.html');
-      const realWrite = fs.writeFileSync;
       let writes = 0;
-      const write = vi.spyOn(fs, 'writeFileSync').mockImplementation((path, data, options) => {
-        if (path === settings && ++writes === 2) throw new Error('test link rewrite failed');
-        realWrite(path, data, options);
-      });
-      syncBuiltinESMExports();
-      try {
-        const result = await real(dir, 'render', '--all');
-        expect(result.code).toBe(1);
-        expect(result.out).toContain('test link rewrite failed');
-        expect(result.out).toContain('SIGN-IN.light.375.png');
-      } finally {
-        write.mockRestore();
-        syncBuiltinESMExports();
-      }
+      const result = await withRenderWrites(
+        (path) => {
+          const name = basename(path);
+          if (name === 'SIGN-IN.light.375.html') throw new Error('test sign-in write failed');
+          if (name === basename(settings) && ++writes === 2)
+            throw new Error('test link rewrite failed');
+        },
+        () => real(dir, 'render', '--all'),
+      );
+      expect(result.code).toBe(1);
+      expect(result.out).toContain('test link rewrite failed');
+      expect(result.out).toContain('test sign-in write failed');
 
       expect(existsSync(settings)).toBe(false);
       expect(existsSync(join(out, 'SETTINGS.light.375.png'))).toBe(false);
