@@ -258,7 +258,7 @@ async function exportFrom(input: {
     studioVersion: STUDIO_VERSION,
     head: input.head,
     dirty: input.dirty,
-    measures: shellMeasures(checked.model),
+    measures: (archetypes) => shellMeasures(checked.model, archetypes),
   });
   if (!built.bundle) {
     return refuseFindings(io, 'the bundle cannot be built; nothing was exported', built.findings);
