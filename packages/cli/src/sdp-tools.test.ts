@@ -59,7 +59,10 @@ test('open sends increasing progress, serializes export, and captures subcommand
       exported = true;
     });
     try {
-      await expect.poll(() => progress.length).toBeGreaterThanOrEqual(2);
+      // Progress starts with the call, before open reaches the preflight: wait for both.
+      await expect.poll(() => pluginList.mock.calls.length).toBe(1);
+      const held = progress.length;
+      await expect.poll(() => progress.length).toBeGreaterThanOrEqual(held + 2);
       expect(pluginList).toHaveBeenCalledOnce();
       expect(exported).toBe(false);
       expect(progress).toEqual(
