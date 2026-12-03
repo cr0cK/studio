@@ -17,7 +17,8 @@ export interface BundleInput {
   studioVersion: string;
   head: string | null;
   dirty: boolean;
-  measures: readonly MeasureRow[];
+  /** Renderer measures, optionally generated from the archetypes selected for this bundle. */
+  measures: readonly MeasureRow[] | ((archetypes: readonly string[]) => readonly MeasureRow[]);
 }
 
 export interface Bundle {
@@ -303,7 +304,8 @@ export function buildBundle(input: BundleInput): { bundle?: Bundle; findings: Fi
     model,
     feature,
     closure,
-    measures: input.measures,
+    measures:
+      typeof input.measures === 'function' ? input.measures(closure.archetypes) : input.measures,
     fonts: plan.uses,
     references,
   });

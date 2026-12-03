@@ -207,8 +207,9 @@ function sizeText(model: Model, path: string, fallback: number): string {
 /**
  * The measures `shellCss` gives primitives and archetypes, from the same constants, for
  * `HANDOFF.md` (HOF §3): paddings, gaps, heading type roles, the "More" disclosure, pane widths.
+ * When given a feature's archetypes, only describe panes if they apply to that feature.
  */
-export function shellMeasures(model: Model): Measure[] {
+export function shellMeasures(model: Model, archetypes?: readonly string[]): Measure[] {
   const same = (name: string, value: string): Measure => ({
     name,
     compact: value,
@@ -232,19 +233,22 @@ export function shellMeasures(model: Model): Measure[] {
     ),
   ];
   // As `composeState` reads them: an archetype with a `list` slot and a `detail` slot.
-  const withDetail = Object.values(model.archetypes).filter(
-    (a) => 'list' in a.archetype.slots && 'detail' in a.archetype.slots,
-  );
-  const panes = (c: SizeClass) =>
-    withDetail.some((a) => a.archetype.adapt[c]?.panes === 2)
-      ? `two panes, list 1fr and detail 2fr, gap ${gap}`
-      : 'one pane';
-  rows.push({
-    name: 'Panes of an archetype with a `list` and a `detail` slot',
-    compact: panes('compact'),
-    medium: panes('medium'),
-    expanded: panes('expanded'),
-  });
+  const withDetail = Object.entries(model.archetypes)
+    .filter(([name]) => archetypes === undefined || archetypes.includes(name))
+    .map(([, { archetype }]) => archetype)
+    .filter(({ slots }) => 'list' in slots && 'detail' in slots);
+  if (archetypes === undefined || withDetail.length > 0) {
+    const panes = (c: SizeClass) =>
+      withDetail.some((a) => a.adapt[c]?.panes === 2)
+        ? `two panes, list 1fr and detail 2fr, gap ${gap}`
+        : 'one pane';
+    rows.push({
+      name: 'Panes of an archetype with a `list` and a `detail` slot',
+      compact: panes('compact'),
+      medium: panes('medium'),
+      expanded: panes('expanded'),
+    });
+  }
   rows.push(
     same('Overlay: padding around its body', gap),
     same('Modal width', `at most ${sizeText(model, 'size.column.lg', 480)}, centered`),
