@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { demoFiles, edit, errorIds, renderChecks, replaceIn } from './test-support.js';
+import { jobsOf, runRenderChecks } from './checks.js';
+import { demoFiles, edit, errorIds, load, renderChecks, replaceIn } from './test-support.js';
 
 const TIMEOUT = 60_000;
 
@@ -14,6 +15,63 @@ test(
     expect(seconds).toBeLessThan(180);
   },
   TIMEOUT * 4,
+);
+
+test(
+  'reports the timed-out render and every check skipped for the state',
+  async () => {
+    const files = edit((f) => {
+      replaceIn(
+        f,
+        'design/kit/web/Chip.tsx',
+        'export default function Chip({ state, props }: KitProps) {',
+        'export default function Chip({ state, props }: KitProps) {\n  for (;;);',
+      );
+      replaceIn(f, 'design/kit/web/Switch.css', '.switch {', '.switch {\n  min-width: 2000px;');
+    });
+    const model = load(files);
+    const notes = model.pages.find((page) => page.id === 'notes-list');
+    const settings = model.pages.find((page) => page.id === 'settings');
+    if (!notes || !settings) throw new Error('the demo is missing pages for the render checks');
+    const page = { ...notes, page: { ...notes.page, states: notes.page.states.slice(0, 1) } };
+    const findings = await runRenderChecks({
+      model,
+      files,
+      pages: [page, settings],
+      layout: false,
+      withLayout: true,
+      renderTimeoutMs: 3000,
+    });
+    expect(findings).toContainEqual(
+      expect.objectContaining({ check: 'overflow', state: 'SETTINGS' }),
+    );
+    const reports = findings.filter((f) => f.check === 'render' && f.state === 'NOTES-LIST');
+    // The four lanes submit one request each before the first timeout.
+    expect
+      .soft(reports.filter((f) => f.severity === 'error').map((f) => f.width))
+      .toEqual([360, 599, 600, 839]);
+    expect.soft(reports.find((f) => f.width === 360 && !f.fixture)).toMatchObject({
+      severity: 'error',
+      message: expect.stringMatching(
+        /render failed \(light viewport 360\).*a render exceeded 3000 ms.*heading-order, axe/,
+      ),
+    });
+    expect.soft(reports.find((f) => f.theme === 'dark')).toMatchObject({
+      severity: 'warning',
+      message: expect.stringMatching(
+        /render skipped \(dark viewport 1280\).*Skipped checks were axe\.$/,
+      ),
+    });
+    const jobKey = ({
+      width,
+      viewport,
+      theme,
+      fixture,
+    }: Pick<(typeof reports)[number], 'width' | 'viewport' | 'theme' | 'fixture'>) =>
+      [width, viewport, theme, fixture].join('/');
+    expect(reports.map(jobKey).sort()).toEqual(jobsOf(model, page, 0, false).map(jobKey).sort());
+  },
+  TIMEOUT,
 );
 
 describe('one variant per render check raises exactly that finding', () => {
