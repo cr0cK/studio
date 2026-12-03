@@ -1,9 +1,12 @@
 import {
+  closeSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   readFileSync,
   renameSync,
   rmdirSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -22,6 +25,11 @@ import {
   sse,
   start,
 } from './test-support.js';
+
+vi.mock(import('node:fs'), async (importOriginal) => {
+  const fs = await importOriginal();
+  return { ...fs, closeSync: vi.fn(fs.closeSync) };
+});
 
 afterEach(cleanup);
 
@@ -515,6 +523,147 @@ describe('the bridge (LIV §4)', () => {
       answer: 'A',
     });
     expect(unknown.status).toBe(404);
+  });
+
+  test('retrying after a chat-log failure records one answer event', async () => {
+    const root = repo();
+    const studio = await start(root);
+    const { port } = studio;
+    expect((await postJson(port, '/agent/ask', agent(studio), { question: 'Which?' })).status).toBe(
+      200,
+    );
+    const dir = join(root, 'design', '.studio');
+    const chat = join(dir, 'chat.jsonl');
+    const backup = join(dir, 'chat-backup.jsonl');
+    const answer = () => postJson(port, '/api/answer', owner(studio), { ask: 1, answer: 'B' });
+    renameSync(chat, backup);
+    mkdirSync(chat);
+    try {
+      expect((await answer()).status).toBe(500);
+      expect((await state(port, owner(studio))).chat[0]?.answer).toBeUndefined();
+    } finally {
+      rmdirSync(chat);
+      renameSync(backup, chat);
+    }
+
+    const retried = await answer();
+    expect(retried.status).toBe(200);
+    expect(JSON.parse(retried.body)).toEqual({ accepted: true });
+    expect((await state(port, owner(studio))).chat[0]?.answer?.text).toBe('B');
+    const events = readFileSync(join(dir, 'events.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    expect(events.filter((event) => event.kind === 'answer')).toMatchObject([
+      { payload: { ask: 1, question: 'Which?', answer: 'B' } },
+    ]);
+  });
+
+  test('a journal failure rolls back the chat answer and leaves the question open', async () => {
+    const root = repo();
+    const studio = await start(root);
+    const { port } = studio;
+    expect((await postJson(port, '/agent/ask', agent(studio), { question: 'Which?' })).status).toBe(
+      200,
+    );
+    const dir = join(root, 'design', '.studio');
+    const chat = join(dir, 'chat.jsonl');
+    const originalChat = readFileSync(chat, 'utf8');
+    const journal = join(dir, 'events.jsonl');
+    const answer = (text: string) =>
+      postJson(port, '/api/answer', owner(studio), { ask: 1, answer: text });
+    mkdirSync(journal);
+    try {
+      expect((await answer('A')).status).toBe(500);
+      expect(readFileSync(chat, 'utf8')).toBe(originalChat);
+      expect((await state(port, owner(studio))).chat[0]?.answer).toBeUndefined();
+    } finally {
+      rmdirSync(journal);
+    }
+
+    expect(JSON.parse((await answer('B')).body)).toEqual({ accepted: true });
+    await studio.close();
+    const restarted = await start(root);
+    expect((await state(restarted.port, owner(restarted))).chat[0]?.answer?.text).toBe('B');
+    expect(restarted.bridge.store.events).toMatchObject([
+      { kind: 'answer', payload: { ask: 1, question: 'Which?', answer: 'B' } },
+    ]);
+  });
+
+  test.each(['chat.jsonl', 'events.jsonl'])(
+    'a close error on %s after a complete append keeps the answer accepted',
+    async (file) => {
+      const root = repo();
+      const studio = await start(root);
+      const { port } = studio;
+      expect(
+        (await postJson(port, '/agent/ask', agent(studio), { question: 'Which?' })).status,
+      ).toBe(200);
+      const logPath = join(root, 'design', '.studio', file);
+      if (!existsSync(logPath)) writeFileSync(logPath, '');
+      const log = statSync(logPath);
+      const close = vi.mocked(closeSync);
+      const { closeSync: originalClose } =
+        await vi.importActual<typeof import('node:fs')>('node:fs');
+      const closeError = vi.fn(() => {
+        throw new Error('injected log close failure');
+      });
+      close.mockImplementation((fd) => {
+        const { dev, ino } = fstatSync(fd);
+        originalClose(fd);
+        if (dev === log.dev && ino === log.ino) closeError();
+      });
+      const answer = () => postJson(port, '/api/answer', owner(studio), { ask: 1, answer: 'B' });
+      const first = await answer().finally(() => close.mockReset());
+
+      expect(closeError).toHaveBeenCalledOnce();
+      expect(first.status).toBe(200);
+      expect(JSON.parse(first.body)).toEqual({ accepted: true });
+      expect(JSON.parse((await answer()).body)).toEqual({ accepted: false });
+      expect(studio.bridge.store.events).toHaveLength(1);
+      const journal = join(root, 'design', '.studio', 'events.jsonl');
+      expect(readFileSync(journal, 'utf8')).toBe(
+        `${JSON.stringify(studio.bridge.store.events[0])}\n`,
+      );
+    },
+  );
+
+  test('on restart only journaled answers count', async () => {
+    const root = repo();
+    const studio = await start(root);
+    const ask = (question: string) =>
+      postJson(studio.port, '/agent/ask', agent(studio), { question });
+    expect(JSON.parse((await ask('Chat write only?')).body)).toEqual({ id: 1 });
+    expect(JSON.parse((await ask('Journal write only?')).body)).toEqual({ id: 2 });
+    expect(JSON.parse((await ask('Legacy duplicate?')).body)).toEqual({ id: 3 });
+    await studio.close();
+    const dir = join(root, 'design', '.studio');
+    const at = new Date().toISOString();
+    const append = (file: string, record: object) =>
+      writeFileSync(join(dir, file), `${JSON.stringify(record)}\n`, { flag: 'a' });
+    append('chat.jsonl', { type: 'answer', n: 1, text: 'A', at });
+    const record = (id: number, ask: number, question: string, answer: string) =>
+      append('events.jsonl', { id, kind: 'answer', at, payload: { ask, question, answer } });
+    record(1, 2, 'Journal write only?', 'B');
+    record(2, 3, 'Legacy duplicate?', 'C');
+    record(3, 3, 'Legacy duplicate?', 'D');
+    append('chat.jsonl', { type: 'answer', n: 3, text: 'D', at });
+
+    const restarted = await start(root);
+    const chat = (await state(restarted.port, owner(restarted))).chat;
+    expect(chat[0]?.answer).toBeUndefined();
+    expect(chat[1]?.answer).toEqual({ text: 'B', at });
+    expect(chat[2]?.answer).toEqual({ text: 'D', at });
+    const retry = (id: number) =>
+      postJson(restarted.port, '/api/answer', owner(restarted), { ask: id, answer: 'C' });
+    expect(JSON.parse((await retry(1)).body)).toEqual({ accepted: true });
+    expect(JSON.parse((await retry(2)).body)).toEqual({ accepted: false });
+    expect(restarted.bridge.store.events.map((event) => event.payload.answer)).toEqual([
+      'B',
+      'C',
+      'D',
+      'C',
+    ]);
   });
 
   test('hello: the mode, the events not acknowledged, no open iteration', async () => {

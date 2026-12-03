@@ -65,8 +65,12 @@ export function openLog(file: string, flags: number): number {
   }
 }
 
-export function appendLine(file: string, text: string): void {
+export function appendLine(file: string, text: string): void;
+/** Roll back this append if the synchronous commit to the other log fails. */
+export function appendLine<T>(file: string, text: string, commit: () => T): T;
+export function appendLine<T>(file: string, text: string, commit?: () => T): T | undefined {
   const fd = openLog(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT);
+  let result: T | undefined;
   try {
     const start = fstatSync(fd).size;
     const bytes = Buffer.from(text);
@@ -77,14 +81,23 @@ export function appendLine(file: string, text: string): void {
         if (count === 0) throw new Error(`could not append to ${file}`);
         written += count;
       }
+      result = commit?.();
     } catch (error) {
       // Studio holds the checkout lock and is the log's only writer.
       if (written > 0) ftruncateSync(fd, start);
       throw error;
     }
-  } finally {
+  } catch (error) {
     closeSync(fd);
+    throw error;
   }
+  try {
+    closeSync(fd);
+  } catch (error) {
+    // Both answer appends commit on a complete write, so a later close cannot reopen the question.
+    if (!commit) throw error;
+  }
+  return result;
 }
 
 export function readLines<T>(file: string, options?: { repairTail: boolean }): T[] {
@@ -141,28 +154,28 @@ export class Store {
       return event;
     });
     this.acked = new Set(readLines<{ id: number }>(this.acksFile).map((a) => a.id));
+    const asks = new Map<number, ChatItem>();
+    const chatAnswers = new Map<number, NonNullable<ChatItem['answer']>>();
     for (const record of readLines<Record_>(this.chatFile)) {
       if (record.type === 'item') {
         this.chat.push(record.item);
         this.lastChatId = record.item.n;
+        if (record.item.kind === 'ask') asks.set(record.item.n, record.item);
       } else {
-        const ask = this.chat.find((c) => c.n === record.n);
-        if (ask && !ask.answer) ask.answer = { text: record.text, at: record.at };
+        chatAnswers.set(record.n, { text: record.text, at: record.at });
       }
     }
-    const scopedAsks = new Map(
-      this.chat
-        .filter((item) => item.kind === 'ask' && item.annotation !== undefined)
-        .map((item) => [item.n, item]),
-    );
+    // A restart between the two appends must leave an unjournaled answer open.
     for (const event of this.events) {
       if (event.kind !== 'answer') continue;
       const { ask: id, annotation, answer } = event.payload;
-      if (typeof id !== 'number' || typeof annotation !== 'number' || typeof answer !== 'string') {
-        continue;
-      }
-      const ask = scopedAsks.get(id);
-      if (ask && ask.annotation === annotation) ask.answer ??= { text: answer, at: event.at };
+      if (typeof id !== 'number' || typeof answer !== 'string') continue;
+      const ask = asks.get(id);
+      if (!ask || ask.annotation !== annotation) continue;
+      const recorded = chatAnswers.get(id);
+      // Old journals can already contain duplicates. Prefer the answer the chat actually recorded.
+      if (recorded?.text === answer) ask.answer = recorded;
+      else ask.answer ??= { text: answer, at: event.at };
     }
   }
 
@@ -184,10 +197,15 @@ export class Store {
       payload,
     };
     const record = referenceNumber === undefined ? event : { ...event, referenceNumber };
-    appendLine(this.eventsFile, `${JSON.stringify(record)}\n`);
-    this.events.push(event);
-    if (referenceNumber !== undefined) this.publishedReferences.add(referenceNumber);
-    return event;
+    const line = `${JSON.stringify(record)}\n`;
+    const publish = () => {
+      this.events.push(event);
+      if (referenceNumber !== undefined) this.publishedReferences.add(referenceNumber);
+      return event;
+    };
+    if (kind === 'answer') return appendLine(this.eventsFile, line, publish);
+    appendLine(this.eventsFile, line);
+    return publish();
   }
 
   hasReferenceEvent(n: number): boolean {
@@ -242,13 +260,31 @@ export class Store {
     return full;
   }
 
-  /** Records the answer of a question; false when it is unknown or already answered. */
-  answer(n: number, text: string): boolean {
-    const ask = this.chat.find((c) => c.n === n && c.kind === 'ask');
-    if (!ask || ask.answer) return false;
+  /** Records an answer to a question the bridge has already checked is open. */
+  answer(ask: ChatItem, text: string, iteration?: number): StudioEvent {
+    const annotation = ask.annotation;
+    const recordEvent = () =>
+      this.addEvent(
+        'answer',
+        {
+          ask: ask.n,
+          question: ask.text,
+          answer: text,
+          ...(annotation === undefined ? {} : { annotation }),
+        },
+        iteration,
+      );
     const at = new Date().toISOString();
-    appendLine(this.chatFile, `${JSON.stringify({ type: 'answer', n, text, at })}\n`);
-    ask.answer = { text, at };
-    return true;
+    // Pinned answers are restored from the event journal alone.
+    const event =
+      annotation === undefined
+        ? appendLine(
+            this.chatFile,
+            `${JSON.stringify({ type: 'answer', n: ask.n, text, at })}\n`,
+            recordEvent,
+          )
+        : recordEvent();
+    ask.answer = { text, at: annotation === undefined ? at : event.at };
+    return event;
   }
 }
