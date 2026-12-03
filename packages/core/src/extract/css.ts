@@ -3,14 +3,15 @@ import type { ItemCollector, ItemDraft } from './inventory.js';
 
 export class CssSyntaxError extends Error {}
 
+export const CSS_NON_SPACING_LENGTH_DECLARATION =
+  /^(?:(?:min-|max-)?(?:width|height)|top|right|bottom|left|inset(?:-[a-z]+)*|(?:border|outline)(?:-[a-z]+)*-width): /;
+
 const SKIPPED_AT_RULES = /^@(?:font-face|keyframes|-webkit-keyframes|property|page|counter-style)/i;
 const SPACING_PROPS = /^(?:padding|margin)(?:-[a-z-]+)?$|^(?:gap|row-gap|column-gap)$/;
 const RADIUS_PROPS = /^border(?:-[a-z]+){0,2}-radius$/;
 const COLOR_KEYWORD_PROPS =
   /color|background|border|outline|shadow|fill|stroke|caret|accent|column-rule/;
 const FONT_NAME = /font|family/i;
-const SIZE_PROPS =
-  /^(?:min-|max-)?(?:width|height)$|^(?:top|right|bottom|left|inset(?:-[a-z]+)*)$|^(?:border|outline)(?:-[a-z]+)*-width$/;
 const UNITS = 'px|rem|em|%|vw|vh|vmin|vmax|pt|ch|ex|cm|mm|in';
 /** The color keywords besides white, black and transparent; their value is not read (null). */
 const NAMED_COLORS =
@@ -308,17 +309,21 @@ export function scanCss(path: string, src: string, out: ItemCollector): void {
       for (const [raw, hex] of colorsIn(value, COLOR_KEYWORD_PROPS.test(d.prop))) {
         add({ kind: 'color', raw, value: hex }, d.line);
       }
+      const declarationPrefix = `${d.prop}: `;
+      const isNonSpacingLength = CSS_NON_SPACING_LENGTH_DECLARATION.test(declarationPrefix);
       const kind =
-        SPACING_PROPS.test(d.prop) || SIZE_PROPS.test(d.prop)
+        isNonSpacingLength || SPACING_PROPS.test(d.prop)
           ? 'length'
           : RADIUS_PROPS.test(d.prop)
             ? 'radius'
             : undefined;
       if (kind) {
-        if (hasFunction) add({ kind, raw: d.value, value: null }, d.line);
+        // Keep the property so the debt report can distinguish lengths with the same value.
+        const rawPrefix = isNonSpacingLength ? declarationPrefix : '';
+        if (hasFunction) add({ kind, raw: `${rawPrefix}${d.value}`, value: null }, d.line);
         else
           for (const l of lengthsIn(value))
-            add({ kind, raw: l.raw, value: l.value, unit: l.unit }, d.line);
+            add({ kind, raw: `${rawPrefix}${l.raw}`, value: l.value, unit: l.unit }, d.line);
       }
       // An `!important` declaration is not replaced by one that is not.
       const setFont = (l: Decl) => {
