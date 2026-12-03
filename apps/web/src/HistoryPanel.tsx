@@ -1,8 +1,9 @@
-import { type ComponentProps, type Ref, useLayoutEffect, useRef, useState } from 'react';
+import { type ComponentProps, type Ref, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnnotateButton } from './AnnotationOverlay';
 import {
   type HistoryCommit,
   type HistoryEntry,
+  type HistoryUndo,
   type HistoryUndoError,
   postHistoryUndo,
 } from './api';
@@ -16,6 +17,7 @@ import {
 } from './history';
 
 type UndoStatus = { pending: true } | { error: HistoryUndoError };
+const UNDO_REFRESH_MS = 3000;
 
 export function UndoDialog({
   subject,
@@ -103,12 +105,53 @@ function UndoControl({
   connected: boolean;
   onUndone: () => void;
 }) {
+  const [latest, setLatest] = useState<{ detail: HistoryCommit; undo: HistoryUndo }>();
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<UndoStatus>();
   const posting = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const button = historyUndoButton(detail.undo, connected);
+  const button = historyUndoButton(
+    latest?.detail === detail ? latest.undo : detail.undo,
+    connected,
+  );
+
+  useEffect(() => {
+    if (!connected || !detail.undo.offered) return;
+    // The studio stream tracks design/ changes. Undo also depends on the rest of the checkout.
+    const controller = new AbortController();
+    const { signal } = controller;
+    const url = `/api/history/commit?${new URLSearchParams({ commit: detail.commit })}`;
+    let timer = setTimeout(refresh, UNDO_REFRESH_MS);
+
+    async function refresh() {
+      try {
+        if (document.hidden) return;
+        const response = await fetch(url, { signal });
+        if (!response.ok) throw new Error(`Studio answered ${response.status}.`);
+        const { undo } = (await response.json()) as HistoryCommit;
+        if (!signal.aborted) setLatest({ detail, undo });
+      } catch {
+        if (!signal.aborted) {
+          setLatest({
+            detail,
+            undo: {
+              offered: true,
+              enabled: false,
+              reason: 'Couldn’t check whether Undo is available.',
+            },
+          });
+        }
+      } finally {
+        if (!signal.aborted) timer = setTimeout(refresh, UNDO_REFRESH_MS);
+      }
+    }
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [connected, detail]);
 
   useLayoutEffect(() => {
     const modal = dialog.current;
