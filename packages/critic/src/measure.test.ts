@@ -100,6 +100,13 @@ test('truncation: a viewport-height component with the studio-screen class still
   ]);
 });
 
+test('truncation: a reference screen shorter than the viewport reports vertically clipped text', async () => {
+  const found = await run(
+    '<h1>t</h1><div class="studio-screen studio-screen--reference" style="height:600px;overflow:hidden"><p style="position:relative;top:592px">a cut label</p></div>',
+  );
+  expect(ids(found)).toEqual(['truncation']);
+});
+
 test.each([
   ['horizontal clipping', 'overflow:hidden;white-space:nowrap'],
   ['ellipsis', 'overflow:hidden;white-space:nowrap;text-overflow:ellipsis'],
@@ -109,7 +116,7 @@ test.each([
   ],
 ])('truncation: a reference screen still reports %s', async (_kind, style) => {
   const found = await run(
-    `<h1>t</h1><div class="studio-screen studio-screen--reference" style="width:50px;${style}">a long label that is cut</div>`,
+    `<h1>t</h1><div class="studio-screen studio-screen--reference" style="width:50px;height:800px;${style}">${'long label '.repeat(60)}</div>`,
   );
   expect(ids(found)).toEqual(['truncation']);
 });

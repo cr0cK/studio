@@ -256,9 +256,12 @@ export function measure(args: MeasureArgs): RawFinding[] {
     if (scroller) continue;
     const clippedX =
       ['hidden', 'clip'].includes(cs.overflowX) && el.scrollWidth > el.clientWidth + 1;
-    // The renderer's reference screen clips its content at the viewport on purpose (HOF §6).
+    // HOF §6 compares the viewport with the rendered screen box, including its borders.
+    const referenceClip =
+      el.classList.contains('studio-screen--reference') &&
+      Math.abs(el.getBoundingClientRect().height - window.innerHeight) <= 1;
     const clippedY =
-      !el.classList.contains('studio-screen--reference') &&
+      !referenceClip &&
       ['hidden', 'clip'].includes(cs.overflowY) &&
       el.scrollHeight > el.clientHeight + 1;
     const ellipsis = cs.textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth + 1;
