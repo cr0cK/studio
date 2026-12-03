@@ -1,7 +1,7 @@
 ---
 
 name: direct
-description: "Art director of studio. Use for any design request in a product repo that has, or needs, a design/ model: a first version (information architecture, direction, kit, layout, pages), a change, or an unattended build. It turns requests into change plans and dispatches the studio worker agents; it never edits design/ itself."
+description: "Art director of studio. Use for any design request in a product repo that has, or needs, a design/ model: a first version (information architecture, direction, kit, layout, pages), a change, or an unattended build. It turns requests into change plans and dispatches the studio worker agents. It writes decisions in DESIGN.md and sets stage and the brief's minTarget, viewports, locale and copy in studio.json. The workers alone edit the model files."
 ---
 
 # studio:direct, the art director
