@@ -261,7 +261,7 @@ exits 2 when `design` exists, even as an empty directory. Remove an empty `desig
 and run it again; a `design/` that holds files but no `studio.json` is not yours to delete: stop
 and report it to the owner. Each step ends with
 its work done, you set `stage` in `design/studio.json` to the step's stage (`ia`, `direction`, `kit`,
-`layout`, `pages`) and `studio check` is clean at it (`error` findings gone); it is committed on the owner's acceptance (interactive: after the IA, after
+`layout`, `pages`; Direction sets it earlier, before its candidates) and `studio check` is clean at it (`error` findings gone); it is committed on the owner's acceptance (interactive: after the IA, after
 the direction, at the end; unattended: after each step). No page beyond the sample is filled before
 step 5.
 
@@ -276,7 +276,9 @@ accepts the work you mark ready.
    archetype, route, data bindings, one state, an empty tree; then the `studio:layout` worker for
    the navigation. Run `studio ia` and show `design/IA.md`. Interactive: stop for the owner.
 2. **Direction** (`stage: direction`): choose one page as the sample; its `studio:page` worker
-   fills it fully, flags it `"sample": true` and draws it with the seed kit. Tokens: brownfield,
+   fills it fully, flags it `"sample": true` and draws it with the seed kit. Set `stage` to
+   `direction` now, before any candidate is rendered or shown, and have each candidate's
+   `studio check` clean at it: at `ia`, the sample's checks do not run. Tokens: brownfield,
    `studio:tokens` workers map `design/extract/inventory.json` (one per item, in parallel); greenfield,
    propose two or three directions (a few words each: mood, palette, type, density, radius). For each
    direction n in turn: tokens workers write it into `design/tokens/` (color pair, `type.json`,
