@@ -204,8 +204,8 @@ export function createHandler(o: HttpOptions) {
         if (!/^state:[^/]+$/.test(item)) return sendDrawing(res, 400, 'Invalid history drawing');
         const gone = new AbortController();
         res.once('close', () => gone.abort());
-        const { status, html } = await history.draw(commit, side, item, url, gone.signal);
-        if (!res.destroyed) sendDrawing(res, status, html);
+        const drawing = await history.draw(commit, side, item, url, gone.signal);
+        if (drawing && !res.destroyed) sendDrawing(res, drawing.status, drawing.html);
         return;
       }
       if (pathname.startsWith('/draw/iteration/')) {
