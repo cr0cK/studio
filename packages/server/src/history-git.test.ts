@@ -152,7 +152,7 @@ test('checks disabled reasons in order and enables Undo when clean', async () =>
   expect(value(await undoAvailability(root, design, idle))).toEqual(dirty);
 });
 
-test.each(['REVERT_HEAD', 'sequencer'])(
+test.each(['REVERT_HEAD', 'CHERRY_PICK_HEAD', 'sequencer'])(
   'disables Undo when %s remains in the git directory',
   async (marker) => {
     const root = iterationRepo();
@@ -469,19 +469,26 @@ test('lets Git revert a design-only root commit and requires a clean checkout ei
   }
 });
 
-test('reports an already-reverted change as a Git error with nothing changed', async () => {
-  const root = iterationRepo();
-  const target = commit(root, 'design: change', { 'design/keep.txt': 'changed' });
-  git(root, 'revert', '--no-edit', target);
-  const before = checkout(root);
-  expect(before).toMatchObject({ status: '', revertHead: false, sequencer: false });
+test.each(['normal', 'no'])(
+  'refuses an empty revert with status.showUntrackedFiles=%s',
+  async (showUntracked) => {
+    const root = iterationRepo();
+    const target = commit(root, 'design: change', { 'design/keep.txt': 'changed' });
+    git(root, 'revert', '--no-edit', target);
+    git(root, 'config', 'status.showUntrackedFiles', showUntracked);
+    const before = checkout(root);
+    expect(before).toMatchObject({ status: '', revertHead: false, sequencer: false });
 
-  expect(await undoCommit(root, target, idle)).toMatchObject({
-    ok: false,
-    error: { code: 'git', message: expect.stringContaining('nothing to commit') },
-  });
-  expect(checkout(root)).toEqual(before);
-});
+    // Trace emits stderr even when Git prints its empty-commit status on stdout.
+    vi.stubEnv('GIT_TRACE', '1');
+    const undone = await undoCommit(root, target, idle).finally(() => vi.unstubAllEnvs());
+    expect(undone).toEqual({
+      ok: false,
+      error: { code: 'undo-empty', message: 'This commit is already undone. Nothing was changed.' },
+    });
+    expect(checkout(root)).toEqual(before);
+  },
+);
 
 test('refuses Undo when an outside file is staged', async () => {
   const root = iterationRepo();

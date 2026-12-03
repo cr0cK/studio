@@ -207,6 +207,20 @@ test('shows the conflicting files and offers Close, or keeps the form for other 
   }
 });
 
+test('shows the reason when Undo would make no changes', async () => {
+  const error = {
+    code: 'undo-empty',
+    message: 'This commit is already undone. Nothing was changed.',
+  };
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ error }, { status: 409 })));
+  const result = await postHistoryUndo(commit);
+  expect(result).toEqual({ error });
+  if (!('error' in result)) throw new Error('Expected undo to fail');
+
+  const html = renderToStaticMarkup(<UndoDialog {...dialog} status={result} />);
+  expect(html).toContain(`role="alert">${error.message}</p>`);
+});
+
 const comparison: ComponentProps<typeof HistoryComparison> = {
   detail,
   back: nothing,

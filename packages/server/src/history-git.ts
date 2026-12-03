@@ -92,16 +92,17 @@ async function hasGitPath(root: string, marker: string, options: GitOptions): Pr
 }
 
 async function checkoutClean(root: string, options: GitOptions): Promise<boolean> {
-  const [status, revertHead, sequencer] = await Promise.all([
+  const [status, revertHead, cherryPickHead, sequencer] = await Promise.all([
     git(
       root,
       ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'],
       options,
     ),
     hasGitPath(root, 'REVERT_HEAD', options),
+    hasGitPath(root, 'CHERRY_PICK_HEAD', options),
     hasGitPath(root, 'sequencer', options),
   ]);
-  return status === '' && !revertHead && !sequencer;
+  return status === '' && !revertHead && !cherryPickHead && !sequencer;
 }
 
 async function hasIgnoredCollision(
@@ -237,6 +238,7 @@ async function recoverUndo(
   failure: unknown,
 ): Promise<never> {
   // Recovery must finish even when the caller canceled the revert.
+  const empty = failure instanceof GitFailure && failure.error.code === 'undo-empty';
   const unmerged = await result(() =>
     git(root, ['diff', '--name-only', '--diff-filter=U', '-z'], {}),
   );
@@ -246,7 +248,8 @@ async function recoverUndo(
     : { abortError: abort.error.message.replace(/\s*\r?\n\s*/g, ' ') };
   const restored = await result(async () => {
     let clean = await checkoutClean(root, {});
-    if (!clean && paths.length > 0) {
+    // An empty revert has no staged inverse to restore.
+    if (!clean && !empty && paths.length > 0) {
       // A refusing commit hook can leave the inverse staged without any revert state to abort.
       const files = await restorablePaths(root, paths);
       if (files.length > 0) {
@@ -281,6 +284,12 @@ async function recoverUndo(
       message: 'Undo conflicts with later changes. Nothing was changed.',
       files,
       ...diagnostic,
+    });
+  }
+  if (empty) {
+    throw new GitFailure({
+      code: 'undo-empty',
+      message: 'This commit is already undone. Nothing was changed.',
     });
   }
   throw new GitFailure({

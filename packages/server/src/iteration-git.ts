@@ -13,6 +13,7 @@ export interface GitError {
     | 'not-undoable'
     | 'undo-unavailable'
     | 'undo-conflict'
+    | 'undo-empty'
     | 'undo-unsafe';
   message: string;
   files?: string[];
@@ -199,12 +200,20 @@ function undoGit(
             resolve(stdout());
             return;
           }
+          const output = stdout().trim();
+          // A single-commit revert reports an empty inverse via commit's C-locale status.
+          const empty =
+            exit === 1 &&
+            !stopped &&
+            !spawnError &&
+            /(?:^|\n)nothing to commit(?:, working tree clean| \(use -u to show untracked files\))?$/.test(
+              output,
+            );
           const detail =
-            stopped ??
-            (stderr().trim() || stdout().trim() || spawnError?.message || `${command} failed`);
+            stopped ?? (stderr().trim() || output || spawnError?.message || `${command} failed`);
           reject(
             new GitFailure(
-              { code: 'git', message: detail.replace(/\s*\r?\n\s*/g, ' ') },
+              { code: empty ? 'undo-empty' : 'git', message: detail.replace(/\s*\r?\n\s*/g, ' ') },
               exit ?? undefined,
             ),
           );
