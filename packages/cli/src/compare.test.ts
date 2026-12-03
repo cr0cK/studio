@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -349,13 +350,18 @@ describe('studio compare', () => {
     expect((await compare(linked.root, [linked.bundle, linked.shots])).code).toBe(2);
 
     const { root, bundle, shots } = setup([{ ...LIST, png }]);
+    const target = join(root, 'target');
+    const diff = join(target, 'LIST.light.375.diff.png');
+    const previousDiff = image(20, 10, BLUE);
     writeFileSync(shotPath(shots, 'LIST.light.375'), image(20, 10, WHITE, [[0, 0, 20, 5, RED]]));
-    mkdirSync(join(root, 'target'));
-    symlinkSync(join(root, 'target'), join(shots, 'compare'));
+    mkdirSync(target);
+    writeFileSync(diff, previousDiff);
+    symlinkSync(target, join(shots, 'compare'));
     const { code, err } = await compare(root, [bundle, shots]);
     expect(code).toBe(2);
     expect(err).toContain('is a link');
-    expect(readdirSync(join(root, 'target'))).toEqual([]);
+    expect(readdirSync(target)).toEqual(['LIST.light.375.diff.png']);
+    expect(readFileSync(diff)).toEqual(previousDiff);
   });
 
   test('a shot that is not a PNG exits 2', async () => {
