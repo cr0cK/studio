@@ -184,6 +184,33 @@ describe('studio export', () => {
     );
   });
 
+  test.each(['--assume-unchanged', '--skip-worktree'])(
+    'detects tracked edits hidden by %s',
+    async (flag) => {
+      const dir = project();
+      const page = 'design/pages/notes/notes-list.json';
+      const head = git(dir, 'rev-parse', 'HEAD');
+      git(dir, 'config', 'diff.autoRefreshIndex', 'false');
+      git(dir, 'update-index', flag, '--', page);
+      const entry = git(dir, 'ls-files', '-v', '--', page);
+      const bundle = () => JSON.parse(readFileSync(join(dir, 'out', 'bundle.json'), 'utf8'));
+
+      expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+      expect(bundle()).toMatchObject({ head, dirty: false });
+
+      edit(dir, page, (j) => {
+        j.title = 'Hidden edit';
+      });
+      expect(git(dir, 'status', '--porcelain', '--', 'design')).toBe('');
+      expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+      expect(readFileSync(join(dir, 'out', 'pages', 'notes-list.md'), 'utf8')).toContain(
+        '# Hidden edit',
+      );
+      expect(git(dir, 'ls-files', '-v', '--', page)).toBe(entry);
+      expect(bundle()).toMatchObject({ head, dirty: true });
+    },
+  );
+
   test('in a repository with no commit, head is null and dirty is true', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'studio-xp-'));
     made.push(dir);
@@ -721,6 +748,15 @@ describe('what the export must not touch', () => {
     commit(dir);
     expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
     expect(JSON.parse(readFileSync(join(dir, 'out', 'bundle.json'), 'utf8')).dirty).toBe(true);
+  });
+
+  test('an ignored file at the render output path does not make the bundle dirty', async () => {
+    const dir = project();
+    writeFileSync(join(dir, 'design', '.gitignore'), '/.render\n/.export/\n');
+    commit(dir);
+    writeFileSync(join(dir, 'design', '.render'), 'leftover');
+    expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, 'out', 'bundle.json'), 'utf8')).dirty).toBe(false);
   });
 });
 

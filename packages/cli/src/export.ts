@@ -32,6 +32,7 @@ import {
   findDesignRoot,
   ignoredFiles,
   inGitRepository,
+  possiblyHiddenChanges,
   resolveCommit,
   writeFileReplacing,
 } from './design-dir.js';
@@ -69,18 +70,26 @@ function headOf(root: string): string | null {
   return resolveCommit(root, 'HEAD') ?? null;
 }
 
-/** Whether `design/` differs from `HEAD`, before export writes anything. */
-function isDirty(root: string): boolean {
-  const changes = changedFiles(root);
-  if (!changes) return true;
+/** Whether `design/` differs from the recorded commit, before export writes anything. */
+function isDirty(root: string, head: string | null): boolean {
+  if (head === null) return true;
   const own = (f: string) =>
     f.startsWith('design/.export/') ||
     f.startsWith('design/.render/') ||
     f.startsWith('design/.studio/'); // a running studio's files (LIV)
-  // An ignored file (a font under an ignored `design/fonts/`) goes into the bundle but not the commit.
-  const ignored = ignoredFiles(root);
-  if (!ignored) return true;
-  return [...changes.present, ...changes.removed, ...ignored].some((f) => !own(f));
+  try {
+    const changes = changedFiles(root, head);
+    if (!changes) return true;
+    // An ignored file (a font under an ignored `design/fonts/`) goes into the bundle but not the commit.
+    const ignored = ignoredFiles(root);
+    if (!ignored) return true;
+    return (
+      [...changes.present, ...changes.removed, ...ignored].some((f) => !own(f)) ||
+      possiblyHiddenChanges(root, head).some((f) => !own(f))
+    );
+  } catch {
+    return true; // Git could not establish that the work tree matches the commit.
+  }
 }
 
 /** Adds `/.export/` to `design/.gitignore` when it is missing (HOF §1). */
@@ -193,7 +202,7 @@ export async function runExport(args: string[], io: Io): Promise<number> {
     dirty = false;
   } else {
     head = headOf(root);
-    dirty = isDirty(root);
+    dirty = isDirty(root, head);
   }
   try {
     return await exportFrom({ io, root, source, head, dirty, ...parsed });

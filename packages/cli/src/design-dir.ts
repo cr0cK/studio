@@ -1,9 +1,10 @@
-import { execFileSync } from 'node:child_process';
+import { type ExecFileSyncOptions, execFileSync } from 'node:child_process';
 import {
   closeSync,
   fchmodSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -12,6 +13,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IGNORED_DIRS, isScanned } from '@studio/core';
@@ -157,8 +159,17 @@ export interface Changes {
   removed: string[];
 }
 
-const git = (cwd: string, args: string[]): string =>
-  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+const git = (
+  cwd: string,
+  args: string[],
+  options?: Pick<ExecFileSyncOptions, 'env' | 'maxBuffer'>,
+): string =>
+  execFileSync('git', args, {
+    ...options,
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
 
 /** The main checkout of the work tree holding `dir`, or undefined outside a work tree. */
 export function mainCheckoutRoot(dir: string): string | undefined {
@@ -184,12 +195,11 @@ export function mainCheckoutRoot(dir: string): string | undefined {
  * included; undefined when there is no `HEAD`. The index is not consulted: a change staged and then
  * undone in the work tree is not a change.
  */
-export function changedFiles(root: string): Changes | undefined {
-  try {
-    git(root, ['rev-parse', '--verify', '-q', 'HEAD^{commit}']);
-  } catch {
-    return undefined;
-  }
+export function changedFiles(
+  root: string,
+  head = resolveCommit(root, 'HEAD'),
+): Changes | undefined {
+  if (head === undefined) return undefined;
   const present = new Set<string>();
   const removed = new Set<string>();
   const diff = git(root, [
@@ -198,7 +208,7 @@ export function changedFiles(root: string): Changes | undefined {
     '-z',
     '-M',
     '--relative',
-    'HEAD',
+    head,
     '--',
     'design',
   ]).split('\0');
@@ -301,6 +311,54 @@ export function extractDesignAt(root: string, commit: string, dest: string): num
     count++;
   }
   return count;
+}
+
+/** Tracked differences that ordinary Git status checks can miss. */
+export function possiblyHiddenChanges(root: string, head: string): string[] {
+  const entries = git(root, ['ls-files', '-v', '-z', '--', 'design'], { maxBuffer: 1 << 28 }).split(
+    '\0',
+  );
+  // S marks skip-worktree, and lowercase tags mark assume-unchanged.
+  if (!entries.some((entry) => /^[Sa-z] /.test(entry))) return [];
+
+  const dir = mkdtempSync(join(tmpdir(), 'studio-export-index-'));
+  try {
+    // An index built from the commit has no assume-unchanged or skip-worktree bits to hide edits.
+    const env = { ...process.env, GIT_INDEX_FILE: join(dir, 'index') };
+    // Keep disposable index writes out of the repository and away from its index hooks.
+    const gitWithTempIndex = (args: string[]) =>
+      git(
+        root,
+        [
+          '-c',
+          'core.splitIndex=false',
+          '-c',
+          'core.sparseCheckout=false',
+          '-c',
+          `core.hooksPath=${dir}`,
+          ...args,
+        ],
+        { env },
+      );
+    gitWithTempIndex(['read-tree', '--no-sparse-checkout', head]);
+    // Refresh stat data only for design/ in the temporary index, without staging any content.
+    gitWithTempIndex(['add', '--refresh', '--', 'design']);
+    return gitWithTempIndex([
+      'diff-index',
+      '--no-ext-diff',
+      '--no-renames',
+      '--name-only',
+      '-z',
+      '--relative',
+      head,
+      '--',
+      'design',
+    ])
+      .split('\0')
+      .filter(Boolean);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /**
