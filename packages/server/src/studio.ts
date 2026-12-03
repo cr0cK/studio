@@ -187,6 +187,7 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
       product: () => productOf(o.root),
       findings: () => findings.snapshot(),
       onIterationChange: (review) => canvas?.iterationChanged(review),
+      onDesignRestoreFinished: () => canvas?.designRestoreFinished(),
       ...(o.referenceDownload && { referenceDownload: o.referenceDownload }),
       ...(o.pingDelayMs === undefined ? {} : { pingDelayMs: o.pingDelayMs }),
       ...(o.pingTimeoutMs === undefined ? {} : { pingTimeoutMs: o.pingTimeoutMs }),

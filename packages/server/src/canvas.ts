@@ -395,6 +395,12 @@ export class Canvas {
     this.findings?.render(key, [renderFailure(file, describeThrown(error))]);
   }
 
+  designRestoreFinished(): void {
+    // Git can change files even on failure. Diff the snapshots without relying on watch events.
+    this.generation = this.findings?.changed() ?? 0;
+    this.redraw(new Set());
+  }
+
   private redraw(change: DesignChange): void {
     const generation = this.generation;
     const drawings = this.refresh(change);

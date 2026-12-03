@@ -90,6 +90,7 @@ export interface BridgeOptions {
   findings?: () => FindingsSnapshot;
   referenceDownload?: typeof downloadImage;
   onIterationChange?: (review: IterationRecord | undefined) => void;
+  onDesignRestoreFinished?: () => void;
 }
 
 export const decisions = ['accept', 'refuse', 'retry', 'abandon', 'commit', 'discard'] as const;
@@ -186,6 +187,7 @@ export class Bridge {
     }
     this.iterations = new Iterations(options.root, store, {
       sessionEnded: () => this.ended,
+      onDesignRestoreFinished: () => options.onDesignRestoreFinished?.(),
       onChange: (event) => {
         options.onIterationChange?.(this.reviewIteration());
         if (event) this.deliver(event);
