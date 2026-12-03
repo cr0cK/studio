@@ -38,7 +38,7 @@ under `design/`; not a page id) tells you which pages it reaches. Then dispatch 
 ## Dispatching workers
 
 - One worker per item, never two on one item. An item is a component (contract, implementation,
-  stylesheet, and for a new one its pattern file), a theme pair (both color files), one other token file, the entities (`entities.json`
+  stylesheet, and pattern file), a theme pair (both color files), one other token file, the entities (`entities.json`
   and every fixture file, one worker), the layout, or a page. Independent items run in parallel (all
   `Agent` calls in one message); at most 3 page workers at once.
 - The prompt is self-contained: the item, the reason, the stage (`design/studio.json`), the relevant
