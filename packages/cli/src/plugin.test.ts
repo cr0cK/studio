@@ -196,6 +196,23 @@ describe('the studio plugin (FND §8)', () => {
     expect(step).toMatch(/`studio check` clean at it/);
   });
 
+  test('direction token snapshots keep references to candidate-specific fonts', () => {
+    const step = /^2\. \*\*Direction\*\*([\s\S]*?)^3\. /m.exec(skill)?.[1] ?? '';
+    expect(step).toContain('`design/fonts/direction-<n>/`');
+    expect(step).toMatch(
+      /`design\/\.render\/direction-<n>\/tokens\/` \(Read each file, Write it there/,
+    );
+    expect(step).toMatch(/only token files need to be restored/);
+    expect(step).not.toMatch(/`(?:cp|mkdir)\s/);
+    const tokens = agent('tokens');
+    expect(tokens).toContain('`mkdir design/fonts/direction-<n>`');
+    expect(tokens).toContain('`cp <source> design/fonts/direction-<n>/<same file name>`');
+    expect(tokens).toMatch(/Map each weight in `fontFiles` to `direction-<n>\/<file>`/);
+    for (const text of [step, tokens]) {
+      expect(text).not.toMatch(/\brm\b|\bcp\s+design\/\.render\b/);
+    }
+  });
+
   test('struck decisions keep their tags inside the ~~, and DESIGN.md edits are rechecked', () => {
     expect(skill).toMatch(/strikes the whole old bullet, tags\s+included, with `~~`/);
     expect(skill).toMatch(/Run `studio check` again after each edit of `DESIGN.md`/);

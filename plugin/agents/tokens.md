@@ -34,6 +34,11 @@ git.
   under `design/fonts/`; use system font stacks when you have no file. When the brief names font
   files (and their licenses), you own `design/fonts/`: create the folder with `mkdir design/fonts`, then copy each with
   `cp <source> design/fonts/<same file name>` (one file per Bash call, no wildcard), the license files too, then map each weight to its file.
+- When preparing candidate n in a greenfield run with several directions, use
+  `design/fonts/direction-<n>/` as the copy destination. Create `design/fonts/` if needed, then create
+  the candidate folder with `mkdir design/fonts/direction-<n>` if needed. Copy each font and license
+  with `cp <source> design/fonts/direction-<n>/<same file name>` (one file per Bash call, no wildcard).
+  Map each weight in `fontFiles` to `direction-<n>/<file>`.
 - `radius.json`, `elevation.json` (`shadow`): free scales, at most 6 steps. Keep the paths the kit
   contracts and `layers.json` use.
 - Never delete or rename a path another file uses (`studio impact <path>` lists the pages that read

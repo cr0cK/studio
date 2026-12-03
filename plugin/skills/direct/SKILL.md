@@ -282,11 +282,16 @@ accepts the work you mark ready.
    `studio:tokens` workers map `design/extract/inventory.json` (one per item, in parallel); greenfield,
    propose two or three directions (a few words each: mood, palette, type, density, radius). For each
    direction n in turn: tokens workers write it into `design/tokens/` (color pair, `type.json`,
-   `radius.json`, `elevation.json` in parallel), then `studio render --all --out design/.render/direction-<n>` (the sample is the only
+   `radius.json`, `elevation.json` in parallel). Give the `type.json` worker n so it puts the fonts
+   and their licenses under `design/fonts/direction-<n>/`.
+   Then `studio render --all --out design/.render/direction-<n>` (the sample is the only
    filled page; it also writes that direction's contact sheet) and copy `design/tokens/` to
    `design/.render/direction-<n>/tokens/` (Read each file, Write it there; no `cp`).
    Show the contact sheets and stop for the owner, who picks one; one `studio:tokens` worker per
    token item restores its file(s) from `design/.render/direction-<n>/tokens/`.
+   The chosen `type.json` already points to its fonts through `fontFiles`, so
+   only token files need to be restored.
+   The other directions' font folders stay under `design/fonts/` for the owner to remove if desired.
 3. **Kit** (`stage: kit`): from the brief, list the components each page will need (seed ones, or
    new ones, each with its name and purpose). One `studio:kit` worker per component the pages use,
    to fit the direction (brownfield: starting from the `component` items of `design/extract/inventory.json`,
