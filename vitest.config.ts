@@ -14,7 +14,11 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'studio',
-          include: ['packages/*/src/**/*.test.{ts,tsx}', 'apps/*/src/**/*.test.{ts,tsx}'],
+          include: [
+            'packages/*/src/**/*.test.{ts,tsx}',
+            'apps/*/src/**/*.test.{ts,tsx}',
+            'evals/herdr-nav/*.test.mjs',
+          ],
           exclude: [...configDefaults.exclude, canvasBrowser],
         },
       },
