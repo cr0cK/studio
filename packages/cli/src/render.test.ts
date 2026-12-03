@@ -19,7 +19,7 @@ import { readDesignFiles } from '@studio/server';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { changedFiles } from './design-dir.js';
 import { type Critic, main } from './index.js';
-import { noBrowserReferences } from './test-support.js';
+import { addDemoFonts, noBrowserReferences } from './test-support.js';
 
 const FIXTURE = fileURLToPath(new URL('../../core/fixtures/notes/design', import.meta.url));
 const BIN = fileURLToPath(new URL('../dist/bin.js', import.meta.url));
@@ -36,6 +36,7 @@ function project(edit?: (dir: string) => void): string {
   const dir = mkdtempSync(join(tmpdir(), 'studio-render-'));
   made.push(dir);
   cpSync(FIXTURE, join(dir, 'design'), { recursive: true });
+  addDemoFonts(join(dir, 'design'));
   execFileSync('git', ['init', '-q'], { cwd: dir });
   execFileSync('git', ['config', 'user.email', 'a@b.c'], { cwd: dir });
   execFileSync('git', ['config', 'user.name', 'a'], { cwd: dir });

@@ -141,7 +141,7 @@ export async function checkFiles(
   io: Io,
 ): Promise<{ findings: Finding[]; model: Model } | { error: string }> {
   const { files, fonts, selected, quick } = input;
-  const result = checkModel(files, { pages: selected });
+  const result = checkModel(files, { pages: selected, fonts });
   if (result.fatal) return { error: result.fatal.message };
   const findings = [...result.findings];
   const model = result.model as Model;

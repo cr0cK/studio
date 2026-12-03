@@ -335,6 +335,26 @@ describe('studio export refuses', () => {
     expect(tree(join(dir, 'out'))).toEqual(before);
   });
 
+  test('check reports the same missing font mappings as export', async () => {
+    const dir = project();
+    edit(dir, 'design/tokens/type.json', (j) => {
+      delete j.type.family.sans.$extensions;
+      delete j.type.family.mono.$extensions;
+    });
+    const exported = await run(dir, ['export', 'notes', '--out', 'out']);
+    expect(exported.code).toBe(1);
+    const assets = exported.out.split('\n').filter((line) => line.includes('asset'));
+    expect(assets).toHaveLength(2);
+    expect(assets[0]).toContain('the family Inter is used by a type role and has no fontFiles');
+    expect(assets[1]).toContain(
+      'the family JetBrains Mono is used by a type role and has no fontFiles',
+    );
+
+    const checked = await run(dir, ['check']);
+    expect(checked.code).toBe(1);
+    expect(checked.out.split('\n').filter((line) => line.includes('asset'))).toEqual(assets);
+  });
+
   test('a reference that does not check: exit 1, the findings, and the previous bundle intact', async () => {
     const dir = project();
     const before = await previous(dir);
