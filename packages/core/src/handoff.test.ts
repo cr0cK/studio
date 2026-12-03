@@ -286,7 +286,8 @@ describe('the closure of a feature (HOF §2)', () => {
     expect(Object.keys(data)).toEqual(['typical', 'empty', 'long']);
   });
 
-  test('a binding only a `when` reads still brings its entity and its sets', () => {
+  test('a binding read only by a `when` brings its custom set into the bundle', () => {
+    const archived = [{ id: 'tag-archived', name: 'Archived' }];
     let files = editJson(notesModel(), 'design/entities.json', (j: Json) => {
       j.tag = JSON.parse(JSON.stringify(j.folder));
     });
@@ -294,14 +295,24 @@ describe('the closure of a feature (HOF §2)', () => {
       ...files,
       'design/data/tag.json': files['design/data/folder.json'] as string,
     };
-    files = editJson(files, 'design/pages/notes/notes-list.json', (j: Json) => {
-      j.data.tags = { entity: 'tag', cardinality: 'many' };
-      for (const state of j.states) state.data.tags = 'typical';
+    files = editJson(files, 'design/data/tag.json', (j: Json) => {
+      j.archived = archived;
     });
+    files = editJson(files, 'design/pages/notes/notes-list.json', (j: Json) => {
+      j.data.tags = { entity: 'tag', cardinality: 'many', local: true };
+      j.tree.list.push({
+        type: 'Text',
+        when: { '@tags': 'archived' },
+        props: { role: 'body', text: 'Archived tags' },
+      });
+      for (const state of j.states) state.data.tags = 'typical';
+      j.states[0].data.tags = 'archived';
+    });
+    const data = JSON.parse(textOf(files)['data/tag.json'] as string);
+    expect(data.archived).toEqual(archived);
     const c = closureOf(load(files), 'notes');
     expect(c.entities).toContain('tag');
-    expect(c.sets.tag).toEqual(['typical']);
-    expect(Object.keys(textOf(files))).toContain('data/tag.json');
+    expect(c.sets.tag).toEqual(['typical', 'archived']);
   });
 
   test('a custom set of a grouped collection brings the same set of the entity it groups by', () => {
