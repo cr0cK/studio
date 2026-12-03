@@ -23,7 +23,7 @@ const AXE_WIDTHS = [360, 840, 1280];
 const QUICK_WIDTHS = [360, 1280];
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 
-export const RENDER_CHECK_IDS = [
+const GEOMETRY_CHECK_IDS = [
   'off-scale-spacing',
   'kit-margin',
   'alignment',
@@ -32,9 +32,9 @@ export const RENDER_CHECK_IDS = [
   'truncation',
   'line-length',
   'heading-order',
-  'axe',
-  'render',
 ] as const;
+
+export const RENDER_CHECK_IDS = [...GEOMETRY_CHECK_IDS, 'axe', 'render'] as const;
 
 export interface Job {
   page: PageEntry;
@@ -144,6 +144,49 @@ export function toFinding(
   };
 }
 
+interface FailedStateRender {
+  location: Pick<Finding, 'file' | 'page' | 'state'>;
+  missed: { job: Job; cause?: string }[];
+}
+
+function failedStateFinding({ location, missed }: FailedStateRender): Finding {
+  const jobsByScope = new Map<string, { job: Job; causes: Set<string> }>();
+  for (const { job, cause } of missed) {
+    const scope = `${job.theme} ${job.viewport}${job.fixture ? ` (${job.fixture})` : ''}`;
+    const entry = jobsByScope.get(scope) ?? { job, causes: new Set<string>() };
+    if (cause !== undefined) entry.causes.add(cause);
+    jobsByScope.set(scope, entry);
+  }
+  const scopesByChecks = new Map<string, string[]>();
+  const scopesByCause = new Map<string, string[]>();
+  for (const [scope, { job, causes }] of jobsByScope) {
+    if (causes.size === 0) {
+      const checks = [...(job.measure ? GEOMETRY_CHECK_IDS : []), ...(job.axe ? ['axe'] : [])].join(
+        ', ',
+      );
+      const scopes = scopesByChecks.get(checks) ?? [];
+      scopes.push(scope);
+      scopesByChecks.set(checks, scopes);
+      continue;
+    }
+    const description = [...causes].join(', ');
+    const scopes = scopesByCause.get(description) ?? [];
+    scopes.push(scope);
+    scopesByCause.set(description, scopes);
+  }
+  const causes = Array.from(scopesByCause, ([cause, scopes]) => `${cause} (${scopes.join(', ')})`);
+  const skipped = Array.from(
+    scopesByChecks,
+    ([checks, scopes]) => `${scopes.join(', ')} (${checks})`,
+  );
+  return {
+    check: 'render',
+    severity: 'error',
+    ...location,
+    message: `the state could not be drawn: ${causes.join('. ')}${skipped.length ? `. Not checked: ${skipped.join(', ')}.` : ''}`,
+  };
+}
+
 export async function runAxe(page: Page): Promise<RawFinding[]> {
   const result = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
   const collect = (
@@ -232,6 +275,7 @@ export async function runRenderChecks(options: RenderChecksOptions): Promise<Fin
   );
   let session: BrowserSession | undefined;
   const collected: { finding: Finding; total: number[] }[] = [];
+  const failedStates = new Map<string, FailedStateRender>();
   const failures = new Map<string, Finding>();
   try {
     session = await openBrowser();
@@ -239,7 +283,6 @@ export async function runRenderChecks(options: RenderChecksOptions): Promise<Fin
     const queue: Job[] = pages.flatMap((entry) =>
       entry.page.states.flatMap((_, i) => jobsOf(model, entry, i, quick)),
     );
-    const dead = new Set<string>();
     const totals = new Map<string, number[]>();
     const totalKey = (job: Job, kind: 'measure' | 'axe') =>
       `${job.page.id}/${job.stateIndex}/${job.theme}/${job.fixture ?? ''}/${kind}`;
@@ -257,9 +300,13 @@ export async function runRenderChecks(options: RenderChecksOptions): Promise<Fin
         if (!job || stopped) return;
         const state = job.page.page.states[job.stateIndex];
         if (!state) continue;
-        const deadKey = `${job.page.id}/${state.id}`;
-        if (dead.has(deadKey)) continue;
         const ctx: Context = { job, pageId: job.page.id, stateId: state.id, file: job.page.file };
+        const stateKey = `${job.page.id}/${state.id}`;
+        const failed = failedStates.get(stateKey);
+        if (failed) {
+          failed.missed.push({ job });
+          continue;
+        }
         let rendered: Awaited<ReturnType<KitWorker['render']>>;
         try {
           rendered = await worker.render({
@@ -272,19 +319,13 @@ export async function runRenderChecks(options: RenderChecksOptions): Promise<Fin
             hrefs: hrefsFor(job.viewport, job.theme),
           });
         } catch (error) {
-          dead.add(deadKey);
-          const f: Finding = {
-            check: 'render',
-            severity: 'error',
-            file: job.page.file,
-            page: ctx.pageId,
-            state: ctx.stateId,
-            width: job.width,
-            viewport: job.viewport,
-            theme: job.theme,
-            message: `the state could not be drawn: ${describeThrown(error)}`,
+          // Another lane can report the same state while this request is queued.
+          const failure = failedStates.get(stateKey) ?? {
+            location: { file: ctx.file, page: ctx.pageId, state: ctx.stateId },
+            missed: [],
           };
-          failures.set(JSON.stringify([f.check, f.page, f.state, f.message]), f);
+          failure.missed.push({ job, cause: describeThrown(error) });
+          failedStates.set(stateKey, failure);
           continue;
         }
         for (const failure of rendered.failures) {
@@ -341,7 +382,11 @@ export async function runRenderChecks(options: RenderChecksOptions): Promise<Fin
     worker.close();
     await session?.close();
   }
-  return [...mergeWidths(collected), ...failures.values()];
+  return [
+    ...mergeWidths(collected),
+    ...failures.values(),
+    ...Array.from(failedStates.values(), failedStateFinding),
+  ];
 }
 
 /** What the geometry checks of FND §4.2 read from the model, for one size class. */

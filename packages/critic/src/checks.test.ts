@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { demoFiles, edit, errorIds, renderChecks, replaceIn } from './test-support.js';
+import { runRenderChecks } from './checks.js';
+import { demoFiles, edit, errorIds, load, renderChecks, replaceIn } from './test-support.js';
 
 const TIMEOUT = 60_000;
 
@@ -14,6 +15,68 @@ test(
     expect(seconds).toBeLessThan(180);
   },
   TIMEOUT * 4,
+);
+
+test(
+  'reports all timed-out jobs and skipped checks in one finding for the state',
+  async () => {
+    const files = edit((f) => {
+      replaceIn(
+        f,
+        'design/kit/web/Chip.tsx',
+        'export default function Chip({ state, props }: KitProps) {',
+        'export default function Chip({ state, props }: KitProps) {\n  for (;;);',
+      );
+      replaceIn(f, 'design/kit/web/Switch.css', '.switch {', '.switch {\n  min-width: 2000px;');
+      replaceIn(
+        f,
+        'design/studio.json',
+        '"viewports": {}',
+        '"viewports": {"landscape": {"width": 844, "height": 390}}',
+      );
+      replaceIn(
+        f,
+        'design/pages/notes/notes-list.json',
+        '"id": "NOTES-LIST",',
+        '"id": "NOTES-LIST", "viewports": ["landscape", "landscape"],',
+      );
+    });
+    const model = load(files);
+    const notes = model.pages.find((page) => page.id === 'notes-list');
+    const settings = model.pages.find((page) => page.id === 'settings');
+    if (!notes || !settings) throw new Error('the demo is missing pages for the render checks');
+    const page = { ...notes, page: { ...notes.page, states: notes.page.states.slice(0, 1) } };
+    const findings = await runRenderChecks({
+      model,
+      files,
+      pages: [page, settings],
+      layout: false,
+      withLayout: true,
+      renderTimeoutMs: 3000,
+    });
+    expect(findings).toContainEqual(
+      expect.objectContaining({ check: 'overflow', state: 'SETTINGS' }),
+    );
+    // The four lanes submit one request each before the first timeout.
+    expect(findings.filter((f) => f.state === 'NOTES-LIST')).toEqual([
+      {
+        check: 'render',
+        severity: 'error',
+        file: 'design/pages/notes/notes-list.json',
+        page: 'notes-list',
+        state: 'NOTES-LIST',
+        message:
+          'the state could not be drawn: a render exceeded 3000 ms (light 360, light 599, light 600, light 839). ' +
+          'Not checked: light 840, light 1280 ' +
+          '(off-scale-spacing, kit-margin, alignment, touch-target, overflow, truncation, line-length, heading-order, axe), ' +
+          'dark 1280 (axe), light 360 (long), light 1280 (long), ' +
+          'light 360 (many), light 1280 (many), light 360 (sparse), light 1280 (sparse), ' +
+          'light 360 (i18n), light 1280 (i18n), light landscape ' +
+          '(off-scale-spacing, kit-margin, alignment, touch-target, overflow, truncation, line-length, heading-order).',
+      },
+    ]);
+  },
+  TIMEOUT,
 );
 
 describe('one variant per render check raises exactly that finding', () => {
