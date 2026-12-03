@@ -1,0 +1,17 @@
+{
+  "model": "claude-sonnet-5-5",
+  "claudeCodeVersion": "2.1.335",
+  "turns": 5,
+  "subtype": "success",
+  "isError": false,
+  "permissionDenials": 1,
+  "durationMs": 12018,
+  "costUsd": 0.1123586,
+  "exitStatus": 0,
+  "toolCalls": {
+    "Read": 1,
+    "Bash": 1,
+    "Glob": 2
+  },
+  "deniedToolResultsHeuristic": 1
+}

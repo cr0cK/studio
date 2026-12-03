@@ -1,0 +1,9 @@
+FEED-BY-WS.dark.375                         3.73%  pass
+FEED-BY-WS.light.375                        3.79%  pass
+FEED-SHELLS.dark.375                        2.40%  pass
+FEED-SHELLS.light.375                       2.44%  pass
+FEED-SYNC-ERR.dark.375                      2.19%  pass
+FEED-SYNC-ERR.light.375                     2.24%  pass
+NAV-HOME-EMPTY.dark.375                     1.21%  pass
+NAV-HOME-EMPTY.light.375                    1.19%  pass
+8 passed, 0 failed
