@@ -590,13 +590,125 @@ describe('files that are cut short or odd', () => {
     expect(items[0]?.params).toEqual(['values', 'title']);
   });
 
-  test('a local that is assigned again is not a value', () => {
+  test('a local with differing possible values is unresolved', () => {
     const items = scan({
       'a.dart':
         'Color f(bool dark) {\n  var base = Colors.white;\n  if (dark) base = Colors.black;\n  return base.withOpacity(0.5);\n}\nColor g() {\n  final c = Colors.white;\n  return c.withOpacity(0.5);\n}\n',
     }).items.filter((i) => i.raw.includes('withOpacity'));
     expect(items.map((i) => i.value)).toEqual([null, '#ffffff80']);
   });
+
+  test.each([
+    ['a bare block', '{ base = Colors.black; }', '#00000080'],
+    [
+      'branches that agree',
+      'if (dark) { base = Colors.black; } else { base = Color(0xff000000); }',
+      '#00000080',
+    ],
+    [
+      'branches that disagree',
+      'if (dark) { base = Colors.black; } else { base = Colors.transparent; }',
+      null,
+    ],
+    ['a conditional write', 'if (dark) { base = Colors.black; }', null],
+    [
+      'a conditional write that agrees with the incoming value',
+      'if (dark) base = Colors.white;',
+      '#ffffff80',
+    ],
+    [
+      'a nested declaration that shadows the local',
+      '{ base = Colors.black; { var base = Colors.transparent; base = Colors.white; } }',
+      '#00000080',
+    ],
+    [
+      'branches whose local aliases agree',
+      `if (dark) {
+        const shade = Colors.black;
+        base = shade;
+      } else {
+        const shade = Color(0xff000000);
+        base = shade;
+      }`,
+      '#00000080',
+    ],
+    [
+      'branches with distinct shadowed aliases',
+      `if (dark) {
+        const shade = Colors.black;
+        base = shade;
+      } else {
+        const shade = Colors.white;
+        base = shade;
+      }`,
+      null,
+    ],
+    [
+      'a loop that might overwrite the value',
+      '{ base = Colors.black; } while (dark) { base = Colors.white; break; }',
+      null,
+    ],
+    [
+      'a closure that might overwrite the value',
+      '{ base = Colors.black; } call(() { base = Colors.white; });',
+      null,
+    ],
+    [
+      'a write that reads a lazy initializer',
+      'late final shade = base; { base = Colors.black; } { base = shade; }',
+      null,
+    ],
+  ])('resolves a reassigned local after %s only if it has one value', (_label, block, expected) => {
+    const items = scan({
+      'a.dart': `
+        Color f(bool dark) {
+          var base = Colors.white;
+          ${block}
+          return base.withOpacity(0.5);
+        }
+      `,
+    }).items.filter((item) => item.raw.startsWith('base.withOpacity'));
+    expect(items.map((item) => [item.raw, item.value])).toEqual([
+      ['base.withOpacity(0.5)', expected],
+    ]);
+  });
+
+  test('follows nested assignments to a local declared without an initializer', () => {
+    const items = scan({
+      'a.dart': `
+        Color f(bool dark) {
+          Color base;
+          if (dark) { { base = Colors.black; } } else { base = Colors.black; }
+          return base.withOpacity(0.5);
+        }
+      `,
+    }).items.filter((item) => item.raw.startsWith('base.withOpacity'));
+    expect(items.map((item) => item.value)).toEqual(['#00000080']);
+  });
+
+  test.each(['core.double? gap;', 'core.double? gap, other;', 'core.double? other = 1.0, gap;'])(
+    'a reassigned name can be shadowed by %s',
+    (declaration) => {
+      const items = scan({
+        'a.dart': `
+        import 'dart:core' as core;
+        void draw() {
+          var gap = 4.0;
+          { gap = 8.0; }
+          {
+            ${declaration}
+            SizedBox(width: gap);
+          }
+          SizedBox(width: gap);
+        }
+      `,
+      }).items;
+      expect(items.map((item) => [item.raw, item.value])).toEqual([
+        ['gap', null],
+        ['gap', 8],
+      ]);
+    },
+  );
 
   test('round 3: prefixed names, shadowing, qualified receivers, defaults, cuts', () => {
     const only = (files: Record<string, string>, needle: string) =>
