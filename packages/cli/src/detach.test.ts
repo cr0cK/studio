@@ -22,6 +22,7 @@ import {
 import { afterEach, expect, test, vi } from 'vitest';
 import { BIN, cleanup, repo } from './bridge-support.js';
 import { type Io, main } from './index.js';
+import { runUp } from './up.js';
 
 const FIXTURE = fileURLToPath(new URL('../../core/fixtures/notes/design', import.meta.url));
 const FAKE_CLAUDE = fileURLToPath(
@@ -416,6 +417,100 @@ test('down kills both groups when the server stalls after losing its session fil
     if (sessionAlive(-agentPgid)) process.kill(-agentPgid, 'SIGKILL');
   }
 }, 30_000);
+
+function slowStatusServer(responseDelayMs: number, stallFirstProbe = false) {
+  const { root, dir } = project();
+  const entry = join(root, 'slow-status.mjs');
+  const sessionFile = join(dir, 'session.json');
+  const probeStarted = join(dir, 'probe-started');
+  const probeClosed = join(dir, 'probe-closed');
+  writeFileSync(
+    entry,
+    `
+      import { rmSync, writeFileSync } from 'node:fs';
+      import { createServer } from 'node:http';
+      const sessionFile = ${JSON.stringify(sessionFile)};
+      const token = 'slow-status-test';
+      let stall = ${stallFirstProbe};
+      const server = createServer((req, res) => {
+        if (req.url !== '/api/status' || req.headers.authorization !== 'Bearer ' + token) {
+          res.writeHead(404).end();
+          return;
+        }
+        if (stall) {
+          stall = false;
+          return;
+        }
+        const timer = setTimeout(() => res.end(JSON.stringify({ agent: 'connected' })), ${responseDelayMs});
+        res.on('close', () => {
+          clearTimeout(timer);
+          writeFileSync(${JSON.stringify(probeClosed)}, '');
+        });
+        writeFileSync(${JSON.stringify(probeStarted)}, '');
+      });
+      process.on('SIGTERM', () => {
+        rmSync(sessionFile, { force: true });
+        server.close();
+      });
+      server.listen(0, '127.0.0.1', () => {
+        writeFileSync(sessionFile, JSON.stringify({
+          mode: 'detached', pid: process.pid, port: server.address().port, token
+        }));
+      });
+    `,
+  );
+  return {
+    root,
+    dir,
+    probeStarted,
+    probeClosed,
+    up: { entry, pluginList: async () => '[{"id":"studio@studio"}]' },
+  };
+}
+
+test.each([
+  { behavior: 'prints the URL when the status response takes over 100 ms', stall: false },
+  { behavior: 'retries a status request that times out', stall: true },
+])('up --detach $behavior', async ({ stall }) => {
+  const { root, dir, up } = slowStatusServer(250, stall);
+  try {
+    const result = await local(root, ['up', '--detach'], {
+      ...up,
+      detachTimeoutMs: stall ? 10_000 : 3000,
+    });
+    expect(result).toMatchObject({ code: 0, stderr: '' });
+    const session = readSession(dir);
+    expect(result.stdout).toBe(
+      `studio is at http://127.0.0.1:${session?.port}/?t=slow-status-test\n`,
+    );
+  } finally {
+    await local(root, ['down'], { entry: up.entry, termGraceMs: 200 });
+  }
+});
+
+test('aborting up --detach cancels an in-flight status request and stops the server', async () => {
+  const { root, dir, probeStarted, probeClosed, up } = slowStatusServer(10_000);
+  const abort = new AbortController();
+  const stdout = vi.fn();
+  const stderr = vi.fn();
+  const result = runUp(['--detach'], { cwd: root, stdout, stderr, up }, abort.signal);
+  try {
+    await expect.poll(() => existsSync(probeStarted), { timeout: 5000 }).toBe(true);
+    abort.abort();
+    await expect.poll(() => existsSync(probeClosed), { timeout: 2000 }).toBe(true);
+    expect(await result).toBe(2);
+    expect(stdout).not.toHaveBeenCalled();
+    expect(stderr).toHaveBeenCalledWith('studio: interrupted: the detached studio was stopped\n');
+    expect(readSession(dir)).toBeUndefined();
+  } finally {
+    abort.abort();
+    try {
+      await result;
+    } finally {
+      await local(root, ['down'], { entry: up.entry, termGraceMs: 200 });
+    }
+  }
+});
 
 test('a hello timeout stops and reaps a real detached child and its Claude group', async () => {
   const { root, dir, env, control } = project();

@@ -72,6 +72,7 @@ export interface UpSeams {
 
 const WEB_DIST = fileURLToPath(new URL('../../../apps/web/dist', import.meta.url));
 const DETACH_TIMEOUT_MS = 120_000;
+const STATUS_PROBE_TIMEOUT_MS = 5000;
 const TERM_GRACE_MS = 10_000;
 const LOG_TAIL_BYTES = 64 * 1024;
 
@@ -258,12 +259,16 @@ async function stopDetached(
   return signalled ? 'stopped' : 'missing';
 }
 
-function detachedStatus(session: Session, timeoutMs: number): Promise<string | undefined> {
+function detachedStatus(
+  session: Session,
+  timeoutMs: number,
+  abort: AbortSignal,
+): Promise<string | undefined> {
   return new Promise((resolve) => {
     let status: string | undefined;
     const req = get(
       `${serverUrl(session.port)}api/status`,
-      { agent: false, headers: { authorization: `Bearer ${session.token}` } },
+      { agent: false, headers: { authorization: `Bearer ${session.token}` }, signal: abort },
       (res) => {
         let body = '';
         res.setEncoding('utf8');
@@ -323,10 +328,12 @@ async function startDetached(
   } catch (error) {
     return cannotRun(io, `cannot launch the detached studio: ${(error as Error).message}`);
   }
+  const polling = new AbortController();
   let exited = false;
   const done = new Promise<void>((resolve) => {
     const markExited = () => {
       exited = true;
+      polling.abort();
       resolve();
     };
     child.once('error', markExited);
@@ -337,6 +344,7 @@ async function startDetached(
   let interrupted = false;
   const interrupt = () => {
     interrupted = true;
+    polling.abort();
   };
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', interrupt);
@@ -347,12 +355,15 @@ async function startDetached(
       const nextPoll = Date.now() + 100;
       const session = readSession(dir);
       if (session && session.pid === child.pid) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
         const status = await detachedStatus(
           session,
-          Math.min(100, Math.max(1, deadline - Date.now())),
+          Math.min(STATUS_PROBE_TIMEOUT_MS, remaining),
+          polling.signal,
         );
         if (interrupted) break;
-        if (!exited && status === 'connected' && Date.now() <= deadline) {
+        if (!exited && status === 'connected' && Date.now() < deadline) {
           io.stdout(`studio is at ${serverUrl(session.port, session.token)}\n`);
           return EXIT.ok;
         }
