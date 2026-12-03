@@ -3,9 +3,12 @@ import { DartSyntaxError, type Token, tokenizeDart } from './dart-tokens.js';
 import { ItemCollector, type ItemDraft } from './inventory.js';
 
 type Value = { k: 'num'; v: number } | { k: 'str'; v: string } | { k: 'color'; c: Rgba } | null;
+type Range = [start: number, end: number];
+type AssignmentValues = Map<string, Value>;
 
 interface Seg {
   name: string;
+  start: number;
   /** Token range inside the parentheses, when the segment is a call. */
   args?: [start: number, end: number] | undefined;
 }
@@ -45,6 +48,7 @@ interface Member {
   locals: Map<string, [number, number]>;
   /** Names that stand for no one value here: parameters, and locals that can be assigned again. */
   shadow: Set<string>;
+  body?: { start: number; reassigned: Set<string> };
 }
 
 interface ClassInfo {
@@ -403,7 +407,13 @@ export class DartScanner {
     return entry.value;
   }
 
-  private lookup(f: SourceFile, names: string[], scope: Member | undefined): Value {
+  private lookup(
+    f: SourceFile,
+    names: string[],
+    scope: Member | undefined,
+    at: number,
+    assignmentValues: AssignmentValues | undefined,
+  ): Value {
     const imports = names.length > 1 ? f.prefixes.get(names[0] as string) : undefined;
     if (imports) {
       if (names.length > 3) return null;
@@ -413,19 +423,26 @@ export class DartScanner {
     }
     if (names.length === 1) {
       const name = names[0] as string;
-      if (scope?.shadow.has(name) && !scope.locals.has(name)) return null;
-      const local = scope?.locals.get(name);
-      if (local) {
-        // A local resolves within its own function, only once: no loop through itself.
-        const key = `${f.path}#${scope?.start}#${name}`;
-        if (this.localsRunning.has(key)) return null;
-        this.localsRunning.add(key);
-        try {
-          return this.evalRange(f, local[0], local[1], scope);
-        } finally {
-          this.localsRunning.delete(key);
+      const body = scope?.body;
+      // Initializers of branch-local aliases also need to be read in their own block.
+      const useFlow =
+        body && (body.reassigned.has(name) || (assignmentValues && scope.locals.has(name)));
+      if (useFlow) {
+        const writes = localWritesAt(f, body.start, scope.end - 1, name, at);
+        if (writes !== undefined) {
+          const values = assignmentValues ?? new Map();
+          let known: Exclude<Value, null> | undefined;
+          for (const range of writes) {
+            const value = this.evalLocal(f, scope, range, values);
+            if (!value || (known && !sameValue(known, value))) return null;
+            known = value;
+          }
+          return known ?? null;
         }
       }
+      if (scope?.shadow.has(name) && !scope.locals.has(name)) return null;
+      const local = useFlow ? undefined : scope?.locals.get(name);
+      if (local) return this.evalLocal(f, scope, local);
       const entry =
         (scope?.className && this.constEntry(f, `${scope.className}.${name}`)) ||
         this.constEntry(f, name);
@@ -439,6 +456,27 @@ export class DartScanner {
   }
 
   private readonly localsRunning = new Set<string>();
+
+  private evalLocal(
+    f: SourceFile,
+    scope: Member | undefined,
+    [start, end]: Range,
+    assignmentValues?: AssignmentValues,
+  ): Value {
+    const key = `${f.path}#${start}`;
+    const cached = assignmentValues?.get(key);
+    if (cached !== undefined) return cached;
+    if (this.localsRunning.has(key)) return null;
+    this.localsRunning.add(key);
+    try {
+      const value = this.evalRange(f, start, end, scope, assignmentValues);
+      // Separate branches can depend on the same earlier assignment.
+      assignmentValues?.set(key, value);
+      return value;
+    } finally {
+      this.localsRunning.delete(key);
+    }
+  }
 
   private parseChain(f: SourceFile, i: number): Chain | undefined {
     const { tokens: t, pair } = f;
@@ -466,7 +504,7 @@ export class DartScanner {
         args = [j + 1, pair[j] as number];
         j = (pair[j] as number) + 1;
       }
-      segs.push({ name, args });
+      segs.push({ name, start: i, args });
       const dot = t[j] as Token | undefined;
       if ((dot?.text === '.' || dot?.text === '?.') && (t[j + 1] as Token)?.type === 'ident') {
         i = j + 1;
@@ -499,7 +537,13 @@ export class DartScanner {
   }
 
   /** Evaluates an expression's tokens; `null` when anything in it is out of reach. */
-  private evalRange(f: SourceFile, start: number, end: number, scope: Member | undefined): Value {
+  private evalRange(
+    f: SourceFile,
+    start: number,
+    end: number,
+    scope: Member | undefined,
+    assignmentValues?: AssignmentValues,
+  ): Value {
     const { tokens: t } = f;
     let pos = start;
     const peek = () => (pos < end ? (t[pos] as Token) : undefined);
@@ -516,7 +560,7 @@ export class DartScanner {
       }
       if (tok.text === '(') {
         const close = f.pair[pos] as number;
-        const inner = this.evalRange(f, pos + 1, close, scope);
+        const inner = this.evalRange(f, pos + 1, close, scope, assignmentValues);
         pos = close + 1;
         return inner;
       }
@@ -524,7 +568,7 @@ export class DartScanner {
         const chain = this.parseChain(f, pos);
         if (!chain || chain.end > end) return undefined;
         pos = chain.end;
-        return this.evalChain(f, chain.segs, scope);
+        return this.evalChain(f, chain.segs, scope, assignmentValues);
       }
       return undefined;
     };
@@ -570,7 +614,12 @@ export class DartScanner {
     return value === undefined || pos !== end ? null : value;
   }
 
-  private evalChain(f: SourceFile, segs: Seg[], scope: Member | undefined): Value {
+  private evalChain(
+    f: SourceFile,
+    segs: Seg[],
+    scope: Member | undefined,
+    assignmentValues?: AssignmentValues,
+  ): Value {
     const last = segs[segs.length - 1] as Seg;
     const names = segs.map((s) => s.name);
     const callInside = segs.slice(0, -1).some((s) => s.args);
@@ -578,11 +627,11 @@ export class DartScanner {
       const args = this.splitArgs(f, last.args);
       const num = (a: Arg | undefined): number | undefined => {
         if (!a) return undefined;
-        const v = this.evalRange(f, a.start, a.end, scope);
+        const v = this.evalRange(f, a.start, a.end, scope, assignmentValues);
         return v?.k === 'num' ? v.v : undefined;
       };
       if (segs.length > 1 && (last.name === 'withValues' || last.name === 'withOpacity')) {
-        const receiver = this.evalChain(f, segs.slice(0, -1), scope);
+        const receiver = this.evalChain(f, segs.slice(0, -1), scope, assignmentValues);
         if (receiver?.k !== 'color') return null;
         const x = num(last.name === 'withOpacity' ? args[0] : args.find((a) => a.name === 'alpha'));
         if (x === undefined) return null;
@@ -621,7 +670,9 @@ export class DartScanner {
               };
         }
         case 'Color.alphaBlend': {
-          const [fg, bg] = args.slice(0, 2).map((x) => this.evalRange(f, x.start, x.end, scope));
+          const [fg, bg] = args
+            .slice(0, 2)
+            .map((x) => this.evalRange(f, x.start, x.end, scope, assignmentValues));
           return args.length === 2 && fg?.k === 'color' && bg?.k === 'color'
             ? { k: 'color', c: alphaBlend(fg.c, bg.c) }
             : null;
@@ -641,7 +692,7 @@ export class DartScanner {
       const w = WEIGHTS[names[1] as string];
       return w === undefined ? null : { k: 'num', v: w };
     }
-    return this.lookup(f, names, scope);
+    return this.lookup(f, names, scope, (segs[0] as Seg).start, assignmentValues);
   }
 
   /** Whether an expression is one of the color forms the scanner lists. */
@@ -1029,13 +1080,18 @@ function pairBrackets(tokens: Token[]): Int32Array {
   return pair;
 }
 
-/** `const x = ...;` and `final x = ...;` inside a function body, for names that resolve locally. */
+/** Finds local initializers and names that need to be resolved at the point of use. */
 function collectLocals(f: SourceFile, member: Member, start: number, end: number): void {
   const { tokens: t, pair } = f;
   for (let i = start; i < end; i++) {
     const tok = t[i] as Token;
     if (tok.text !== '=' || (t[i - 1] as Token | undefined)?.type !== 'ident') continue;
     const before = t[i - 2] as Token | undefined;
+    const name = (t[i - 1] as Token).text;
+    if (t[start - 1]?.text === '{' && ['{', '}', ';', ')', 'else'].includes(before?.text ?? '')) {
+      member.body ??= { start, reassigned: new Set() };
+      member.body.reassigned.add(name);
+    }
     if (!before || !(before.type === 'ident' || before.text === '>' || before.text === '?'))
       continue;
     // `const` and `final` only: another local can be assigned again, and then names no one value.
@@ -1046,16 +1102,156 @@ function collectLocals(f: SourceFile, member: Member, start: number, end: number
       k--;
     }
     if (!immutable) {
-      member.shadow.add((t[i - 1] as Token).text);
+      member.shadow.add(name);
       continue;
     }
     let j = i + 1;
     while (j < end && (t[j] as Token).text !== ';' && (t[j] as Token).text !== ',') {
       j = ['(', '[', '{'].includes((t[j] as Token).text) ? (pair[j] as number) + 1 : j + 1;
     }
-    const name = (t[i - 1] as Token).text;
     if (!member.locals.has(name)) member.locals.set(name, [i + 1, j]);
   }
+}
+
+type Binding = { declaration: number; writes: Range[] } | undefined;
+
+/** Reaching assignments for one name. An empty set means a path has an unknown value. */
+function localWritesAt(
+  f: SourceFile,
+  start: number,
+  end: number,
+  name: string,
+  at: number,
+): Range[] | undefined {
+  const { tokens: t, pair } = f;
+  if (at < start || at >= end) return undefined;
+  const text = (i: number) => t[i]?.text;
+  const closeAt = (i: number) => pair[i] ?? -1;
+  let unsupported = false;
+
+  // An opaque expression might write the name via an assignment, increment or pattern.
+  const checkOpaque = (from: number, to: number, compound = false) => {
+    let mentionsName = false;
+    let writes = false;
+    for (let i = from; i < to; i++) {
+      const { text: token, type, value } = t[i] as Token;
+      if (type === 'string' && value === null && token.includes(name)) unsupported = true;
+      if (i < at && at < to && (token === '=>' || (token === '{' && at < closeAt(i)))) {
+        unsupported = true;
+      }
+      mentionsName ||= token === name;
+      writes ||=
+        (token.endsWith('=') && !['==', '!=', '<=', '>='].includes(token)) ||
+        ((token === '+' || token === '-') && token === text(i + 1)) ||
+        (['<', '>'].includes(token) && text(i + 1) === `${token}=`);
+    }
+    unsupported ||= mentionsName && (writes || compound);
+  };
+
+  const block = (from: number, to: number, incoming: Binding, depth: number): Binding => {
+    let binding = incoming;
+    for (let i = from; i < to && i < at && !unsupported; ) {
+      [i, binding] = statement(i, to, binding, depth);
+    }
+    return binding;
+  };
+
+  const statement = (
+    i: number,
+    limit: number,
+    incoming: Binding,
+    depth: number,
+  ): [number, Binding] => {
+    if (depth > 64 || i >= limit) {
+      unsupported = true;
+      return [limit, incoming];
+    }
+    if (text(i) === '{') {
+      const close = closeAt(i);
+      const inner = block(i + 1, close, incoming, depth + 1);
+      // Leaving a block restores the outer binding if the block declared the same name.
+      return [
+        close + 1,
+        at < close || inner?.declaration === incoming?.declaration ? inner : incoming,
+      ];
+    }
+    if (text(i) === 'if' && text(i + 1) === '(') {
+      const close = closeAt(i + 1);
+      checkOpaque(i + 2, close);
+      unsupported ||= t.slice(i + 2, close).some((token) => token.text === 'case');
+      if (at <= close || unsupported) return [close + 1, incoming];
+      const [afterThen, then] = statement(close + 1, limit, incoming, depth + 1);
+      if (at < afterThen) return [afterThen, then];
+      const [afterElse, otherwise] =
+        text(afterThen) === 'else' && at > afterThen
+          ? statement(afterThen + 1, limit, incoming, depth + 1)
+          : [afterThen, incoming];
+      if (at < afterElse) return [afterElse, otherwise];
+      if (!incoming) return [afterElse, incoming];
+      const left = then?.declaration === incoming.declaration ? then.writes : incoming.writes;
+      const right =
+        otherwise?.declaration === incoming.declaration ? otherwise.writes : incoming.writes;
+      const writes = left.length && right.length ? [...new Set([...left, ...right])] : [];
+      return [afterElse, { ...incoming, writes }];
+    }
+
+    let equal = i;
+    while (equal < limit && !['=', ';'].includes(text(equal) as string) && closeAt(equal) < 0)
+      equal++;
+    const lhs = equal - 1;
+    const hasRhs = text(equal) === '=';
+    // A qualified type can precede a declaration, but a dotted receiver isn't a local write.
+    const prefix = t.slice(i, lhs);
+    const declaration =
+      (hasRhs || text(equal) === ';') &&
+      lhs > i &&
+      t[lhs]?.type === 'ident' &&
+      text(lhs - 1) !== '.' &&
+      prefix.every(
+        (token) => token.type === 'ident' || ['?', '.', '<', '>', ','].includes(token.text),
+      ) &&
+      !['return', 'throw', 'yield', 'await'].includes(text(i) as string);
+    const assignment = hasRhs && lhs === i && t[lhs]?.type === 'ident';
+
+    // Track shadowing from a declaration list even when we can't read its individual initializers.
+    const typeEnd = prefix.findLastIndex((token) => token.text === '>');
+    let sibling = declaration
+      ? prefix.findIndex(
+          (token, j) => j > typeEnd && token.text === name && prefix[j + 1]?.text === ',',
+        )
+      : -1;
+    if (sibling >= 0) sibling += i;
+    let semi = equal;
+    let compound =
+      ['for', 'while', 'do', 'switch', 'try'].includes(text(i) as string) || text(i + 1) === ':';
+    while (semi < limit && text(semi) !== ';') {
+      const close = closeAt(semi);
+      compound ||= text(semi) === '{';
+      if (declaration && text(semi) === ',' && text(semi + 1) === name) sibling = semi + 1;
+      semi = close >= 0 ? close + 1 : semi + 1;
+    }
+    const simpleWrite = declaration || assignment;
+    checkOpaque(simpleWrite && hasRhs ? equal + 1 : i, semi, compound && !simpleWrite);
+    if (at <= semi) return [semi + 1, incoming];
+    if (sibling >= 0) return [semi + 1, { declaration: sibling, writes: [] }];
+    if (text(lhs) !== name) return [semi + 1, incoming];
+    // A late initializer runs on first read and can observe values written after its declaration.
+    const writes: Range[] =
+      hasRhs && !prefix.some((token) => token.text === 'late') ? [[equal + 1, semi]] : [];
+    if (declaration) return [semi + 1, { declaration: lhs, writes }];
+    if (assignment && incoming) return [semi + 1, { ...incoming, writes }];
+    return [semi + 1, incoming];
+  };
+
+  const result = block(start, end, undefined, 0);
+  return unsupported ? [] : result?.writes;
+}
+
+function sameValue(a: Exclude<Value, null>, b: Exclude<Value, null>): boolean {
+  if (a.k === 'color' && b.k === 'color') {
+    return a.c.r === b.c.r && a.c.g === b.c.g && a.c.b === b.c.b && a.c.a === b.c.a;
+  }
+  return a.k !== 'color' && b.k !== 'color' && a.k === b.k && a.v === b.v;
 }
 
 /** The URIs a file imports or exports, and the prefixes it gives them. */
