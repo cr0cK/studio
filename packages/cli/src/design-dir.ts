@@ -334,12 +334,33 @@ export interface Sources {
   unread: { file: string; reason: string }[];
 }
 
+/** Recognize the format-1 export manifest (HOF §1) without following a symbolic link. */
+function isExportBundle(dir: string): boolean {
+  const marker = join(dir, 'bundle.json');
+  try {
+    if (!lstatSync(marker, { throwIfNoEntry: false })?.isFile()) return false;
+    const { format, feature, studioVersion, head, dirty } = JSON.parse(
+      readFileSync(marker, 'utf8'),
+    ) as Record<string, unknown>;
+    return (
+      format === 1 &&
+      typeof feature === 'string' &&
+      typeof studioVersion === 'string' &&
+      (typeof head === 'string' || head === null) &&
+      typeof dirty === 'boolean'
+    );
+  } catch {
+    // An unreadable or malformed manifest is not evidence that these sources are generated.
+    return false;
+  }
+}
+
 /**
  * The Dart and CSS files under the given paths, taken from `cwd` (FND §6.1), by path relative to
  * `base`, the directory holding `design/`, so a location does not depend on where the command runs;
  * a path outside `base` is shown whole. Symbolic links met while walking are not
- * followed, the directories the scanner ignores and `.git` are not entered, and `skipDir` (the
- * design model itself) is not read back. Throws when a path does not exist.
+ * followed, and ignored directories, export bundles and `skipDir` (the design model itself)
+ * are not entered. Throws when a path does not exist.
  */
 export function readSources(
   inputs: string[],
@@ -367,11 +388,13 @@ export function readSources(
       const stat = lstatSync(path);
       if (stat.isSymbolicLink()) return 'a symbolic link';
       if (stat.isDirectory() && ignored.has(name)) return 'an ignored directory';
+      if (stat.isDirectory() && isExportBundle(path)) return 'a studio export bundle';
     }
 
     const stat = lstatSync(root);
     if (stat.isSymbolicLink()) return 'a symbolic link';
     if (ignored.has(basename(root))) return 'an ignored directory';
+    if (stat.isDirectory() && isExportBundle(root)) return 'a studio export bundle';
     return stat;
   };
   for (const input of inputs) {
@@ -436,7 +459,8 @@ export function readSources(
       )) {
         const full = join(dir, entry.name);
         if (entry.isDirectory()) {
-          if (!ignored.has(entry.name) && real(full) !== skipped) walk(full);
+          if (!ignored.has(entry.name) && real(full) !== skipped && !isExportBundle(full))
+            walk(full);
         } else if (entry.isFile() && isScanned(entry.name, false)) read(full);
       }
     };
