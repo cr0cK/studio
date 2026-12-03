@@ -102,8 +102,10 @@ afterEach(cleanup);
 test('idle waits through working and fires once after ready and a new idle period', async () => {
   const fake = fixture();
   const onIdle = vi.fn();
-  const studio = await fake.start(100, { idleStopMs: 300, onIdle });
-  await expect.poll(() => studio.agent?.pgid).toBeGreaterThan(1);
+  // The window must outlast the setup below, which a loaded runner can stretch past 300 ms.
+  const idleStopMs = 2000;
+  const studio = await fake.start(100, { idleStopMs, onIdle });
+  await expect.poll(() => studio.agent?.pgid, { timeout: idleStopMs }).toBeGreaterThan(1);
   const pgid = groupOf(studio);
   const planned = await postJson(studio.port, '/agent/plan', agent(studio), {
     level: 'page',
@@ -123,7 +125,7 @@ test('idle waits through working and fires once after ready and a new idle perio
     ).status,
   ).toBe(200);
   expect((await studio.bridge.snapshot()).iteration?.state).toBe('working');
-  await delay(500);
+  await delay(idleStopMs + 500);
   expect(onIdle).not.toHaveBeenCalled();
   expect(
     (
@@ -134,8 +136,8 @@ test('idle waits through working and fires once after ready and a new idle perio
     ).status,
   ).toBe(200);
   expect(onIdle).not.toHaveBeenCalled();
-  await expect.poll(() => onIdle.mock.calls.length).toBe(1);
-  await delay(350);
+  await expect.poll(() => onIdle.mock.calls.length, { timeout: idleStopMs * 5 }).toBe(1);
+  await delay(idleStopMs + 500);
   expect(onIdle).toHaveBeenCalledTimes(1);
   await studio.close();
   expectGroupGone(pgid);
