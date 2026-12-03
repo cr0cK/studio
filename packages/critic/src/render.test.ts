@@ -1,10 +1,14 @@
 import { readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test } from 'vitest';
 import { demoFiles, edit, errorIds, load, renderChecks, replaceIn } from './test-support.js';
+import { isolateTempDir } from './test-temp.js';
 import { KitWorker } from './worker-client.js';
 
 const TIMEOUT = 60_000;
+const sharedTempDir = tmpdir();
+beforeEach(isolateTempDir);
+
 const workers: KitWorker[] = [];
 afterEach(() => {
   for (const w of workers.splice(0)) w.close();
@@ -301,14 +305,15 @@ test(
 test(
   'closing the worker removes the kit directory of its process',
   async () => {
-    const files = edit(() => undefined);
-    const worker = new KitWorker(files, {}, 20_000);
+    const worker = new KitWorker(demoFiles(), {}, 20_000);
+    workers.push(worker);
     await worker.start();
     const before = readdirSync(tmpdir()).filter((n) => n.startsWith('studio-kit-'));
-    expect(before.length).toBeGreaterThan(0);
+    expect(before).toHaveLength(1);
+    expect(tmpdir()).not.toBe(sharedTempDir);
     worker.close();
     const after = readdirSync(tmpdir()).filter((n) => n.startsWith('studio-kit-'));
-    expect(after.length).toBeLessThan(before.length);
+    expect(after).toEqual([]);
   },
   TIMEOUT,
 );

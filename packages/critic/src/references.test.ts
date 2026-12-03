@@ -1,11 +1,14 @@
 import { type PlannedReference, referencePlan } from '@studio/core';
 import { chromium } from 'playwright';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { renderReferences } from './references.js';
 import { demoFonts, errorIds, fontedFiles, load, renderChecks, replaceIn } from './test-support.js';
+import { isolateTempDir } from './test-temp.js';
 import { KitWorker } from './worker-client.js';
 
 const TIMEOUT = 180_000;
+
+beforeEach(isolateTempDir);
 
 const workers: KitWorker[] = [];
 afterEach(() => {

@@ -2,8 +2,11 @@ import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 import { type Browser, chromium, type Page } from 'playwright';
-import { expect, type TestContext, test, vi } from 'vitest';
+import { beforeAll, expect, type TestContext, test, vi } from 'vitest';
 import { type BrowserSession, openBrowser, POOL_SIZE, RECYCLE_AFTER } from './browser.js';
+import { isolateTempDir } from './test-temp.js';
+
+beforeAll(isolateTempDir);
 
 async function openTestBrowser({ onTestFinished }: TestContext): Promise<BrowserSession> {
   const session = await openBrowser();

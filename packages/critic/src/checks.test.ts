@@ -1,6 +1,9 @@
-import { describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
 import { runRenderChecks } from './checks.js';
 import { demoFiles, edit, errorIds, load, renderChecks, replaceIn } from './test-support.js';
+import { isolateTempDir } from './test-temp.js';
+
+beforeEach(isolateTempDir);
 
 const TIMEOUT = 60_000;
 
