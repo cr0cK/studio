@@ -55,7 +55,7 @@ function resolve(value: PropValue | undefined, ctx: Ctx): unknown {
   return value;
 }
 
-function attrsOf(c: CNode, ctx: Ctx, kind: 'primitive' | 'kit'): Record<string, string> {
+export function attrsOf(c: CNode, ctx: Ctx, kind: 'primitive' | 'kit'): Record<string, string> {
   const drawing = ctx.page.id;
   const sheetNode = drawing.startsWith('@kit:') || (drawing.startsWith('@entity:') && !ctx.record);
   // Generated sheet paths repeat across sheets. Record view nodes keep their model identities.
