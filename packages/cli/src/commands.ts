@@ -321,13 +321,19 @@ export function runImpact(args: string[], io: Io): number {
   if (targets.length !== 1) return cannotRun(io, 'impact takes one target');
   const where = locate(io);
   if ('error' in where) return cannotRun(io, where.error);
-  const { model, fatal } = loadModel(readDesignFiles(where.root));
+  const target = targets[0] as string;
+  const files = readDesignFiles(where.root);
+  const removed =
+    target.startsWith('design/') &&
+    !Object.hasOwn(files, target) &&
+    changedFiles(where.root)?.removed.includes(target);
+  const { model, fatal } = loadModel(removed ? readHeadFiles(where.root) : files);
   if (fatal) return cannotRun(io, fatal.message);
-  const result = impactOf(model, targets[0] as string);
+  const result = impactOf(model, target);
   if (result.kinds.length === 0) {
     return cannotRun(
       io,
-      `unknown target ${targets[0]}: not a component, token, entity, archetype, pattern, layout or file of design/`,
+      `unknown target ${target}: not a component, token, entity, archetype, pattern, layout or file of design/`,
     );
   }
   io.stdout(
