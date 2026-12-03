@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { lstatSync, mkdirSync } from 'node:fs';
+import { devNull } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { loadModel } from '@studio/core';
@@ -16,19 +18,13 @@ import { EXIT, type Io, runInit } from './commands.js';
 import { resolveCommit } from './design-dir.js';
 import { SdpError } from './sdp-error.js';
 import { specPath } from './sdp-paths.js';
-import {
-  captureIo,
-  discoverStudio,
-  featureDir,
-  fetchStatus,
-  readIfPresent,
-  readText,
-} from './sdp-project.js';
+import { captureIo, discoverStudio, featureDir, fetchStatus, readText } from './sdp-project.js';
 import { type openInput, openOutput } from './sdp-schemas.js';
 import { runUp } from './up.js';
 
 const NO_AGENT = 'studio runs without an art director: stop it and call open again';
 const HELLO_TIMEOUT = 120_000;
+const DESIGN_IGNORE = 'design/.gitignore';
 
 function normalizeCode(raw: string): string {
   const code = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -56,6 +52,26 @@ async function commit(root: string, paths: string[], summary: string): Promise<v
   if (!result.ok) throw new SdpError('studio-failed', result.error.message);
 }
 
+function committedIgnore(root: string): string {
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', `core.hooksPath=${devNull}`, ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 5000,
+      killSignal: 'SIGKILL',
+    });
+  const [mode, blob] = git(
+    'ls-tree',
+    '--format=%(objectmode) %(objectname)',
+    'HEAD',
+    '--',
+    DESIGN_IGNORE,
+  )
+    .trim()
+    .split(' ');
+  return mode?.startsWith('100') && blob ? git('cat-file', 'blob', blob) : '';
+}
+
 async function prepareDesign(root: string, io: Io) {
   const design = lstatSync(join(root, 'design'), { throwIfNoEntry: false });
   if (!design) {
@@ -74,11 +90,19 @@ async function prepareDesign(root: string, io: Io) {
   if (errors.length > 0)
     throw new SdpError('invalid-model', 'the design model has schema errors', errors);
 
-  const ignore = readIfPresent(join(root, 'design', '.gitignore')) ?? '';
-  const lines = new Set(ignore.split('\n').map((line) => line.trim()));
+  const ignore = lstatSync(join(root, DESIGN_IGNORE), { throwIfNoEntry: false });
+  if (ignore && !ignore.isFile())
+    throw new SdpError('studio-failed', `${DESIGN_IGNORE} is not a regular file`);
+
+  // Studio may already have added these lines in the working tree.
+  const lines = new Set(
+    committedIgnore(root)
+      .split('\n')
+      .map((line) => line.trim()),
+  );
   if (GITIGNORE_LINES.some((line) => !lines.has(line))) {
     ensureGitignore(root);
-    await commit(root, ['design/.gitignore'], 'ignore studio files');
+    await commit(root, [DESIGN_IGNORE], 'ignore studio files');
   }
 }
 

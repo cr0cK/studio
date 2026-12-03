@@ -154,6 +154,42 @@ test('open commits only missing ignore lines when starting a studio on a detache
   expect(existsSync(join(root, '.git', 'hook-ran'))).toBe(false);
 });
 
+test('open commits ignore lines added by studio up only when HEAD lacks them', async () => {
+  const root = project({ design: true });
+  const ignore = join(root, 'design', '.gitignore');
+  writeFileSync(ignore, '/.studio/\n');
+  commit(root, 'incomplete ignore');
+  const env = fakeClaude(root);
+  execFileSync(process.execPath, [BIN, 'up', '--detach'], {
+    cwd: root,
+    env: { ...process.env, ...env },
+    timeout: 10_000,
+  });
+  const ignoreLines = '/.studio/\n/.render/\n/.export/\n';
+  expect(readFileSync(ignore, 'utf8')).toBe(ignoreLines);
+  const designNotes = join(root, 'design', 'DESIGN.md');
+  const updatedNotes = `${readFileSync(designNotes, 'utf8')}\nPending design note.\n`;
+  writeFileSync(designNotes, updatedNotes);
+  const draft = join(root, 'design', 'draft.txt');
+  writeFileSync(draft, 'untracked draft\n');
+
+  const client = await connectSdp(root);
+  await expectCall(client, 'open', { feature: 'orders', spec }, opened('orders'));
+  expect(git(root, 'show', '--name-only', '--format=%s', 'HEAD')).toBe(
+    'design: ignore studio files\n\ndesign/.gitignore',
+  );
+  expect(git(root, 'show', 'HEAD:design/.gitignore')).toBe(ignoreLines.trimEnd());
+  expect(git(root, 'diff', '--cached', '--name-only')).toBe('');
+  expect(readFileSync(designNotes, 'utf8')).toBe(updatedNotes);
+  expect(readFileSync(draft, 'utf8')).toBe('untracked draft\n');
+
+  const head = git(root, 'rev-parse', 'HEAD');
+  writeFileSync(ignore, '/.studio/\n');
+  await expectCall(client, 'open', { feature: 'orders', spec }, opened('orders'));
+  expect(git(root, 'rev-parse', 'HEAD')).toBe(head);
+  expect(readFileSync(ignore, 'utf8')).toBe('/.studio/\n');
+});
+
 test('open refuses a live no-agent studio and leaves a trimmed ignore file alone', async () => {
   const root = project({ design: true });
   const base = git(root, 'rev-parse', 'HEAD');

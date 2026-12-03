@@ -11,6 +11,9 @@ item. Tool failures set `isError: true` and put `{ code, message, findings? }` i
 envelope. A malformed tool argument returns `invalid-input`. Malformed MCP requests and unknown
 tool names return protocol errors.
 
+On `SIGTERM` or `SIGINT`, the server closes and exits within 15 seconds. If shutdown has to be
+forced, the exit code is 143 for `SIGTERM` or 130 for `SIGINT`.
+
 ## Tool schemas
 
 These are the strict object schemas in `packages/cli/src/sdp-schemas.ts`. Unlisted properties are
@@ -70,9 +73,11 @@ It uppercases the code and drops characters outside `A–Z` and `0–9`. The res
 a letter and have two to eight characters.
 
 Initializes a missing `design/` and commits it as `design: init`, or commits a repair of missing
-ignore lines as `design: ignore studio files`. It creates the feature directory and starts a
-detached Studio if needed. The returned URL has no access token. Opening the active feature
-leaves the Studio state as it is, delivers no event, and returns `active: true, queuedBehind: null`.
+ignore lines at `HEAD` as `design: ignore studio files`. It creates the feature directory and
+starts a detached Studio if needed. The returned URL has no access token. Opening the active
+feature leaves the Studio state as it is, delivers no event, and returns
+`active: true, queuedBehind: null`, even after Studio restarts. To have a new art director session
+pick up unfinished work, the owner opens the Studio page with `studio url` and writes there.
 If another feature's iteration is open, `active` is false and `queuedBehind`
 is that iteration's ID. A later switch request replaces the queued one. Studio delivers the
 queued request once the iteration ends.
@@ -120,6 +125,10 @@ Exports the feature from the commit resolved by `HEAD`, including its reference 
 refuses an open iteration before checking for uncommitted changes under `design/`. Ignored
 files do not count as changes. Export refuses an explicit stage earlier than `pages` and requires
 the model to pass the export checks. The returned `head` identifies the exported commit.
+
+Once started, an export runs to completion even if the client sends `notifications/cancelled`.
+Each `studio mcp --sdp` process runs `open` and `export` calls one at a time, so later calls to
+either tool wait for the export to finish.
 
 `out` is resolved from the repository root, with the nearest existing ancestor resolved through
 symlinks. The destination must be inside the repository. It must neither contain `design/` nor
