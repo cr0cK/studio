@@ -43,6 +43,7 @@ export { generateTokenFiles, type TokenOutputs, tokenMemberName } from './handof
 export { renderIA } from './ia.js';
 export { type ImpactTarget, impactOf, impactOfFiles } from './impact.js';
 export { initFiles } from './init.js';
+export { resolveKitImport } from './kit-import.js';
 export { LAYOUT_PAGE_ID, layoutPage } from './layout-page.js';
 export {
   type Fatal,

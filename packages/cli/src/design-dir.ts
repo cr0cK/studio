@@ -16,7 +16,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url';
 import { IGNORED_DIRS, isScanned } from '@studio/core';
 
-const TEXT = /\.(json|md|tsx?|css|svg)$/;
+const TEXT = /\.(json|md|[jt]sx?|css|svg)$/;
 
 function isRealDirectory(path: string): boolean {
   try {

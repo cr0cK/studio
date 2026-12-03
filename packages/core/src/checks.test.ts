@@ -367,6 +367,15 @@ describe('kit source checks', () => {
     );
     expect(run(files)).toEqual([]);
   });
+  test('kit-import: JavaScript helpers resolve and their imports are checked', () => {
+    const helper = 'design/kit/web/theme.js';
+    const files = editText(base, tsx, (t) => withLine(t, "import './theme';"));
+    files[helper] = "import './theme-options';";
+    files['design/kit/web/theme-options/index.ts'] = 'export {};';
+    expect(run(files)).toEqual([]);
+    files[helper] = "import './theme-options.js';";
+    at(only(files, 'kit-import'), helper, { line: 1 });
+  });
   test('kit-suspense: Suspense, lazy, use(', () => {
     for (const line of [
       "import { Suspense } from 'react';",

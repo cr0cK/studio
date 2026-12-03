@@ -1,32 +1,23 @@
 import { writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { resolveKitImport } from '@studio/core';
 import type { KitMap } from '@studio/renderer-web';
 import { describeThrown } from '@studio/renderer-web';
-import { build, type Message, type Plugin } from 'esbuild';
+import { build, type Loader, type Message, type Plugin } from 'esbuild';
 
 const require = createRequire(import.meta.url);
 /** studio's own React, shared by the kit bundles and the server renderer (FND §3). */
 const REACT = require.resolve('react');
 const JSX_RUNTIME = require.resolve('react/jsx-runtime');
 
-const EXTENSIONS = ['', '.tsx', '.ts', '.css', '/index.tsx', '/index.ts'];
-
-function resolveRelative(importer: string, spec: string, files: Record<string, string>) {
-  const parts = importer.split('/').slice(0, -1);
-  for (const seg of spec.split('/')) {
-    if (seg === '..') parts.pop();
-    else if (seg !== '.') parts.push(seg);
-  }
-  const base = parts.join('/');
-  // `./Button.js` names `./Button.tsx` in a TypeScript source.
-  const stripped = base.replace(/\.js$/, '');
-  for (const candidate of [base, stripped]) {
-    for (const ext of EXTENSIONS) if (candidate + ext in files) return candidate + ext;
-  }
-  return undefined;
-}
+const LOADERS: Partial<Record<string, Loader>> = {
+  '.tsx': 'tsx',
+  '.jsx': 'jsx',
+  '.js': 'js',
+  '.json': 'json',
+};
 
 function plugin(files: Record<string, string>): Plugin {
   return {
@@ -42,7 +33,7 @@ function plugin(files: Record<string, string>): Plugin {
         external: true,
       }));
       b.onResolve({ filter: /^\.{1,2}\// }, (args) => {
-        const path = resolveRelative(args.importer, args.path, files);
+        const { path } = resolveKitImport(files, args.importer, args.path);
         return path
           ? { path, namespace: 'studio' }
           : { errors: [{ text: `cannot resolve "${args.path}" under design/kit/web/` }] };
@@ -55,7 +46,7 @@ function plugin(files: Record<string, string>): Plugin {
       b.onLoad({ filter: /.*/, namespace: 'studio' }, (args) => {
         const contents = files[args.path] ?? '';
         if (args.path.endsWith('.css')) return { contents: '', loader: 'js' };
-        return { contents, loader: args.path.endsWith('.tsx') ? 'tsx' : 'ts' };
+        return { contents, loader: LOADERS[extname(args.path)] ?? 'ts' };
       });
     },
   };

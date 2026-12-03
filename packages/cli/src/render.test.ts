@@ -218,6 +218,19 @@ describe('studio check --changed', () => {
     expect((await pagesOf(dir)).calls[0]?.pages).toEqual(['notes-list']);
   });
 
+  test('a deleted kit dependency is reached through a JavaScript helper on HEAD', async () => {
+    const dir = project();
+    const kit = join(dir, 'design/kit/web');
+    const component = join(kit, 'Switch.tsx');
+    const dependency = join(kit, 'theme-options.ts');
+    writeFileSync(component, `import './theme';\n${readFileSync(component, 'utf8')}`);
+    writeFileSync(join(kit, 'theme.js'), "import './theme-options';");
+    writeFileSync(dependency, 'export {};');
+    commit(dir);
+    rmSync(dependency);
+    expect((await pagesOf(dir)).calls[0]?.pages).toEqual(['settings']);
+  });
+
   test('a changed page that does not load keeps its schema error', async () => {
     const dir = project(commit);
     writeFileSync(join(dir, 'design/pages/settings/settings.json'), '{');
