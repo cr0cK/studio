@@ -1,12 +1,16 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
+  closeSync,
+  constants,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   symlinkSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -20,6 +24,7 @@ import {
 import { callStudio, readSession, studioDirOf, writeSdpState } from '@studio/server';
 import { afterEach, expect, test } from 'vitest';
 import { BIN } from './bridge-support.js';
+import { statusOutput } from './sdp-schemas.js';
 import {
   cleanupSdp,
   commit,
@@ -449,18 +454,19 @@ test('reports every offline status field using disk state, journal and page sche
     pages: 3,
     states: 12,
   };
-  for (const [outcome, state] of [
-    ['ready', 'ready'],
-    ['accepting', 'ready'],
-    ['failed', 'failed'],
-    ['refusing', 'refusing'],
-    ['planned', 'failed'],
-    ['working', 'failed'],
+  for (const [outcome, state, awaiting] of [
+    ['ready', 'ready', 'owner'],
+    ['accepting', 'accepting', null],
+    ['failed', 'failed', 'owner'],
+    ['refusing', 'refusing', 'owner'],
+    ['planned', 'failed', 'owner'],
+    ['working', 'failed', 'owner'],
   ]) {
     const contents = `${history.join('\n')}\n${JSON.stringify({ id: 3, outcome, feature: 'home' })}\n`;
     writeFileSync(journal, contents);
     await expectCall(client, 'status', notes, {
       ...expected,
+      awaiting,
       iteration: { ...expected.iteration, state },
     });
     expect(readFileSync(journal, 'utf8')).toBe(contents);
@@ -478,4 +484,97 @@ test('reports every offline status field using disk state, journal and page sche
     iteration: null,
     awaiting: null,
   });
+});
+
+test('reports the same awaiting status offline and during Accept recovery', async () => {
+  const root = project({ design: true });
+  const dir = studioDirOf(root);
+  mkdirSync(dir);
+  writeSdpState(dir, { active: notes.feature, queued: null });
+  const head = git(root, 'rev-parse', 'HEAD');
+  const branch = git(root, 'branch', '--show-current');
+  const model = join(root, 'design', 'studio.json');
+  writeFileSync(model, readFileSync(model, 'utf8').replace('"Notes"', '"My Notes"'));
+  git(root, 'add', '--', 'design/studio.json');
+  const tree = git(root, 'write-tree');
+  const pendingCommit = git(root, 'commit-tree', tree, '-p', head, '-m', 'design: Notes');
+  git(root, 'reset', '-q', '--', 'design/studio.json');
+  const started = '2026-12-02T00:00:00.000Z';
+  const ready = {
+    id: 1,
+    request: 'Design the notes',
+    annotations: [],
+    branch,
+    baseline: head,
+    feature: notes.feature,
+    started,
+    ready: started,
+    snapshot: git(root, 'rev-parse', `${pendingCommit}:design`),
+    summary: 'Notes',
+    ended: null,
+  };
+  const records = [
+    { ...ready, ready: null, snapshot: null, summary: null, outcome: 'planned' },
+    { ...ready, outcome: 'ready' },
+    { ...ready, outcome: 'accepting' },
+  ];
+  writeFileSync(
+    join(dir, 'iterations.jsonl'),
+    `${records.map((record) => JSON.stringify(record)).join('\n')}\n`,
+  );
+  const operation = {
+    type: 'accept',
+    id: 1,
+    revision: 3,
+    intent: { branch, head, commit: pendingCommit },
+  };
+  writeFileSync(join(dir, 'iteration-operations.jsonl'), `${JSON.stringify(operation)}\n`);
+
+  const env = fakeClaude(root);
+  const gate = join(root, '.git', 'accept-recovery');
+  execFileSync('mkfifo', [gate]);
+  // Hold the ref lookup in recoverAccept until both status reads have completed.
+  writeFileSync(
+    join(root, '.git', 'test-bin', 'git'),
+    `#!/bin/sh
+export PATH="\${PATH#*:}"
+case "$*" in
+  *' show-ref --exists '*) IFS= read -r release < .git/accept-recovery ;;
+esac
+exec git "$@"
+`,
+    { mode: 0o755 },
+  );
+  const fd = openSync(gate, constants.O_RDWR);
+  try {
+    const client = await connectSdp(root, env);
+    const status = async () =>
+      statusOutput.parse(
+        (await client.callTool({ name: 'status', arguments: notes })).structuredContent,
+      );
+    const offline = await status();
+    expect(offline).toMatchObject({ running: false });
+    const iteration = { id: 1, state: 'accepting', feature: notes.feature };
+    const opening = client.callTool({ name: 'open', arguments: { ...notes, spec } });
+    void opening.catch(() => undefined);
+    try {
+      // The restarted studio serves status before the agent's hello can finish.
+      await waitForStudioSession(root);
+      const live = await status();
+      expect(live).toMatchObject({ running: true, iteration });
+      expect(offline.awaiting).toBe(live.awaiting);
+      expect(offline).toMatchObject({ awaiting: null, iteration });
+    } finally {
+      writeSync(fd, '\n');
+      expect(await opening).toMatchObject({
+        structuredContent: { active: true, queuedBehind: null },
+      });
+    }
+    expect(await status()).toMatchObject({
+      awaiting: 'owner',
+      iteration: { ...iteration, state: 'ready' },
+    });
+  } finally {
+    closeSync(fd);
+  }
 });

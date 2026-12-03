@@ -1,5 +1,11 @@
 import { join } from 'node:path';
-import { readJournalSummary, readSdpState, serverUrl, studioDirOf } from '@studio/server';
+import {
+  readJournalSummary,
+  readSdpState,
+  sdpAwaiting,
+  serverUrl,
+  studioDirOf,
+} from '@studio/server';
 import type { z } from 'zod';
 import type { Io } from './commands.js';
 import { featurePages, readDecisions } from './sdp-decisions.js';
@@ -29,17 +35,15 @@ function offlineStatus(root: string, feature: string): z.infer<typeof liveStatus
   const { open } = journal;
   const iteration = open && {
     ...open,
-    state:
-      open.state === 'accepting'
-        ? 'ready'
-        : open.state === 'planned' || open.state === 'working'
-          ? 'failed'
-          : open.state,
+    state: open.state === 'planned' || open.state === 'working' ? 'failed' : open.state,
   };
   return liveStatus.parse({
     agent: 'none',
     starting: false,
-    awaiting: iteration ? 'owner' : null,
+    awaiting: sdpAwaiting(iteration?.state, {
+      // Recovery surfaces an interrupted Refuse as a retry for the owner.
+      refuseFailed: iteration?.state === 'refusing',
+    }),
     findings: null,
     active: state.active,
     queued: state.queued?.feature ?? null,

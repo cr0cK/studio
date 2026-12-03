@@ -25,6 +25,29 @@ export interface SdpState {
   queued: SdpOpen | null;
 }
 
+export function sdpAwaiting(
+  state: IterationRecord['outcome'] | undefined,
+  {
+    refuseFailed = false,
+    hasPendingOwnerAction = (): boolean => false,
+    agentEnded = false,
+    hasPendingAgentEvent = (): boolean => false,
+  } = {},
+): 'owner' | 'agent' | null {
+  if (
+    state === 'ready' ||
+    state === 'failed' ||
+    (state === 'refusing' && refuseFailed) ||
+    hasPendingOwnerAction()
+  ) {
+    return 'owner';
+  }
+  if (!agentEnded && (state === 'planned' || state === 'working' || hasPendingAgentEvent())) {
+    return 'agent';
+  }
+  return null;
+}
+
 export function sdpFeature(input: unknown): string {
   const feature = text(input, 'feature');
   if (!featureName.test(feature))
