@@ -422,6 +422,17 @@ describe('what a reference draws with', () => {
       address: '//x/a.png',
     },
     {
+      kind: 'a scheme-relative image-set() string supplied by a custom property in a hover rule',
+      css: ':root { --bg: "//cdn.example/a.png"; } .button:hover { background: image-set(var(--bg) 1x); }',
+      address: '//cdn.example/a.png',
+    },
+    {
+      kind: 'a scheme-relative image-set() string reached through a custom-property fallback',
+      css: String.raw`.button:hover { background: -webkit-image-set(var(--bg) 1x); }
+:root { --bg: var(--missing, var(--im\61 ge)); --image: "//x/a.png"; }`,
+      address: '//x/a.png',
+    },
+    {
       kind: 'escaped selector punctuation before a scheme-relative URL',
       css: String.raw`.content-\[\"x\"\]::before { --tw-content: "x"; }
 .button:hover { background-image: url(//x/a.png); }
@@ -492,6 +503,14 @@ describe('what a reference draws with', () => {
   test.each([
     { kind: 'an address in a comment', css: '/* see https://x */' },
     { kind: 'the SVG namespace address', css: '@namespace svg url(http://www.w3.org/2000/svg);' },
+    {
+      kind: 'scheme-relative text in a custom property used as content or an image-set() type',
+      css: ':root { --label: "//x/display"; --LABEL: "data:,a"; } .button:hover { background: image-set(var(--LABEL) 1x type(var(--label))); } .button::after { content: var(--label); }',
+    },
+    {
+      kind: 'a custom-property cycle with no network address',
+      css: ':root { --bg: var(--image); --image: var(--bg); } .button:hover { background: image-set(var(--bg) 1x); }',
+    },
   ])(
     'the self-contained CSS scan allows $kind',
     async ({ css }) => {
@@ -534,6 +553,34 @@ export default function Status({ props }: KitProps) {
           message: 'the reference refers to the network (//x/a.png): it must be self-contained',
         }),
       ]);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'the self-contained CSS scan follows an image-set() variable to an inline style',
+    async () => {
+      const files = fontedFiles((f) => {
+        f['design/kit/web/Status.css'] +=
+          '\n.status:hover { background: image-set(var(--bg) 1x); }';
+        f['design/kit/web/Status.tsx'] = `import type { KitProps } from './types';
+export default function Status({ props }: KitProps) {
+  return <span className="status" style={{ '--bg': '"//x/a.png"' }}>{String(props.label)}</span>;
+}
+`;
+      });
+      const { findings } = await references(
+        files,
+        ['NOTES-ERROR'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      expect(findings).toContainEqual(
+        expect.objectContaining({
+          check: 'render',
+          severity: 'error',
+          message: 'the reference refers to the network (//x/a.png): it must be self-contained',
+        }),
+      );
     },
     TIMEOUT,
   );
