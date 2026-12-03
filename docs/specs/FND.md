@@ -1,6 +1,6 @@
 ---
 code: FND
-status: active
+status: done
 version: v0.1
 created: 2026-12-02
 tracking: "#3"
