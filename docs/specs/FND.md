@@ -131,7 +131,8 @@ where the code goes.
   `caption`, `code`. Each is a `typography` token with `fontFamily`, `fontSize`, `fontWeight`,
   `lineHeight` (a number, the multiplier of the size) and `letterSpacing` (a dimension). A
   missing or extra role is a `type-roles` finding.
-  - Font family tokens use `type.family.*` and font weight tokens use `type.weight.*`.
+  - By convention, font family tokens live under `type.family.*` and font weight tokens under
+    `type.weight.*`. No check enforces it.
   - `type-roles` counts only `typography` tokens as roles.
   - A `fontFamily` token may carry `$extensions.studio.fontFiles`, mapping a weight to a file
     under `design/fonts/`. A missing file is an `asset` finding.
@@ -407,10 +408,10 @@ where the code goes.
   `design/kit/web/` with `react` and `react/jsx-runtime` marked external, and the worker resolves
   them to the same React instance as `react-dom/server`, from studio's own installation. No
   network access is needed.
-- A kit render is the server-side React render of one state. Kit renders run one at a time in
-  a single worker process.
-- In `studio check` and `studio render`, a kit render that exceeds 30 s kills the worker and
-  fails only that state.
+- A kit render is the server-side React render of one state. Within `studio check` or `studio
+  render`, kit renders run one at a time in a single worker process.
+- In the `studio check` and `studio render` commands, a kit render that exceeds 30 s kills the
+  worker and fails only that state. The studio's canvas and review renders follow LIV §2.
 - The parent removes the temporary kit directory on exit, including on SIGINT.
 - **Failures**: before a page renders, each kit component used by the state is rendered alone
   with its node's props; a component whose bundle fails to build, or which throws, is replaced by
@@ -488,10 +489,10 @@ of the elements at fault.
 - It writes findings as text, or as one JSON array with `--json`. It exits 0 with no error, 1
   with at least one error, 2 when it could not run (no `design/`, not a git repository,
   unsupported model, no browser).
-- The screenshot pool runs in one headless Chromium launched without the session D-Bus.
+- The page pool runs in one headless Chromium launched without the session D-Bus.
 - The critic closes Chromium on exit, on error and on SIGINT.
-- The screenshot pool holds at most 4 Chromium pages and replaces each page after 16 uses.
-  One use is one state drawn on the page.
+- The page pool holds at most 4 Chromium pages and replaces each page after 16 uses. One use
+  is one state drawn at one viewport, theme and fixture set.
 - **Time**: on the owner's workstation, with Chromium installed and after one warm-up run,
   `studio check` of herdr's model (§7) takes at most 180 s, and `studio check <page>` of its
   largest page at most 45 s. FND-P6 records both, with the machine's CPU and RAM.
@@ -578,6 +579,7 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
   unsupported type.
 - An explicit input also goes in `skipped` if a path component below the directory holding
   `design/` is an ignored directory or a link. Components above that directory are ignored.
+- An explicit input named like an ignored directory goes in `skipped` wherever it lies.
 - It reads Dart: `Color(0x…)`, `Color.fromARGB`, `Colors.white`, `black`, `transparent` (other
   `Colors.*` stay `null`), `.withValues(alpha:)`, `.withOpacity()`, `Color.alphaBlend` of two
   resolved colors, constructor arguments of a theme-tokens class instance (each instance's
@@ -591,8 +593,9 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
   expressions.
 - Public Dart string constants whose qualified name contains `font` or `family`, matched
   case-insensitively, are `text-style` items with `fontFamily`.
-- `TextStyle` and `copyWith` produce `text-style` items only when they set at least one of the
-  font keys `fontFamily`, `fontSize`, `fontWeight`, `height` or `letterSpacing`.
+- `TextStyle` and `copyWith` produce `text-style` items only when they set, or for `copyWith`
+  keep from the copied style, at least one of the font keys `fontFamily`, `fontSize`,
+  `fontWeight`, `height` or `letterSpacing`.
 - A Dart text style's `value` is its font size.
 - Dart lengths use `px`.
 - The scanner resolves `Color.alphaBlend` with Flutter's floating-point blend on normalized

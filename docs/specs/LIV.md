@@ -63,7 +63,8 @@ there. The mockup is [`mockups/LIV.html`](mockups/LIV.html).
 
 - **Trust**: the product repo is trusted code, as when its tests run: studio renders its kit
   (FND §3) for the current checkout and for the commits `History` lists (§3.7), and nothing
-  else, and the parents of those commits. A render that runs over 10 s is killed, and the render
+  else, and the parents of those commits. A canvas or review render that runs over 10 s is
+  killed (the `studio check` its tools run follows FND §3), and the render
   worker runs with V8's old space capped at 1 GB (`--max-old-space-size=1024`); a killed or
   crashed render is a `render` finding.
 - **Browser session**: the printed URL's `?t=<token>`, once, sets an `HttpOnly`,
