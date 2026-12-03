@@ -670,10 +670,17 @@ export class DartScanner {
       if (v?.k === 'color' || isColor) {
         out.add({ kind: 'color', raw, value: v?.k === 'color' ? toHex(v.c) : null, name }, at(s));
         markSkip(s, e);
-      } else if (v?.k === 'num' && !m.name.startsWith('_')) {
-        out.add({ kind: 'length', raw, value: v.v, unit: 'px', name }, at(s));
-      } else if (v?.k === 'str' && FAMILY_NAME.test(name) && !m.name.startsWith('_')) {
-        out.add({ kind: 'text-style', raw, value: null, fontFamily: v.v, name }, at(s));
+      } else if (
+        m.className !== undefined &&
+        m.mods.includes('static') &&
+        m.mods.includes('const') &&
+        !m.name.startsWith('_')
+      ) {
+        if (v?.k === 'num') {
+          out.add({ kind: 'length', raw, value: v.v, unit: 'px', name }, at(s));
+        } else if (v?.k === 'str' && FAMILY_NAME.test(name)) {
+          out.add({ kind: 'text-style', raw, value: null, fontFamily: v.v, name }, at(s));
+        }
       }
     }
     for (const cls of f.classes) {
