@@ -524,9 +524,9 @@ export function commitDesignPaths(
   paths: string[],
   summary: string,
   options: GitOptions = {},
-): Promise<GitResult<void>> {
+): Promise<GitResult<{ commit?: string }>> {
   return result(async () => {
-    if (paths.length === 0) return;
+    if (paths.length === 0) return {};
     const head = await readHead(root, options);
     if (head.head === null) throw new GitFailure({ code: 'git', message: 'HEAD has no commit' });
     const tree = await stageTree(
@@ -535,10 +535,24 @@ export function commitDesignPaths(
       paths.map((path) => `:(literal)${path}`),
       options,
     );
+    const previous = (await git(root, ['rev-parse', `${head.head}^{tree}`], options)).trim();
+    if (tree === previous) return {};
     const commit = await commitTree(root, head, tree, summary, options);
     await stillAt(root, { ...head, head: commit }, options);
     await git(root, ['--literal-pathspecs', 'reset', '-q', '--', ...paths], options);
+    return { commit };
   });
+}
+
+/** Read the regular file at path in HEAD, without following a committed symlink. */
+export async function readCommittedFile(root: string, path: string): Promise<string> {
+  const entry = await git(
+    root,
+    ['--literal-pathspecs', 'ls-tree', '--format=%(objectmode) %(objectname)', 'HEAD', '--', path],
+    {},
+  );
+  const blob = /^100(?:644|755) ([0-9a-f]+)\n$/.exec(entry)?.[1];
+  return blob ? git(root, ['cat-file', 'blob', blob], {}) : '';
 }
 
 /** A reset failure after the ref moved is a warning, with the command for manual recovery. */

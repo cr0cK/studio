@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import {
   acceptDesign,
+  commitDesignPaths,
   designTree,
   type GitResult,
   gitHead,
@@ -52,6 +53,20 @@ test('does not run hooks and bounds the commit message to one line', async () =>
   expect(message).toHaveLength(72);
   expect(existsSync(called)).toBe(false);
 });
+
+test.each(['design/local.txt', 'design/keep.txt'])(
+  'does not commit an unchanged tree when staging %s',
+  async (path) => {
+    const root = iterationRepo();
+    const head = git(root, 'rev-parse', 'HEAD');
+    writeFileSync(join(root, '.git/info/exclude'), '/design/local.txt\n');
+    writeFileSync(join(root, 'design/local.txt'), 'ignored\n');
+
+    const committed = await commitDesignPaths(root, [path], 'unchanged');
+    expect(git(root, 'rev-parse', 'HEAD')).toBe(head);
+    expect(value(committed)).toEqual({});
+  },
+);
 
 test('refuses unborn design without touching ignored files or outside staging', async () => {
   const root = iterationRepo(true);

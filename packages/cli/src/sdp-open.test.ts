@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { readSession, studioDirOf } from '@studio/server';
+import { callStudio, readSession, studioDirOf } from '@studio/server';
 import { afterEach, expect, test } from 'vitest';
 import { BIN } from './bridge-support.js';
 import {
@@ -188,6 +188,86 @@ test('open commits ignore lines added by studio up only when HEAD lacks them', a
   await expectCall(client, 'open', { feature: 'orders', spec }, opened('orders'));
   expect(git(root, 'rev-parse', 'HEAD')).toBe(head);
   expect(readFileSync(ignore, 'utf8')).toBe('/.studio/\n');
+});
+
+test('open queues a feature without committing missing ignore lines during review', async () => {
+  const root = project({ design: true });
+  const ignore = join(root, 'design', '.gitignore');
+  const incompleteIgnore = '/.studio/\n';
+  writeFileSync(ignore, incompleteIgnore);
+  commit(root, 'incomplete ignore');
+  const head = git(root, 'rev-parse', 'HEAD');
+  execFileSync(process.execPath, [BIN, 'up', '--detach'], {
+    cwd: root,
+    env: { ...process.env, ...fakeClaude(root) },
+    timeout: 10_000,
+  });
+  const session = sessionOf(root);
+  if (!session) throw new Error('The studio session disappeared');
+  const client = await connectSdp(root);
+  const status = async () =>
+    (await client.callTool({ name: 'status', arguments: { feature: 'notes' } })).structuredContent;
+  await expect.poll(status).toMatchObject({ agent: 'running' });
+  const post = (path: string, body: unknown) =>
+    callStudio(session, path, body, AbortSignal.timeout(5000));
+  expect(await post('/sdp/open', { feature: 'notes', spec, code: 'ORD' })).toEqual({
+    ok: true,
+    value: { active: true, queuedBehind: null },
+  });
+
+  // Plan needs a clean baseline. Review the same working file studio up wrote.
+  const ignoreLines = readFileSync(ignore, 'utf8');
+  expect(ignoreLines).toBe('/.studio/\n/.render/\n/.export/\n');
+  writeFileSync(ignore, incompleteIgnore);
+  const plan = await post('/agent/plan', {
+    level: 'page',
+    targets: ['notes-list'],
+    reason: 'Review notes',
+  });
+  expect(plan).toMatchObject({ ok: true, value: { iteration: expect.any(Number) } });
+  if (!plan.ok) throw new Error(plan.error.message);
+  const { iteration } = plan.value as { iteration: number };
+  writeFileSync(ignore, ignoreLines);
+  expect(await post('/agent/ready', { iteration, summary: 'Review notes' })).toEqual({
+    ok: true,
+    value: {},
+  });
+  expect(await status()).toMatchObject({ iteration: { id: iteration, state: 'ready' } });
+
+  await expectCall(
+    client,
+    'open',
+    { feature: 'orders', spec },
+    {
+      url: `http://127.0.0.1:${session.port}/`,
+      feature: 'orders',
+      active: false,
+      queuedBehind: iteration,
+    },
+  );
+  expect(git(root, 'rev-parse', 'HEAD')).toBe(head);
+  expect(readFileSync(ignore, 'utf8')).toBe(ignoreLines);
+});
+
+test('open repairs the product ignore file with GIT_DIR pointing to another repository', async () => {
+  const other = project({ design: true });
+  const otherHead = git(other, 'rev-parse', 'HEAD');
+  const root = project({ design: true });
+  writeFileSync(join(root, 'design', '.gitignore'), '/.studio/\n');
+  commit(root, 'incomplete ignore');
+  execFileSync(process.execPath, [BIN, 'up', '--detach'], {
+    cwd: root,
+    env: { ...process.env, ...fakeClaude(root) },
+    timeout: 10_000,
+  });
+
+  const client = await connectSdp(root, { GIT_DIR: join(other, '.git') });
+  await expectCall(client, 'open', { feature: 'orders', spec }, opened('orders'));
+  expect(git(root, 'show', '--name-only', '--format=%s', 'HEAD')).toBe(
+    'design: ignore studio files\n\ndesign/.gitignore',
+  );
+  expect(git(root, 'show', 'HEAD:design/.gitignore')).toBe('/.studio/\n/.render/\n/.export/');
+  expect(git(other, 'rev-parse', 'HEAD')).toBe(otherHead);
 });
 
 test('open refuses a live no-agent studio and leaves a trimmed ignore file alone', async () => {

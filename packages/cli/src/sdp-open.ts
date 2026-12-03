@@ -1,6 +1,4 @@
-import { execFileSync } from 'node:child_process';
 import { lstatSync, mkdirSync } from 'node:fs';
-import { devNull } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { loadModel } from '@studio/core';
@@ -9,6 +7,7 @@ import {
   commitDesignPaths,
   ensureGitignore,
   GITIGNORE_LINES,
+  readCommittedFile,
   readDesignFiles,
   type Session,
   serverUrl,
@@ -52,27 +51,7 @@ async function commit(root: string, paths: string[], summary: string): Promise<v
   if (!result.ok) throw new SdpError('studio-failed', result.error.message);
 }
 
-function committedIgnore(root: string): string {
-  const git = (...args: string[]) =>
-    execFileSync('git', ['-c', `core.hooksPath=${devNull}`, ...args], {
-      cwd: root,
-      encoding: 'utf8',
-      timeout: 5000,
-      killSignal: 'SIGKILL',
-    });
-  const [mode, blob] = git(
-    'ls-tree',
-    '--format=%(objectmode) %(objectname)',
-    'HEAD',
-    '--',
-    DESIGN_IGNORE,
-  )
-    .trim()
-    .split(' ');
-  return mode?.startsWith('100') && blob ? git('cat-file', 'blob', blob) : '';
-}
-
-async function prepareDesign(root: string, io: Io) {
+async function prepareDesign(root: string, io: Io, iterationOpen: boolean) {
   const design = lstatSync(join(root, 'design'), { throwIfNoEntry: false });
   if (!design) {
     const captured = captureIo(io, root);
@@ -94,11 +73,12 @@ async function prepareDesign(root: string, io: Io) {
   if (ignore && !ignore.isFile())
     throw new SdpError('studio-failed', `${DESIGN_IGNORE} is not a regular file`);
 
+  // Accept checks the design tree in HEAD against the iteration's baseline.
+  if (iterationOpen) return;
+
   // Studio may already have added these lines in the working tree.
   const lines = new Set(
-    committedIgnore(root)
-      .split('\n')
-      .map((line) => line.trim()),
+    (await readCommittedFile(root, DESIGN_IGNORE)).split('\n').map((line) => line.trim()),
   );
   if (GITIGNORE_LINES.some((line) => !lines.has(line))) {
     ensureGitignore(root);
@@ -132,7 +112,7 @@ async function waitForAgent(session: Session, feature: string, signal: AbortSign
       if (!status.starting) {
         if (status.agent === 'none' || status.agent === 'ended')
           throw new SdpError('studio-failed', NO_AGENT);
-        return;
+        return status.iteration;
       }
       await delay(250, undefined, { signal: waiting });
     }
@@ -165,9 +145,9 @@ export async function openFeature(
   if (!resolveCommit(root, 'HEAD')) throw new SdpError('no-commit', 'the repository has no commit');
   let session = await findStudio(root, io, signal);
   signal.throwIfAborted();
-  if (session) await waitForAgent(session, feature, signal);
+  const iteration = session ? await waitForAgent(session, feature, signal) : null;
   signal.throwIfAborted();
-  await prepareDesign(root, io);
+  await prepareDesign(root, io, iteration !== null);
   signal.throwIfAborted();
   makeFeature(root, feature);
   if (!session) {
