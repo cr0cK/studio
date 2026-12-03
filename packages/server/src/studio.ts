@@ -167,9 +167,14 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
   }
   const lock: LockHandle = locked.lock;
   const token = randomBytes(32).toString('base64url');
-  const commands = new Commands(o.root, o.entry, o.commandTimeoutMs);
-  const tools = new AgentTools(o.root, commands);
   const detached = o.mode === 'detached';
+  const commands = new Commands(
+    o.root,
+    o.entry,
+    o.commandTimeoutMs,
+    detached ? { pid, token } : undefined,
+  );
+  const tools = new AgentTools(o.root, commands);
   let agent: DetachedAgent | undefined;
   let bridge: Bridge;
   let canvas: Canvas;
