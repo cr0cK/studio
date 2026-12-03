@@ -1,10 +1,8 @@
-import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { callStudio, readSession, studioDirOf } from '@studio/server';
 import { afterEach, expect, test } from 'vitest';
-import { BIN } from './bridge-support.js';
 import {
   cleanupSdp,
   commit,
@@ -14,10 +12,13 @@ import {
   git,
   project,
   spec,
+  startDetachedStudio,
   startWithoutAgent,
+  waitForStudioSession,
 } from './sdp-test-support.js';
 
-afterEach(cleanupSdp);
+// Detached cleanup can spend up to 13 s in `studio down` after closing the MCP clients.
+afterEach(cleanupSdp, 20_000);
 
 const emptyStatus = {
   running: false,
@@ -159,12 +160,7 @@ test('open commits ignore lines added by studio up only when HEAD lacks them', a
   const ignore = join(root, 'design', '.gitignore');
   writeFileSync(ignore, '/.studio/\n');
   commit(root, 'incomplete ignore');
-  const env = fakeClaude(root);
-  execFileSync(process.execPath, [BIN, 'up', '--detach'], {
-    cwd: root,
-    env: { ...process.env, ...env },
-    timeout: 10_000,
-  });
+  startDetachedStudio(root);
   const ignoreLines = '/.studio/\n/.render/\n/.export/\n';
   expect(readFileSync(ignore, 'utf8')).toBe(ignoreLines);
   const designNotes = join(root, 'design', 'DESIGN.md');
@@ -197,17 +193,13 @@ test('open queues a feature without committing missing ignore lines during revie
   writeFileSync(ignore, incompleteIgnore);
   commit(root, 'incomplete ignore');
   const head = git(root, 'rev-parse', 'HEAD');
-  execFileSync(process.execPath, [BIN, 'up', '--detach'], {
-    cwd: root,
-    env: { ...process.env, ...fakeClaude(root) },
-    timeout: 10_000,
-  });
+  startDetachedStudio(root);
   const session = sessionOf(root);
   if (!session) throw new Error('The studio session disappeared');
   const client = await connectSdp(root);
   const status = async () =>
     (await client.callTool({ name: 'status', arguments: { feature: 'notes' } })).structuredContent;
-  await expect.poll(status).toMatchObject({ agent: 'running' });
+  expect(await status()).toMatchObject({ agent: 'running' });
   const post = (path: string, body: unknown) =>
     callStudio(session, path, body, AbortSignal.timeout(5000));
   expect(await post('/sdp/open', { feature: 'notes', spec, code: 'ORD' })).toEqual({
@@ -255,11 +247,7 @@ test('open repairs the product ignore file with GIT_DIR pointing to another repo
   const root = project({ design: true });
   writeFileSync(join(root, 'design', '.gitignore'), '/.studio/\n');
   commit(root, 'incomplete ignore');
-  execFileSync(process.execPath, [BIN, 'up', '--detach'], {
-    cwd: root,
-    env: { ...process.env, ...fakeClaude(root) },
-    timeout: 10_000,
-  });
+  startDetachedStudio(root);
 
   const client = await connectSdp(root, { GIT_DIR: join(other, '.git') });
   await expectCall(client, 'open', { feature: 'orders', spec }, opened('orders'));
@@ -301,12 +289,7 @@ test('open refuses a live no-agent studio and leaves a trimmed ignore file alone
 
 test('open returns schema findings for a malformed page while a studio is running', async () => {
   const root = project({ design: true });
-  const env = fakeClaude(root);
-  execFileSync(process.execPath, [BIN, 'up', '--detach'], {
-    cwd: root,
-    env: { ...process.env, ...env },
-    timeout: 10_000,
-  });
+  startDetachedStudio(root);
   const file = 'design/pages/notes/notes-list.json';
   const head = git(root, 'rev-parse', 'HEAD');
   const client = await connectSdp(root);
@@ -336,7 +319,7 @@ test('open waits for a live starting studio to receive hello', async () => {
   // Keep the rejection observed while the test waits for the session file.
   void first.catch(() => undefined);
   try {
-    await expect.poll(() => sessionOf(root), { timeout: 10_000 }).toBeDefined();
+    await waitForStudioSession(root);
     const opening = expectCall(client, 'open', { feature: 'orders', spec }, opened('orders'));
     try {
       expect(await Promise.race([opening.then(() => 'finished'), delay(750, 'waiting')])).toBe(

@@ -4,7 +4,7 @@ import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { readSession, studioDirOf } from '@studio/server';
+import { readSession, type Session, studioDirOf } from '@studio/server';
 import { expect } from 'vitest';
 import { BIN, cleanup, repo } from './bridge-support.js';
 
@@ -13,6 +13,8 @@ const FAKE_CLAUDE = fileURLToPath(
   new URL('../../server/fixtures/fake-claude.mjs', import.meta.url),
 );
 export const spec = 'ORD.md';
+// Two cold CLI processes and the stub's hello took about 25 s on a saturated runner.
+const STUDIO_STARTUP_TIMEOUT_MS = 30_000;
 const clients: Client[] = [];
 const detached = new Set<string>();
 const foreground: { child: ChildProcess; done: Promise<unknown> }[] = [];
@@ -58,6 +60,29 @@ export function fakeClaude(root: string) {
     FAKE_CLAUDE_LOG: join(root, 'design', '.studio', 'test-claude.jsonl'),
     FAKE_CLAUDE_PLUGINS: '[{"id":"studio@studio","enabled":true}]',
   };
+}
+
+export function startDetachedStudio(root: string): void {
+  execFileSync(process.execPath, [BIN, 'up', '--detach'], {
+    cwd: root,
+    env: { ...process.env, ...fakeClaude(root) },
+    timeout: STUDIO_STARTUP_TIMEOUT_MS,
+  });
+}
+
+export async function waitForStudioSession(root: string): Promise<Session> {
+  let session: Session | undefined;
+  await expect
+    .poll(
+      () => {
+        session = readSession(studioDirOf(root));
+        return session;
+      },
+      { timeout: STUDIO_STARTUP_TIMEOUT_MS },
+    )
+    .toBeDefined();
+  if (!session) throw new Error('The studio session was not published');
+  return session;
 }
 
 export async function connectSdp(root: string, env?: Record<string, string>) {

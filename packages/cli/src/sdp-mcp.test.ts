@@ -17,7 +17,7 @@ import {
   JSONRPCMessageSchema,
   LATEST_PROTOCOL_VERSION,
 } from '@modelcontextprotocol/sdk/types.js';
-import { callStudio, readSession, type Session, studioDirOf, writeSdpState } from '@studio/server';
+import { callStudio, readSession, studioDirOf, writeSdpState } from '@studio/server';
 import { afterEach, expect, test } from 'vitest';
 import { BIN } from './bridge-support.js';
 import {
@@ -29,6 +29,7 @@ import {
   git,
   project,
   spec,
+  waitForStudioSession,
 } from './sdp-test-support.js';
 import { addDemoFonts } from './test-support.js';
 
@@ -51,7 +52,7 @@ const emptyStatus = {
   proposed: 0,
 };
 
-function rawMcp(root: string, { args = [BIN, 'mcp', '--sdp'], env = {}, timeout = 10_000 } = {}) {
+function rawMcp(root: string, { args = [BIN, 'mcp', '--sdp'], env = {}, timeout = 45_000 } = {}) {
   const child = spawn(process.execPath, args, {
     cwd: root,
     env: { ...process.env, ...env },
@@ -98,25 +99,30 @@ function rawMcp(root: string, { args = [BIN, 'mcp', '--sdp'], env = {}, timeout 
   };
 }
 
-async function heldStudio(root: string, use: (session: Session) => Promise<void>) {
+async function heldStudio(root: string, use: () => Promise<void>) {
   const env = fakeClaude(root);
   writeFileSync(env.FAKE_CLAUDE_CONTROL, '{"holdHello":true}');
   const starter = spawn(process.execPath, [BIN, 'up', '--detach'], {
     cwd: root,
     env: { ...process.env, ...env },
     stdio: 'ignore',
-    timeout: 12_000,
   });
   const closed = once(starter, 'close');
-  const sessionOf = () => readSession(studioDirOf(root));
   try {
-    await expect.poll(sessionOf, { timeout: 5000 }).toBeDefined();
-    const session = sessionOf();
-    if (!session) throw new Error('The studio session disappeared');
-    await use(session);
+    const session = await waitForStudioSession(root);
+    await use();
+    expect(
+      await callStudio(session, '/sdp/status?feature=orders', undefined, AbortSignal.timeout(1000)),
+    ).toMatchObject({ ok: true, value: { starting: true, active: null } });
   } finally {
-    writeFileSync(env.FAKE_CLAUDE_CONTROL, '{}');
-    expect(await closed).toEqual([0, null]);
+    // Let the launcher reap its detached server before forcing the launcher to exit.
+    starter.kill('SIGTERM');
+    const kill = setTimeout(() => starter.kill('SIGKILL'), 15_000);
+    try {
+      await closed;
+    } finally {
+      clearTimeout(kill);
+    }
   }
 }
 
@@ -131,9 +137,12 @@ function observeStatus(root: string) {
       return fetch(url, options);
     };
   `;
+  const count = () => readFileSync(log, 'utf8').length;
   return {
     args: ['--import', `data:text/javascript,${encodeURIComponent(source)}`, BIN, 'mcp', '--sdp'],
-    count: () => readFileSync(log, 'utf8').length,
+    count,
+    // Includes cold CLI startup. A saturated runner took about 14 s to issue the first request.
+    waitForRequest: () => expect.poll(count, { timeout: 20_000 }).toBeGreaterThan(0),
   };
 }
 
@@ -237,10 +246,10 @@ test('SIGTERM exits cleanly while open is waiting for a detached startup', async
   const root = project({ design: true });
   const env = fakeClaude(root);
   writeFileSync(env.FAKE_CLAUDE_CONTROL, '{"holdHello":true}');
-  const mcp = rawMcp(root, { env, timeout: 15_000 });
+  const mcp = rawMcp(root, { env });
   try {
     mcp.call(2, 'open', open);
-    await expect.poll(() => readSession(studioDirOf(root)), { timeout: 10_000 }).toBeDefined();
+    await waitForStudioSession(root);
     expect(mcp.child.kill('SIGTERM')).toBe(true);
     // Keep stdin open so the signal, rather than EOF, must shut down the MCP server.
     expect(await mcp.closed).toEqual([0, null]);
@@ -252,22 +261,14 @@ test('SIGTERM exits cleanly while open is waiting for a detached startup', async
 
 test('SIGTERM interrupts the hello wait and leaves the other process’s studio running', async () => {
   const root = project({ design: true });
-  await heldStudio(root, async (session) => {
-    const { args, count } = observeStatus(root);
+  await heldStudio(root, async () => {
+    const { args, waitForRequest } = observeStatus(root);
     const mcp = rawMcp(root, { args });
     try {
       mcp.call(2, 'open', open);
-      await expect.poll(count).toBeGreaterThan(0);
+      await waitForRequest();
       expect(mcp.child.kill('SIGTERM')).toBe(true);
       await expect.poll(() => mcp.child.exitCode, { timeout: 2000 }).toBe(0);
-      expect(
-        await callStudio(
-          session,
-          '/sdp/status?feature=orders',
-          undefined,
-          AbortSignal.timeout(1000),
-        ),
-      ).toMatchObject({ ok: true, value: { starting: true, active: null } });
       expect(existsSync(join(root, 'design/pages/orders'))).toBe(false);
     } finally {
       await mcp.cleanup();
@@ -278,11 +279,11 @@ test('SIGTERM interrupts the hello wait and leaves the other process’s studio 
 test('MCP cancellation stops polling for hello and releases the mutation queue', async () => {
   const root = project({ design: true });
   await heldStudio(root, async () => {
-    const { args, count } = observeStatus(root);
+    const { args, count, waitForRequest } = observeStatus(root);
     const mcp = rawMcp(root, { args });
     try {
       mcp.call(2, 'open', open);
-      await expect.poll(count).toBeGreaterThan(0);
+      await waitForRequest();
       mcp.send({ method: 'notifications/cancelled', params: { requestId: 2 } });
       // The SDK drops responses for a cancelled call. The next mutation must still finish.
       mcp.call(3, 'export', { ...notes, out: '..' });
@@ -306,7 +307,7 @@ test('MCP cancellation stops the detached startup that open launched', async () 
   const mcp = rawMcp(root, { env });
   try {
     mcp.call(2, 'open', open);
-    await expect.poll(() => readSession(studioDirOf(root)), { timeout: 5000 }).toBeDefined();
+    await waitForStudioSession(root);
     mcp.send({ method: 'notifications/cancelled', params: { requestId: 2 } });
     mcp.call(3, 'export', { ...notes, out: '..' });
     expect(await mcp.response(3)).toMatchObject({
