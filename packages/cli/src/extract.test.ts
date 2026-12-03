@@ -205,6 +205,62 @@ describe('studio extract', () => {
     ).toBe(true);
   });
 
+  test('ignores export bundles without changing the inventory or debt report', async () => {
+    const dir = await modelled();
+    const manifest = {
+      format: 1,
+      feature: 'notes',
+      studioVersion: '0.1.0',
+      head: null,
+      dirty: true,
+    };
+    mkdirSync(join(dir, 'app/assets'));
+    writeFileSync(
+      join(dir, 'app/assets/bundle.json'),
+      JSON.stringify({ ...manifest, dirty: 'true' }),
+    );
+    writeFileSync(join(dir, 'app/assets/tokens.css'), ':root { --app-color: #123456; }\n');
+    mkdirSync(join(dir, 'app/linked'));
+    symlinkSync('../../handoff/bundle.json', join(dir, 'app/linked/bundle.json'));
+    writeFileSync(join(dir, 'app/linked/tokens.css'), ':root { --linked-color: #234567; }\n');
+
+    expect((await run(dir, 'extract', '.')).code).toBe(0);
+    expect(inventoryOf(dir).items).toContainEqual(
+      expect.objectContaining({ locations: ['app/assets/tokens.css:1'] }),
+    );
+    const before = tree(join(dir, 'design/extract'));
+
+    for (const [bundle, color] of [
+      ['handoff', '#fedcba'],
+      ['design/.export/notes', '#abcdef'],
+    ] as const) {
+      mkdirSync(join(dir, bundle, 'tokens'), { recursive: true });
+      writeFileSync(join(dir, bundle, 'bundle.json'), JSON.stringify(manifest));
+      writeFileSync(
+        join(dir, bundle, 'tokens/tokens.css'),
+        `:root { --export-color: ${color}; }\n`,
+      );
+    }
+    writeFileSync(join(dir, 'handoff/tokens/tokens.dart'), 'const c = Color(0xFF112233);\n');
+
+    expect((await run(dir, 'extract', '.')).code).toBe(0);
+    expect(
+      inventoryOf(dir)
+        .items.flatMap((item) => item.locations)
+        .filter((l) => l.startsWith('handoff/') || l.startsWith('design/.export/')),
+    ).toEqual([]);
+    expect(tree(join(dir, 'design/extract'))).toEqual(before);
+
+    expect((await run(dir, 'extract', 'handoff', 'handoff/tokens/tokens.css')).code).toBe(0);
+    expect(inventoryOf(dir)).toEqual({
+      items: [],
+      skipped: [
+        { file: 'handoff', reason: 'a studio export bundle' },
+        { file: 'handoff/tokens/tokens.css', reason: 'a studio export bundle' },
+      ],
+    });
+  });
+
   test('exits 2 without a model, without a path, with an option, or on a missing path', async () => {
     const bare = product();
     expect((await run(bare, 'extract', 'app')).err).toContain('no design/ found; run studio init');
