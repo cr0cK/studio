@@ -29,6 +29,17 @@ function isRealDirectory(path: string): boolean {
   }
 }
 
+function isWorkTreeFile(path: string): boolean {
+  try {
+    const stat = lstatSync(path);
+    return stat.isFile() || stat.isSymbolicLink();
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    throw error;
+  }
+}
+
 /** The top of the git work tree holding `dir`, or undefined outside one. */
 export function workTreeTop(dir: string): string | undefined {
   try {
@@ -292,11 +303,12 @@ export function mainCheckoutRoot(dir: string): string | undefined {
 /**
  * The files under `design/` whose work-tree content differs from `HEAD`, the untracked ones
  * included; undefined when there is no `HEAD`. The comparison is against the work tree, including
- * changes hidden by index flags.
+ * changes hidden by index flags. Export also reads ignored inputs, such as a product's fonts.
  */
 export function changedFiles(
   root: string,
   head = resolveCommit(root, 'HEAD'),
+  { includeIgnored = false } = {},
 ): Changes | undefined {
   if (head === undefined) return undefined;
   const present = new Set<string>();
@@ -326,8 +338,23 @@ export function changedFiles(
     '\0',
   );
   for (const path of untracked) if (path !== '') present.add(path);
+  if (includeIgnored) {
+    for (const path of ignoredFiles(root)) present.add(path);
+  }
+
+  let recheckRemovals = false;
+  for (const path of removed) {
+    if (!isWorkTreeFile(join(root, path))) continue;
+    // Git reports a staged removal and may also list the same path as untracked.
+    // Recompare from a commit-based index to see whether this file actually changed.
+    removed.delete(path);
+    present.delete(path);
+    recheckRemovals = true;
+  }
+
   let hiddenRemoved: string[] = [];
-  possiblyHiddenChanges(root, head, (path, status) => {
+  const compare = recheckRemovals ? diffWorkingTree : possiblyHiddenChanges;
+  compare(root, head, (path, status) => {
     if (status === 'D') hiddenRemoved.push(path);
     else present.add(path);
   });
@@ -463,6 +490,14 @@ export function possiblyHiddenChanges(
   // `add --refresh` needs a path that exists in the index built from the commit.
   if (git(root, ['ls-tree', '-z', head, '--', 'design']) === '') return [];
 
+  return diffWorkingTree(root, head, recordStatus);
+}
+
+function diffWorkingTree(
+  root: string,
+  head: string,
+  recordStatus?: (path: string, status: string) => void,
+): string[] {
   const dir = mkdtempSync(join(tmpdir(), 'studio-export-index-'));
   try {
     // An index built from the commit has no assume-unchanged or skip-worktree bits to hide edits.
@@ -508,28 +543,21 @@ export function possiblyHiddenChanges(
   }
 }
 
-/**
- * The files under `design/` that git ignores, outside the export and render outputs: a bundle built
- * from them is not what a commit holds. `undefined` when git cannot say.
- */
-export function ignoredFiles(root: string): string[] | undefined {
-  try {
-    return git(root, [
-      'ls-files',
-      '-o',
-      '-i',
-      '--exclude-standard',
-      '-z',
-      '--',
-      'design',
-      ':(exclude)design/.export',
-      ':(exclude)design/.render',
-    ])
-      .split('\0')
-      .filter(Boolean);
-  } catch {
-    return undefined;
-  }
+/** Git-ignored inputs under `design/`, outside the export and render outputs. */
+function ignoredFiles(root: string): string[] {
+  return git(root, [
+    'ls-files',
+    '-o',
+    '-i',
+    '--exclude-standard',
+    '-z',
+    '--',
+    'design',
+    ':(exclude)design/.export',
+    ':(exclude)design/.render',
+  ])
+    .split('\0')
+    .filter(Boolean);
 }
 
 export interface Sources {
