@@ -161,6 +161,25 @@ export interface Changes {
 const git = (cwd: string, args: string[]): string =>
   execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 
+/** The main checkout of the work tree holding `dir`, or undefined outside a work tree. */
+export function mainCheckoutRoot(dir: string): string | undefined {
+  try {
+    const output = git(dir, [
+      'rev-parse',
+      '--is-inside-work-tree',
+      '--path-format=absolute',
+      '--git-common-dir',
+    ]);
+    const insideWorkTree = 'true\n';
+    if (!output.startsWith(insideWorkTree)) return undefined;
+    // Keep any whitespace in the path itself.
+    const commonDir = output.slice(insideWorkTree.length).replace(/\n$/, '');
+    return dirname(commonDir);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The files under `design/` whose work-tree content differs from `HEAD`, the untracked ones
  * included; undefined when there is no `HEAD`. The index is not consulted: a change staged and then
