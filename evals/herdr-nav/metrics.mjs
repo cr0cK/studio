@@ -10,7 +10,7 @@
 //
 // A text style is the tuple (font family, size, weight, line height, letter spacing, style,
 // transform) of an element with its own visible text. A spacing value is a non-zero computed
-// padding, margin or gap, in px (at most 64), of a visible element inside the screen root
+// padding, non-auto margin or gap, in px (at most 64), of a visible element inside the screen root
 // (`.phone` in the mockup, `.studio-screen` in a rendered state).
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -28,7 +28,6 @@ export function measureDocument() {
   const spacing = new Map();
   const px = (v) => (v.endsWith('px') ? Math.round(Number.parseFloat(v) * 100) / 100 : null);
   // The mockup's viewer centers `.phone` in a body with its own padding: measure the screen only.
-  // Spacing above 64 px is a centering margin resolved from `auto`, not a spacing choice.
   const root = document.querySelector('.phone, .studio-screen') ?? document.body;
   for (const el of [root, ...root.querySelectorAll('*')]) {
     if (el.closest('svg, script, style, template, [hidden], [aria-hidden="true"] svg')) continue;
@@ -36,19 +35,22 @@ export function measureDocument() {
     if (cs.display === 'none' || cs.visibility === 'hidden') continue;
     const r = el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) continue;
+    // Typed OM preserves the cascaded `auto` keyword even when layout assigns a pixel margin.
+    const computed = el.computedStyleMap();
     for (const p of [
-      'paddingTop',
-      'paddingRight',
-      'paddingBottom',
-      'paddingLeft',
-      'marginTop',
-      'marginRight',
-      'marginBottom',
-      'marginLeft',
-      'rowGap',
-      'columnGap',
+      'padding-top',
+      'padding-right',
+      'padding-bottom',
+      'padding-left',
+      'margin-top',
+      'margin-right',
+      'margin-bottom',
+      'margin-left',
+      'row-gap',
+      'column-gap',
     ]) {
-      const v = px(cs[p]);
+      if (p.startsWith('margin-') && computed.get(p)?.toString() === 'auto') continue;
+      const v = px(cs.getPropertyValue(p));
       if (v && v > 0 && v <= 64) spacing.set(v, (spacing.get(v) ?? 0) + 1);
     }
     const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim() !== '');
