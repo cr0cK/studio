@@ -447,7 +447,11 @@ test('delivers the reference when a changed checkpoint returns to working', asyn
   const { page, worker, state } = api(studio);
   const selection = await createReference(studio);
   const { iteration } = await worker('plan', plan);
+  const written = vi.spyOn(studio.bridge, 'designWritten');
   writeFileSync(join(root, 'design/IA.md'), '# Information architecture');
+  // The watcher reports the write after its debounce. Landing after the branch move, it would
+  // see the change first and put the iteration back to working, so the reference would queue.
+  await vi.waitFor(() => expect(written).toHaveBeenCalled());
   await worker('checkpoint', {
     iteration,
     step: 'IA',
