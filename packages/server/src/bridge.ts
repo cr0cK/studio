@@ -29,6 +29,7 @@ import {
   featurePageIds,
   readSdpState,
   type SdpOpen,
+  sdpAwaiting,
   sdpFeature,
   sdpOpenFields,
   writeSdpState,
@@ -526,23 +527,13 @@ export class Bridge {
     const last = this.iterations
       .list()
       .findLast((record) => record.feature === feature && record.ended !== null);
-    let awaiting: 'owner' | 'agent' | null = null;
-    if (
-      state === 'ready' ||
-      state === 'failed' ||
-      (state === 'refusing' && this.iterations.error) ||
-      this.store.chat.some((item) => item.kind === 'ask' && !item.answer) ||
-      (this.dirtyPlan && dirty)
-    ) {
-      awaiting = 'owner';
-    } else if (
-      agent !== 'ended' &&
-      (state === 'planned' ||
-        state === 'working' ||
-        this.store.pending().some((event) => event.kind !== 'ping'))
-    ) {
-      awaiting = 'agent';
-    }
+    const awaiting = sdpAwaiting(state, {
+      refuseFailed: this.iterations.error !== undefined,
+      hasPendingOwnerAction: () =>
+        dirty || this.store.chat.some((item) => item.kind === 'ask' && !item.answer),
+      agentEnded: agent === 'ended',
+      hasPendingAgentEvent: () => this.store.pending().some((event) => event.kind !== 'ping'),
+    });
     const result = this.options.findings?.();
     let findings = null;
     if (result && result.snapshot !== null) {

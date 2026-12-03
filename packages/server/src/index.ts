@@ -16,6 +16,7 @@ export {
   readSdpState,
   type SdpOpen,
   type SdpState,
+  sdpAwaiting,
   writeSdpState,
 } from './sdp.js';
 export {
