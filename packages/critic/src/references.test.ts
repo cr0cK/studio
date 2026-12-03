@@ -311,21 +311,76 @@ describe('what a reference draws with', () => {
     TIMEOUT,
   );
 
-  test(
-    'a request to the network, even from a hover rule, is an error',
-    async () => {
+  test.each([
+    {
+      kind: 'an HTTP address',
+      css: 'body { background-image: url(http://127.0.0.1:9/x.png); }',
+      address: 'http://127.0.0.1:9/x.png',
+    },
+    {
+      kind: 'a lowercase HTTPS address in a hover rule',
+      css: '.button:hover { background-image: url(https://example.test/x.png); }',
+      address: 'https://example.test/x.png',
+    },
+    {
+      kind: 'an uppercase HTTPS address in a hover rule',
+      css: '.button:hover { background-image: url(HTTPS://example.test/x.png); }',
+      address: 'HTTPS://example.test/x.png',
+    },
+    {
+      kind: 'a scheme-relative url() in a hover rule',
+      css: '.button:hover { background-image: url("//example.test/y.png"); }',
+      address: 'url("//example.test/y.png',
+    },
+    {
+      kind: 'a scheme-relative URL() in a hover rule',
+      css: '.button:hover { background-image: URL("//example.test/y.png"); }',
+      address: 'URL("//example.test/y.png',
+    },
+    {
+      kind: 'a scheme-relative @import',
+      css: '@import "//example.test/theme.css";',
+      address: '@import "//example.test/theme.css',
+    },
+    {
+      kind: 'a scheme-relative @IMPORT',
+      css: '@IMPORT "//example.test/theme.css";',
+      address: '@IMPORT "//example.test/theme.css',
+    },
+  ])(
+    'the self-contained CSS scan reports $kind',
+    async ({ css, address }) => {
       const files = fontedFiles((f) => {
-        f['design/kit/web/Button.css'] +=
-          '\nbody { background-image: url(http://127.0.0.1:9/x.png); }\n.button:hover { background: url("//example.test/y.png"); }\n';
+        f['design/kit/web/Button.css'] = `${css}\n${f['design/kit/web/Button.css']}`;
       });
       const { findings } = await references(
         files,
         ['NOTES-LIST'],
         (r) => r.theme === 'light' && r.viewport === '375',
       );
-      const messages = findings.filter((f) => f.severity === 'error').map((f) => f.message);
-      expect(messages.some((m) => m.includes('http://127.0.0.1:9/x.png'))).toBe(true);
-      expect(messages.some((m) => m.includes('//example.test/y.png'))).toBe(true);
+      const messages = findings
+        .filter((f) => f.check === 'render' && f.severity === 'error')
+        .map((f) => f.message);
+      expect(messages).toContain(
+        `the reference refers to the network (${address}): it must be self-contained`,
+      );
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'the self-contained CSS scan allows the SVG namespace address',
+    async () => {
+      const files = fontedFiles((f) => {
+        f['design/kit/web/Button.css'] =
+          `@namespace svg url(http://www.w3.org/2000/svg);\n${f['design/kit/web/Button.css']}`;
+      });
+      const { findings } = await references(
+        files,
+        ['NOTES-LIST'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      expect(findings.filter((f) => f.check === 'render' && f.severity === 'error')).toEqual([]);
     },
     TIMEOUT,
   );
