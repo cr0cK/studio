@@ -581,19 +581,7 @@ export class Bridge {
     const ask = this.store.chat.find((c) => c.n === body.ask && c.kind === 'ask');
     if (!ask) throw new ApiError('unknown-question', `no question ${String(body.ask)}`, 404);
     if (ask.answer) return { accepted: false };
-    // The event journal also drives the pinned scope chooser, so its answer is one durable write.
-    const event = this.store.addEvent(
-      'answer',
-      {
-        ask: ask.n,
-        question: ask.text,
-        answer,
-        ...(ask.annotation === undefined ? {} : { annotation: ask.annotation }),
-      },
-      this.iterations.current?.id,
-    );
-    if (ask.annotation === undefined) this.store.answer(ask.n, answer);
-    else ask.answer = { text: answer, at: event.at };
+    const event = this.store.answer(ask, answer, this.iterations.current?.id);
     this.deliver(event);
     this.changed();
     return { accepted: true };
