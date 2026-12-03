@@ -292,6 +292,7 @@ export async function runRenderChecks(options: RenderChecksOptions): Promise<Fin
           totals.set(totalKey(job, kind), [...(totals.get(totalKey(job, kind)) ?? []), job.width]);
       }
     }
+    const activeRenders = new WeakMap<Page, Context>();
     let next = 0;
     let stopped = false;
     const lane = async () => {
@@ -347,7 +348,29 @@ export async function runRenderChecks(options: RenderChecksOptions): Promise<Fin
         }
         if (!job.measure && !job.axe) continue;
         const raws = await (session as BrowserSession).withPage(async (page) => {
+          const previous = activeRenders.get(page);
+          if (!previous) {
+            await page.route(/^https?:/i, (route) => {
+              const active = activeRenders.get(page);
+              if (active) {
+                const raw: RawFinding = {
+                  check: 'render',
+                  severity: 'error',
+                  nodes: [],
+                  message: `the state asks the network for ${route.request().url()}`,
+                };
+                const kind = active.job.measure ? 'measure' : 'axe';
+                const total = totals.get(totalKey(active.job, kind)) ?? [];
+                collected.push({ finding: toFinding(raw, active, {}), total });
+              }
+              return route.abort();
+            });
+          } else if (previous.job.width !== job.width || previous.job.height !== job.height) {
+            // Resizing the previous document can load resources it never needed at its own size.
+            await page.goto('about:blank');
+          }
           await page.setViewportSize({ width: job.width, height: job.height });
+          activeRenders.set(page, ctx);
           await page.setContent(rendered.html, { waitUntil: 'load' });
           await page.evaluate(() => document.fonts.ready.then(() => true));
           const found: RawFinding[] = [];

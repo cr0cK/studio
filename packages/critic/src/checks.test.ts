@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { runRenderChecks } from './checks.js';
 import { demoFiles, edit, errorIds, load, renderChecks, replaceIn } from './test-support.js';
@@ -6,6 +8,54 @@ import { isolateTempDir } from './test-temp.js';
 beforeEach(isolateTempDir);
 
 const TIMEOUT = 60_000;
+
+test(
+  'blocks requests from kit CSS and reports them as render errors',
+  async () => {
+    const requests: (string | undefined)[] = [];
+    await using server = createServer((request, response) => {
+      requests.push(request.url);
+      response.writeHead(200, { 'Content-Type': 'image/svg+xml' });
+      response.end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+    });
+    const listening = once(server, 'listening');
+    server.listen(0, '127.0.0.1');
+    await listening;
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('the server has no TCP address');
+    const url = `http://127.0.0.1:${address.port}/x.svg`;
+    const files = edit((f) => {
+      f['design/kit/web/TextField.css'] += `\n.text-field { background-image: url("${url}"); }`;
+    });
+
+    const findings = await renderChecks(files, { pages: ['sign-in', 'settings'] });
+    const errors = findings
+      .filter((f) => f.severity === 'error')
+      .sort(
+        (a, b) => (a.state ?? '').localeCompare(b.state ?? '') || (a.width ?? 0) - (b.width ?? 0),
+      );
+    expect({ requests, errors }).toEqual({
+      requests: [],
+      errors: ['SIGN-IN', 'SIGN-IN-INVALID'].flatMap((state) =>
+        [
+          { theme: 'light', width: 360 },
+          { theme: 'dark', width: 1280 },
+        ].map((view) =>
+          expect.objectContaining({
+            check: 'render',
+            severity: 'error',
+            file: 'design/pages/account/sign-in.json',
+            page: 'sign-in',
+            state,
+            ...view,
+            message: `the state asks the network for ${url}`,
+          }),
+        ),
+      ),
+    });
+  },
+  TIMEOUT,
+);
 
 test(
   'the demo model renders with no error at every width, viewport and theme',
