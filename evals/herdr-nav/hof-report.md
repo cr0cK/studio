@@ -74,4 +74,10 @@ Exit 0, default `--max-diff` 5.1. Evidence kept in `results/hof-p3/`: `stats-1.j
 
 ## Sandboxing (#37)
 
-`Bash(flutter:*)` and `Bash(dart:*)` under `dontAsk` run any code, so the allowlist is no sandbox: the residual risk is tracked in #37 (unattended eval not sandboxed). The command line is the plan's. Mitigations in `hof-run.sh`: the throwaway `CLAUDE_CONFIG_DIR` (mode 700) holds only a copy of the credentials; the agent's repository is a fresh `git init` with no remote, so there is nothing to push to; the log, manifest and transcript sit in the work dir, outside the repository (but still writable by `Write`, an open follow-up above); `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN` and `SSH_AUTH_SOCK` are unset. Not done: `$HOME` is not reduced, since Flutter needs `~/.pub-cache` and the SDK and the runner does not build a minimal home.
+`Bash(flutter:*)` and `Bash(dart:*)` under `dontAsk` can run arbitrary code. OS-level isolation is tracked in #37. The runner uses a throwaway `CLAUDE_CONFIG_DIR` with mode 700 for the credentials copy, initializes a fresh repository without a remote, and unsets `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN` and `SSH_AUTH_SOCK` for the agent. Flutter uses `$HOME` for `~/.pub-cache` and the SDK.
+
+## Runner after issue #83
+
+The runner requires Claude Code 2.1.314 or later. Its per-run settings limit file tools to the snapshot and bundle and deny edits to the bundle. This puts the log, manifest, transcript, other work directories, and source checkouts outside the file-tool scope. The shell still starts in the snapshot's `app/` directory.
+
+The runner prints the name of each failed post-run check. Exit statuses are 0 for success, 2 for setup, 3 for transcript stats, 4 for bundle integrity, 5 for the agent process, 6 for snapshot Git status, and 7 for restoring bundle permissions. If several checks fail, bundle integrity takes precedence, followed by the agent process, snapshot Git status, transcript stats, and restoring bundle permissions. The run log and stats retain the agent process's original exit status.
