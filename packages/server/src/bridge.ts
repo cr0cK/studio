@@ -764,7 +764,12 @@ export class Bridge {
     const result = await this.iterations.undoDesignCommit(body.commit.toLowerCase());
     if (!result.ok) {
       const { code, message, files } = result.error;
-      if (code === 'undo-conflict' || code === 'undo-unavailable' || code === 'not-undoable')
+      if (
+        code === 'undo-conflict' ||
+        code === 'undo-empty' ||
+        code === 'undo-unavailable' ||
+        code === 'not-undoable'
+      )
         throw new ApiError(code, message, 409, files);
       throw new ApiError(code === 'undo-unsafe' ? code : 'git', message, 500);
     }

@@ -604,6 +604,35 @@ test('a conflicting undo leaves HEAD, index, status and design bytes alone', asy
   expect(checkout()).toEqual(before);
 });
 
+test('a second Undo returns 409 and leaves the checkout unchanged', async () => {
+  const root = demo();
+  commit(root, 'design: baseline');
+  change(root, OVERVIEW, 'Storage used', 'Space remaining');
+  const target = commit(root, 'design: edit overview');
+  const { undo, detail } = await open(root);
+  const { commit: revert } = await json(undo(target));
+  expect((await json(detail(target))).undo).toEqual({ offered: true, enabled: true });
+
+  const checkout = () => ({
+    head: head(root),
+    index: git(root, 'write-tree'),
+    status: git(root, 'status', '--porcelain'),
+    file: readFileSync(join(root, OVERVIEW)),
+    revertHead: existsSync(join(root, '.git/REVERT_HEAD')),
+    sequencer: existsSync(join(root, '.git/sequencer')),
+  });
+  const before = checkout();
+  expect(before).toMatchObject({ head: revert, status: '', revertHead: false, sequencer: false });
+
+  expect(await json(undo(target), 409)).toEqual({
+    error: {
+      code: 'undo-empty',
+      message: 'This commit is already undone. Nothing was changed.',
+    },
+  });
+  expect(checkout()).toEqual(before);
+});
+
 test('undo waits for an in-flight accept to write its commit and reset the index', async () => {
   const root = demo();
   commit(root, 'design: baseline');
