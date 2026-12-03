@@ -99,6 +99,7 @@ export interface IterationOptions {
   now?: () => Date;
   sessionEnded?: () => boolean;
   onChange?: (event?: StudioEvent) => void;
+  onDesignRestoreFinished?: () => void;
 }
 
 const canAbandon = ['planned', 'working', 'ready', 'failed'];
@@ -731,6 +732,7 @@ export class Iterations {
         return success;
       },
     });
+    if (!this.closed) this.options.onDesignRestoreFinished?.();
     return restored.ok ? restored : this.recordError(restored.error);
   }
 
@@ -844,6 +846,7 @@ export class Iterations {
       if (!head.ok) return head;
       if (head.value.head === null) return fail('no-head', 'Discard requires a HEAD commit');
       const restored = await refuseDesign(this.root, head.value.head, head.value, this.controller);
+      if (!this.closed) this.options.onDesignRestoreFinished?.();
       this.changed();
       return restored;
     });

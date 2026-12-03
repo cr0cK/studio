@@ -1,11 +1,12 @@
 /// <reference lib="dom" />
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { type FSWatcher, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { Finding } from '@studio/core';
 import { ensureGitignore, type RunningStudio, type StudioEvent, startStudio } from '@studio/server';
-import { expect, test } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import { BIN, ports } from './bridge-support.js';
 import {
   browserSuite,
@@ -25,11 +26,30 @@ const { demo, track } = browser;
 const ROW = 'entity.note.row.0';
 const SETTINGS = 'design/pages/settings/settings.json';
 const PLAN = { level: 'page', targets: ['overview'], reason: 'Improve the overview' };
+// Give Git, SSE updates, and Chromium time to settle on loaded CI runners.
+const BROWSER_WAIT_MS = 15_000;
+const BROWSER_BUDGET_MS = 55_000;
+
+let browserDeadline: number;
+beforeEach(() => {
+  browserDeadline = performance.now() + BROWSER_BUDGET_MS;
+});
 
 function withPage(fn: (page: Page) => Promise<void>) {
-  return browser.withPage((page) => {
-    page.setDefaultTimeout(8000);
-    return fn(page);
+  return browser.withPage(async (page) => {
+    page.setDefaultTimeout(BROWSER_WAIT_MS);
+    // Include setup in the deadline so page waits finish before Vitest's 60 s timeout.
+    const remaining = browserDeadline - performance.now();
+    const reason = `Browser steps exceeded the ${BROWSER_BUDGET_MS} ms deadline`;
+    if (remaining <= 0) throw new Error(reason);
+    const timer = setTimeout(() => {
+      void page.close({ reason }).catch(() => {});
+    }, remaining);
+    try {
+      await fn(page);
+    } finally {
+      clearTimeout(timer);
+    }
   });
 }
 
@@ -45,6 +65,37 @@ function committedDemo() {
   git(root, 'add', 'design');
   git(root, 'commit', '-qm', 'design: demo baseline');
   return root;
+}
+
+function trackDesignWatcher(root: string) {
+  const designDir = join(root, 'design');
+  let designWatcher: FSWatcher | undefined;
+  const realWatch = fs.watch;
+  const watch = vi.spyOn(fs, 'watch').mockImplementation(
+    new Proxy(realWatch, {
+      apply(target, receiver, args) {
+        const watcher: FSWatcher = Reflect.apply(target, receiver, args);
+        if (args[0] === designDir) designWatcher = watcher;
+        return watcher;
+      },
+    }),
+  );
+  syncBuiltinESMExports();
+  track(async () => {
+    watch.mockRestore();
+    syncBuiltinESMExports();
+  });
+  return () => {
+    assert(designWatcher);
+    const close = vi.spyOn(designWatcher, 'close');
+    try {
+      // The error handler closes the watcher and cancels any pending notifications.
+      designWatcher.emit('error', new Error('Test stopped the design watcher'));
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      close.mockRestore();
+    }
+  };
 }
 
 function artDirector({ port, token }: RunningStudio) {
@@ -374,6 +425,7 @@ test('dirty design blocks plans until the owner commits or confirms discard, and
 test('the owner can Commit and Discard after the art director exits', async () => {
   const root = committedDemo();
   renameSection(root, 'Saved baseline');
+  const stopWatching = trackDesignWatcher(root);
   const { url, end } = await start(root);
   await withPage(async (page) => {
     await page.goto(url);
@@ -389,6 +441,7 @@ test('the owner can Commit and Discard after the art director exits', async () =
 
     edit(overviewFile(root), 'Saved baseline', 'Draft baseline');
     await inFrame(page, 'Draft baseline').waitFor();
+    stopWatching();
     await dirty.getByRole('button', { name: 'Discard', exact: true }).click();
     await dirty.getByRole('button', { name: 'Confirm discard', exact: true }).click();
     await dirty.waitFor({ state: 'hidden' });
@@ -452,6 +505,7 @@ test('plan, worker activity and Before/After lead to a design-only Accept that r
 
 test('Refuse restores changed and deleted drawings and removes the newly added drawing', async () => {
   const root = committedDemo();
+  const stopWatching = trackDesignWatcher(root);
   const { url, agent } = await start(root);
   await withPage(async (page) => {
     await page.goto(url);
@@ -472,8 +526,10 @@ test('Refuse restores changed and deleted drawings and removes the newly added d
     await deleted.waitFor({ state: 'hidden' });
     await agent.call('ready', { iteration, summary: 'Reorganize the notes pages' });
     await inFrame(page, 'Changed by worker').waitFor();
+    stopWatching();
     await iterationCard(page).getByRole('button', { name: 'Refuse', exact: true }).click();
     await expectOutcome(page, iteration, 'refused');
+    expect(git(root, 'status', '--porcelain', '--', 'design/')).toBe('');
     await added.waitFor({ state: 'hidden' });
     await deleted.waitFor();
     await inFrame(page, 'Pinned notes').waitFor();
