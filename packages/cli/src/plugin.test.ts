@@ -105,6 +105,22 @@ describe('the studio plugin (FND §8)', () => {
     for (const n of [...WORKERS, 'visual-critic']) expect(skill).toContain(`studio:${n}`);
   });
 
+  test('the art director includes the pattern file in every component item', () => {
+    expect(skill.replace(/\s+/g, ' ')).toContain(
+      'An item is a component (contract, implementation, stylesheet, and pattern file)',
+    );
+  });
+
+  test('the kit worker owns and maintains the component pattern file', () => {
+    const kit = agent('kit').replace(/\s+/g, ' ');
+    expect(kit).toContain(
+      'You own `design/kit/<Name>.json`, `design/kit/web/<Name>.tsx`, `design/kit/web/<Name>.css`, and `design/patterns/<kebab-name>.md`',
+    );
+    expect(kit).toContain(
+      'Create the pattern file for a new component. Update its usage guideline and front matter when your changes make them stale, such as when you change the contract.',
+    );
+  });
+
   test('the art director skill description acknowledges its DESIGN.md edits', () => {
     expect(frontMatter(skill).description).toMatch(/^(?!.*never edits design\/).*DESIGN\.md/);
   });
