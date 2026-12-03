@@ -98,6 +98,42 @@ export interface ReferenceResult {
   findings: Finding[];
 }
 
+/** Runs in Chromium so HTML attribute values are decoded without resolving them against about:blank. */
+function htmlNetworkAddresses(): string[] {
+  const attributes = {
+    src: 'audio, embed, frame, iframe, img, input[type=image], script, source, track, video',
+    srcset: 'img, source',
+    imagesrcset: 'link',
+    href: 'base, link',
+    poster: 'video',
+    data: 'object',
+    background: 'body, col, colgroup, table, tbody, td, tfoot, th, thead, tr',
+  };
+  // A candidate URL can contain commas (especially in a data URL). Only trailing commas
+  // or commas outside parentheses in the descriptors separate candidates.
+  const srcsetCandidate = /([^\t\n\f\r ,][^\t\n\f\r ]*)(?:(?<=,)|(?:[^,(]|\([^)]*(?:\)|$))*)/g;
+  const addresses: string[] = [];
+  for (const [attribute, elements] of Object.entries(attributes)) {
+    for (const element of document.querySelectorAll(`:is(${elements})[${attribute}]`)) {
+      const value = element.getAttribute(attribute) ?? '';
+      const urls = attribute.endsWith('srcset')
+        ? Array.from(value.matchAll(srcsetCandidate), ([, url]) => (url ?? '').replace(/,+$/, ''))
+        : [value];
+      for (const url of urls) {
+        const address = url.trim();
+        const absolute = URL.parse(address);
+        const resolved = absolute ?? URL.parse(address, 'https://reference.invalid');
+        if (resolved?.protocol !== 'http:' && resolved?.protocol !== 'https:') continue;
+        // A scheme-relative address supplies its own host. File paths and fragments inherit it.
+        if (absolute || resolved.host === URL.parse(address, 'https://other.invalid')?.host) {
+          addresses.push(address);
+        }
+      }
+    }
+  }
+  return addresses;
+}
+
 /**
  * Draws the references of a feature (HOF §6): each state's document with the clock and randomness
  * fixed, the render checks of FND §4.2 on it at its size and scale factor 1, and its PNG at scale
@@ -277,6 +313,12 @@ export async function renderReferences(options: ReferenceOptions): Promise<Refer
           });
           await page.setViewportSize({ width: ref.width, height: ref.height });
           await page.setContent(html, { waitUntil: 'load' });
+          for (const address of await page.evaluate(htmlNetworkAddresses)) {
+            flag(
+              ref,
+              `the reference refers to the network (${address}): it must be self-contained`,
+            );
+          }
           // A font Chromium cannot load (empty, truncated, not a font) would be drawn in a fallback.
           // Every face is loaded, drawn or not: a role no state draws still ships its file.
           const { broken, styles } = await page.evaluate(async () => {
