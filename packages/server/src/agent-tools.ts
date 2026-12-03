@@ -106,6 +106,40 @@ export class AgentTools {
     }
   }
 
+  private makeRenderRoom(): void {
+    if (this.renderDirs.size < MAX_RENDER_FOLDERS) return;
+
+    // Map iteration preserves creation order when concurrent renders finish out of order.
+    const finished: string[] = [];
+    for (const [dir, state] of this.renderDirs) {
+      if (state === 'rendering') continue;
+      if (lstatSync(dir, { throwIfNoEntry: false })) {
+        finished.push(dir);
+      } else {
+        this.renderDirs.delete(dir);
+      }
+    }
+    if (this.renderDirs.size < MAX_RENDER_FOLDERS) return;
+
+    let evictionError: unknown;
+    for (const dir of finished) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+        this.renderDirs.delete(dir);
+        return;
+      } catch (error) {
+        // Keep counting a folder we could not remove and try the next oldest.
+        evictionError ??= error;
+      }
+    }
+    if (evictionError) throw evictionError;
+    throw new ApiError(
+      'render-cache-full',
+      'Too many renders in flight. Retry when one finishes.',
+      409,
+    );
+  }
+
   async render(body: Record<string, unknown>): Promise<string[]> {
     fields(body, ['page', 'state', 'width', 'theme']);
     const page = name(body.page, 'page', pageName);
@@ -120,21 +154,7 @@ export class AgentTools {
     // partial output, and a pre-existing link cannot redirect writes outside the product.
     const root = realpathSync(this.root);
     const base = renderBase(root, true);
-    if (this.renderDirs.size >= MAX_RENDER_FOLDERS) {
-      for (const [dir, state] of this.renderDirs) {
-        if (state === 'finished' && !lstatSync(dir, { throwIfNoEntry: false })) {
-          this.renderDirs.delete(dir);
-        }
-      }
-      // Agents open the returned paths directly, so completion does not make a render evictable.
-      if (this.renderDirs.size >= MAX_RENDER_FOLDERS) {
-        throw new ApiError(
-          'render-cache-full',
-          `The render cache holds ${MAX_RENDER_FOLDERS} folders. Ask the owner to remove a finished render folder, or use studio render with --out design/.render/agent-fallback-<unique-name> and manage that output separately.`,
-          409,
-        );
-      }
-    }
+    this.makeRenderRoom();
     const dir = mkdtempSync(join(base, 'studio-'));
     this.renderDirs.set(dir, 'rendering');
     try {

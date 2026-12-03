@@ -1,13 +1,6 @@
-import fs, {
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import fs, { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { AgentTools } from './agent-tools.js';
 import { Commands } from './commands.js';
@@ -15,10 +8,13 @@ import { agent, cleanup, postJson, repo, start } from './test-support.js';
 
 const picture = 'DEFAULT.light.375.png';
 
-function stubRender(commands: Commands) {
+function stubRender(commands: Commands, wait?: (dir: string) => Promise<void> | undefined) {
   return vi.spyOn(commands, 'json').mockImplementation(async (args) => {
-    const dir = args[args.indexOf('--out') + 1];
+    if (args[0] === 'check') return [];
+    const out = args.indexOf('--out');
+    const dir = out === -1 ? undefined : args[out + 1];
     if (!dir) throw new Error('test render requires an output directory');
+    await wait?.(dir);
     writeFileSync(join(dir, picture), 'rendered picture');
     return [picture];
   });
@@ -30,37 +26,76 @@ afterEach(async () => {
   await cleanup();
 });
 
-test('bounds concurrent agent renders and keeps every published picture readable', async () => {
+test('evicts the oldest finished folders as sequential renders exceed capacity', async () => {
   const root = repo();
   const commands = new Commands(root, '/unused');
   stubRender(commands);
   const tools = new AgentTools(root, commands);
-  const results = await Promise.allSettled(
-    Array.from({ length: 25 }, () => tools.render({ page: 'home' })),
-  );
+  const files: string[] = [];
 
-  expect(readdirSync(join(root, 'design/.render'))).toHaveLength(20);
-  const rendered = results.slice(0, 20);
-  for (const result of rendered) {
-    expect(result.status).toBe('fulfilled');
-    if (result.status === 'fulfilled') {
-      expect(result.value).toHaveLength(1);
-      for (const file of result.value) {
-        expect(readFileSync(join(root, file), 'utf8')).toBe('rendered picture');
-      }
+  for (let i = 0; i < 25; i++) {
+    files.push(...(await tools.render({ page: 'home' })));
+    expect(readdirSync(join(root, 'design/.render')).sort()).toEqual(
+      files
+        .slice(-20)
+        .map((file) => basename(dirname(file)))
+        .sort(),
+    );
+  }
+  for (const file of files.slice(-20)) {
+    expect(readFileSync(join(root, file), 'utf8')).toBe('rendered picture');
+  }
+});
+
+test('returns 409 only while all slots are rendering and skips active folders during eviction', async () => {
+  const root = repo();
+  const finish: Array<() => void> = [];
+  const dirs: string[] = [];
+  stubRender(Commands.prototype, (dir) => {
+    dirs.push(dir);
+    if (finish.length < 20) {
+      return new Promise<void>((resolve) => {
+        finish.push(resolve);
+      });
     }
-  }
-  for (const result of results.slice(20)) {
-    expect(result).toMatchObject({ status: 'rejected', reason: { code: 'render-cache-full' } });
-  }
+  });
+  const studio = await start(root);
+  const render = () => postJson(studio.port, '/agent/render', agent(studio), { page: 'home' });
+  const renders: ReturnType<typeof render>[] = [];
+  const base = join(root, 'design/.render');
 
-  const first = results[0];
-  const firstFile = first?.status === 'fulfilled' && first.value[0];
-  if (!firstFile) throw new Error('test render did not return a file');
-  rmSync(dirname(join(root, firstFile)), { recursive: true });
-  const next = await tools.render({ page: 'home' });
-  expect(next).toHaveLength(1);
-  expect(readdirSync(join(root, 'design/.render'))).toHaveLength(20);
+  try {
+    for (let i = 0; i < 20; i++) {
+      renders.push(render());
+      await vi.waitFor(() => expect(dirs).toHaveLength(i + 1), { interval: 5 });
+    }
+    const full = await render();
+    expect(full.status).toBe(409);
+    expect(JSON.parse(full.body)).toMatchObject({
+      error: {
+        code: 'render-cache-full',
+        message: 'Too many renders in flight. Retry when one finishes.',
+      },
+    });
+    expect(readdirSync(base).sort()).toEqual(dirs.map((dir) => basename(dir)).sort());
+
+    // Finish the third render before the second to distinguish creation from completion order.
+    finish[2]?.();
+    await renders[2];
+    finish[1]?.();
+    await renders[1];
+    expect((await render()).status).toBe(200);
+    expect(readdirSync(base).sort()).toEqual(
+      dirs
+        .filter((_, index) => index !== 1)
+        .map((dir) => basename(dir))
+        .sort(),
+    );
+  } finally {
+    for (const resolve of finish) resolve();
+    await Promise.allSettled(renders);
+  }
+  for (const reply of await Promise.all(renders)) expect(reply.status).toBe(200);
 });
 
 test('a failed render frees its folder and capacity', async () => {
@@ -83,7 +118,8 @@ test('a failed cleanup preserves the render error and keeps the remaining folder
   stubRender(commands).mockResolvedValueOnce(['../outside.png']);
   const tools = new AgentTools(root, commands);
   const failure = Object.assign(new Error('test removal denied'), { code: 'EACCES' });
-  vi.spyOn(fs, 'rmSync').mockImplementationOnce(() => {
+  const realRemove = fs.rmSync;
+  const remove = vi.spyOn(fs, 'rmSync').mockImplementationOnce(() => {
     throw failure;
   });
   const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -91,9 +127,35 @@ test('a failed cleanup preserves the render error and keeps the remaining folder
 
   await expect(tools.render({ page: 'home' })).rejects.toThrow('invalid file path');
   expect(log).toHaveBeenCalledWith('studio: cannot clean a failed agent render', failure);
-  await Promise.all(Array.from({ length: 19 }, () => tools.render({ page: 'home' })));
-  await expect(tools.render({ page: 'home' })).rejects.toMatchObject({ code: 'render-cache-full' });
-  expect(readdirSync(join(root, 'design/.render'))).toHaveLength(20);
+  const base = join(root, 'design/.render');
+  const failedFolders = readdirSync(base);
+  expect(failedFolders).toHaveLength(1);
+  const rendered = await Promise.all(
+    Array.from({ length: 19 }, () => tools.render({ page: 'home' })),
+  );
+  const [oldestOutput] = rendered.flat();
+  if (!oldestOutput) throw new Error('test render did not return a file');
+
+  remove.mockImplementationOnce(() => {
+    throw failure;
+  });
+  await expect(tools.render({ page: 'home' })).resolves.toHaveLength(1);
+  expect(readdirSync(base)).toHaveLength(20);
+  expect(readdirSync(base)).toContain(failedFolders[0]);
+  expect(readdirSync(base)).not.toContain(basename(dirname(oldestOutput)));
+
+  const beforeBlockedEviction = readdirSync(base).sort();
+  remove.mockImplementation(() => {
+    throw failure;
+  });
+  await expect(tools.render({ page: 'home' })).rejects.toBe(failure);
+  expect(readdirSync(base).sort()).toEqual(beforeBlockedEviction);
+
+  remove.mockImplementation(realRemove);
+  await expect(tools.render({ page: 'home' })).resolves.toHaveLength(1);
+  const folders = readdirSync(base);
+  expect(folders).toHaveLength(20);
+  expect(folders).not.toContain(failedFolders[0]);
 });
 
 test('cleans earlier agent renders on restart while preserving other artifacts', async () => {
@@ -107,18 +169,6 @@ test('cleans earlier agent renders on restart while preserving other artifacts',
     'already running',
   );
   expect(readFileSync(join(root, file), 'utf8')).toBe('rendered picture');
-  for (let i = 1; i < 20; i++) {
-    const render = await postJson(first.port, '/agent/render', agent(first), { page: 'home' });
-    expect(render.status).toBe(200);
-  }
-  const full = await postJson(first.port, '/agent/render', agent(first), { page: 'home' });
-  expect.soft(full.status).toBe(409);
-  expect.soft(JSON.parse(full.body)).toMatchObject({
-    error: {
-      code: 'render-cache-full',
-      message: expect.stringContaining('--out design/.render/agent-fallback-<unique-name>'),
-    },
-  });
   await first.close();
   expect(readFileSync(join(root, file), 'utf8')).toBe('rendered picture');
 
