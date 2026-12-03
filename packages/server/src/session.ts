@@ -20,6 +20,10 @@ export interface Session {
   port: number;
   token: string;
   pid: number;
+  mode?: 'detached';
+  pgid?: number;
+  agentPgid?: number;
+  sessionId?: string | null;
 }
 
 /** Writes `session.json` with mode 0600, whole or not at all. */

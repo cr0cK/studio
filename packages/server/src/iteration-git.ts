@@ -348,29 +348,30 @@ export function resetDesignIndex(
   });
 }
 
-/** Check the target ref rather than HEAD, which may have been switched after the update. */
+/** Find the branch tip containing the accepted commit, even if HEAD was switched after the update. */
 export function acceptedIntent(
   root: string,
   intent: AcceptIntent,
   options: GitOptions = {},
-): Promise<GitResult<boolean>> {
+): Promise<GitResult<GitHead | null>> {
   return result(async () => {
     if (intent.branch === null) {
       const current = await readHead(root, options);
-      return current.branch === null && current.head === intent.commit;
+      return current.branch === null && current.head === intent.commit ? current : null;
     }
     const ref = `refs/heads/${intent.branch}`;
     try {
       await git(root, ['show-ref', '--exists', ref], options);
     } catch (error) {
-      if (error instanceof GitFailure && error.exit === 2) return false;
+      if (error instanceof GitFailure && error.exit === 2) return null;
       throw error;
     }
+    const head = (await git(root, ['rev-parse', '--verify', `${ref}^{commit}`], options)).trim();
     try {
-      await git(root, ['merge-base', '--is-ancestor', intent.commit, ref], options);
-      return true;
+      await git(root, ['merge-base', '--is-ancestor', intent.commit, head], options);
+      return { branch: intent.branch, head };
     } catch (error) {
-      if (error instanceof GitFailure && error.exit === 1) return false;
+      if (error instanceof GitFailure && error.exit === 1) return null;
       throw error;
     }
   });

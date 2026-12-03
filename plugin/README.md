@@ -34,6 +34,8 @@ claude plugin marketplace add <studio repo> && claude plugin install studio@stud
 
 Then ask for the design: "Use the studio:direct skill: <brief>".
 
+To run the skill in a detached studio, pass `--detach` to `studio up`.
+
 Unattended (no owner; the art director takes the checkpoints and marks them `(proposed)`):
 
 ```sh

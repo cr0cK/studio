@@ -1,4 +1,5 @@
 export { readDesignFiles, readFonts } from './design-files.js';
+export { DETACHED_PROMPT, DetachedAgent, detachedClaudeArgs } from './detached-agent.js';
 export { ensureGitignore, GITIGNORE_LINES } from './gitignore.js';
 export { runInbox } from './inbox.js';
 export { acquireLock, isStudioProcess, type LockHandle, type LockResult } from './lock.js';
@@ -7,14 +8,17 @@ export {
   PORT_FIRST,
   PORT_LAST,
   readSession,
+  removeSession,
   type Session,
   serverUrl,
   sessionAlive,
   studioDirOf,
 } from './session.js';
 export type { ChatItem, StudioEvent } from './store.js';
+export { openLog } from './store.js';
 export { assertUntrackedStore } from './store-guard.js';
 export {
+  prepareStudioDir,
   type RunningStudio,
   type StartOptions,
   StudioStartError,

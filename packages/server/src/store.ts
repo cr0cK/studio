@@ -19,6 +19,7 @@ export interface StudioEvent {
     | 'annotation'
     | 'checkpoint'
     | 'ping'
+    | 'resume'
     | 'iteration'
     | 'references-ready'
     | 'reference';
@@ -48,7 +49,7 @@ type Record_ =
   | { type: 'answer'; n: number; text: string; at: string };
 
 /** Opens a log without following a link and only when it is a regular file: studio never writes through one. */
-function openLog(file: string, flags: number): number {
+export function openLog(file: string, flags: number): number {
   const fd = openSync(file, flags | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
   try {
     const stats = fstatSync(fd);

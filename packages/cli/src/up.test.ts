@@ -15,18 +15,26 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readDesignFiles } from '@studio/server';
+import { readDesignFiles, readSession } from '@studio/server';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { BIN, ports } from './bridge-support.js';
 import { type Io, main } from './index.js';
 import { readMobbinConfig } from './mobbin-config.js';
 
 const FIXTURE = fileURLToPath(new URL('../../core/fixtures/notes/design', import.meta.url));
+const FAKE_CLAUDE = fileURLToPath(
+  new URL('../../server/fixtures/fake-claude.mjs', import.meta.url),
+);
 const made: string[] = [];
 const children: ChildProcess[] = [];
 
-afterEach(() => {
-  for (const c of children.splice(0)) c.kill('SIGKILL');
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  for (const c of children.splice(0)) {
+    if (c.exitCode !== null || c.signalCode !== null) continue;
+    const exited = new Promise((resolve) => c.once('exit', resolve));
+    if (c.kill('SIGKILL')) await exited;
+  }
   for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
@@ -94,7 +102,13 @@ const STUDIO_SERVER = { command: 'studio', args: ['mcp'] };
 const STUDIO_PERMISSIONS = {
   allow: [
     'mcp__studio__*',
-    'Bash(studio:*)',
+    'Bash(studio check:*)',
+    'Bash(studio render:*)',
+    'Bash(studio impact:*)',
+    'Bash(studio fixtures:*)',
+    'Bash(studio ia:*)',
+    'Bash(studio extract:*)',
+    'Bash(studio inbox:*)',
     'Read',
     'Glob',
     'Grep',
@@ -102,12 +116,17 @@ const STUDIO_PERMISSIONS = {
     'Write(design/**)',
   ],
   deny: [
+    'Bash(studio url:*)',
+    'Bash(studio down:*)',
+    'Bash(studio up:*)',
     'Edit(design/.studio/**)',
     'Write(design/.studio/**)',
     'Read(design/.studio/session.json)',
     'Read(design/.studio/mcp.json)',
     'Read(design/.studio/settings.json)',
     'Read(design/.studio/open.html)',
+    'Read(design/.studio/agent.log)',
+    'Read(design/.studio/state.json)',
     'Read(design/.studio/*.tmp)',
     'Read(design/.studio/lock*)',
     'Read(design/.studio/*.jsonl)',
@@ -383,6 +402,54 @@ describe('studio up: the art director session (LIV §1)', () => {
     expect(await run.code).toBe(0);
   });
 
+  test('allows the plugin commands except init and excludes owner commands', async () => {
+    const root = project();
+    const run = up(root, ['--inbox']);
+    try {
+      await run.url();
+      const { permissions } = JSON.parse(
+        readFileSync(join(studioDir(root), 'settings.json'), 'utf8'),
+      ) as {
+        permissions: { allow: string[] };
+      };
+      const { allow } = permissions;
+      const prefixes = allow.flatMap((rule) => {
+        const prefix = /^Bash\((.+):\*\)$/.exec(rule)?.[1];
+        return prefix ? [prefix] : [];
+      });
+      const matchesAllowRule = (command: string) =>
+        allow.includes('Bash') ||
+        allow.includes(`Bash(${command})`) ||
+        prefixes.some((prefix) => command === prefix || command.startsWith(`${prefix} `));
+
+      expect(allow).not.toContain('Bash(studio:*)');
+      for (const cmd of ['url', 'down', 'up', 'init']) {
+        expect(matchesAllowRule(`studio ${cmd}`), cmd).toBe(false);
+      }
+
+      const plugin = fileURLToPath(new URL('../../../plugin', import.meta.url));
+      const agents = join(plugin, 'agents');
+      const files = [
+        join(plugin, 'skills/direct/SKILL.md'),
+        ...readdirSync(agents)
+          .filter((name) => name.endsWith('.md'))
+          .map((name) => join(agents, name)),
+      ];
+      for (const file of files) {
+        const text = readFileSync(file, 'utf8');
+        for (const [span] of text.matchAll(/`studio [^`]*`/g)) {
+          for (const [command] of span.matchAll(/\bstudio [a-z][a-z0-9-]*/g)) {
+            if (command !== 'studio init')
+              expect(matchesAllowRule(command), `${file}: ${command}`).toBe(true);
+          }
+        }
+      }
+    } finally {
+      run.stop();
+      expect(await run.code).toBe(0);
+    }
+  });
+
   test.each(['channel', 'inbox'])(
     'copies Mobbin from CLAUDE_CONFIG_DIR in %s mode',
     async (mode) => {
@@ -432,45 +499,68 @@ describe('studio up: the art director session (LIV §1)', () => {
     },
   );
 
-  test('the read deny rules cover session files and leave references accessible without Mobbin', async () => {
-    const root = project();
-    const dir = studioDir(root);
-    const run = up(root, ['--inbox', '--open'], { open: async () => true });
-    try {
-      await run.url();
-      const settings = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')) as {
-        permissions: { deny: string[] };
-      };
-      expect(settings.permissions).toEqual(STUDIO_PERMISSIONS);
-      const readDenies = settings.permissions.deny.flatMap((rule) => {
-        const pattern = /^Read\(design\/\.studio\/(.+)\)$/.exec(rule)?.[1];
-        if (!pattern) return [];
-        return [new RegExp(`^${pattern.replaceAll('.', '\\.').replaceAll('*', '[^/]*')}$`)];
-      });
-      const isDenied = (path: string) => readDenies.some((pattern) => pattern.test(path));
-      const files = readdirSync(dir, { withFileTypes: true })
-        .filter((entry) => entry.isFile())
-        .map((entry) => entry.name);
-      expect(files).toContain('open.html');
-      for (const file of files) {
-        expect(isDenied(file), file).toBe(true);
-      }
+  test.each(['inbox', 'detached'])(
+    'the read deny rules cover session files and leave references accessible in %s mode',
+    async (mode) => {
+      const root = project();
+      const dir = studioDir(root);
+      const detached = mode === 'detached';
+      let agentPgid: number | undefined;
+      vi.stubEnv('FAKE_CLAUDE_LOG', join(root, 'fake-claude.jsonl'));
+      vi.stubEnv('FAKE_CLAUDE_CONTROL', join(root, 'fake-control.json'));
+      const run = detached
+        ? up(root, ['--detached-server'], { detachedCommand: FAKE_CLAUDE })
+        : up(root, ['--inbox', '--open'], { open: async () => true });
+      try {
+        if (detached) {
+          await expect
+            .poll(() => {
+              agentPgid = readSession(dir)?.agentPgid;
+              return agentPgid;
+            })
+            .toBeGreaterThan(1);
+        } else {
+          await run.url();
+        }
+        const settings = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')) as {
+          permissions: { deny: string[] };
+        };
+        expect(settings.permissions).toEqual(STUDIO_PERMISSIONS);
+        const readDenies = settings.permissions.deny.flatMap((rule) => {
+          const pattern = /^Read\(design\/\.studio\/(.+)\)$/.exec(rule)?.[1];
+          if (!pattern) return [];
+          return [new RegExp(`^${pattern.replaceAll('.', '\\.').replaceAll('*', '[^/]*')}$`)];
+        });
+        const isDenied = (path: string) => readDenies.some((pattern) => pattern.test(path));
+        const files = readdirSync(dir, { withFileTypes: true })
+          .filter((entry) => entry.isFile())
+          .map((entry) => entry.name);
+        expect(files).toContain('session.json');
+        expect(files).toContain(detached ? 'agent.log' : 'open.html');
+        for (const file of files) {
+          expect(isDenied(file), file).toBe(true);
+        }
 
-      const references = join(dir, 'references');
-      mkdirSync(join(references, 's1'), { recursive: true });
-      writeFileSync(join(references, 's1', 'i1.png'), '');
-      writeFileSync(join(references, 's1', 'set.json'), '{}');
-      // Check the parent paths too, since a deny that matches a parent blocks the image.
-      expect(isDenied('references')).toBe(false);
-      for (const path of readdirSync(references, { encoding: 'utf8', recursive: true })) {
-        const relative = `references/${path.replaceAll('\\', '/')}`;
-        expect(isDenied(relative), relative).toBe(false);
+        const references = join(dir, 'references');
+        mkdirSync(join(references, 's1'), { recursive: true });
+        writeFileSync(join(references, 's1', 'i1.png'), '');
+        writeFileSync(join(references, 's1', 'set.json'), '{}');
+        // Check the parent paths too, since a deny that matches a parent blocks the image.
+        expect(isDenied('references')).toBe(false);
+        for (const path of readdirSync(references, { encoding: 'utf8', recursive: true })) {
+          const relative = `references/${path.replaceAll('\\', '/')}`;
+          expect(isDenied(relative), relative).toBe(false);
+        }
+      } finally {
+        run.stop();
+        expect(await run.code).toBe(0);
+        const group = agentPgid;
+        if (group !== undefined) {
+          expect(() => process.kill(-group, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+        }
       }
-    } finally {
-      run.stop();
-      expect(await run.code).toBe(0);
-    }
-  });
+    },
+  );
 
   test('--inbox: the prompt says so and there is no channel flag', async () => {
     const root = project();

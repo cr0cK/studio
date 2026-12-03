@@ -56,8 +56,8 @@ under `design/`; not a page id) tells you which pages it reaches. Then dispatch 
 When the prompt says "a studio up session", the owner works in the studio page and talks to you
 through the MCP server `studio` (tools `mcp__studio__*`), not in this terminal.
 
-- Call `hello` first. It returns `{ mode, pending, iteration }`: `channel` or `inbox`, the ids of
-  the events not yet acknowledged, the open iteration or `null`.
+- Call `hello` first. It returns `{ mode, pending, iteration }`: `channel`, `inbox` or `detached`,
+  the ids of the events not yet acknowledged, the open iteration or `null`.
 - Events reach you as `{ id, kind, at, iteration?, payload }`. In `channel`
   mode it arrives as a `<channel source="studio">` message whose body is that JSON. In `inbox`
   mode, run `studio inbox --wait` (one JSON event per line, then it exits), again and again, for
@@ -191,6 +191,27 @@ as provided. They expire after 30 days and studio downloads them. When `referenc
     }
   }
   ```
+
+## A detached studio
+
+When the prompt says "a detached studio", follow "A studio up session" for tools, event kinds,
+change plans, workers, checkpoints, references and `ack`. Use the event delivery rules below.
+
+- Call `hello` first, once. It returns `{ mode: "detached", pending, iteration }`. Then end the
+  turn.
+- Events arrive as user messages whose text is the event JSON `{ id, kind, at, iteration?, payload }`,
+  even during a turn. There is no channel or inbox. Never run `studio inbox`.
+- The owner reads only the studio page. Use `reply` or `ask` for everything you say to the owner.
+  Nobody sees your turn output.
+- Never wait inside a turn. After `ask`, `checkpoint`, `ready` or `failed`, end the turn. The next
+  event starts the next turn and carries the owner's answer when they respond.
+- Handle events one at a time in id order. Call `ack(id)` once you have handled an event. Delivery
+  is at least once. A restarted session receives unacknowledged events again. Ignore an id you
+  already handled.
+- `resume`: `payload.iteration` names an iteration that was open when the studio restarted. Read
+  the `iteration` from `hello`. If it is `failed` with "interrupted", `reply` in one line that
+  the work was interrupted and the owner can Retry or Abandon, then leave the iteration to them.
+  If it is `ready`, leave the decision to the owner. Never call `plan` while an iteration is open.
 
 ## An iteration
 

@@ -412,6 +412,36 @@ test('checkpoint selections deliver in order and leave the unanswered card in wo
   ]);
 });
 
+test('answering a restored checkpoint removes Abandon while the session is active', async () => {
+  const { root, studio } = await fixture();
+  const { worker } = api(studio);
+  const { iteration } = await worker('plan', plan);
+  const path = 'design/IA.md';
+  writeFileSync(join(root, path), '# Information architecture');
+  const { id } = await worker('checkpoint', {
+    iteration,
+    step: 'IA',
+    artifacts: [{ label: 'IA', path }],
+  });
+  await studio.close();
+
+  const restarted = await start(root, { mode: 'inbox' });
+  const { page, state } = api(restarted);
+  expect((await state()).iteration).toMatchObject({
+    id: iteration,
+    state: 'ready',
+    restored: true,
+  });
+  expect(
+    await page('checkpoint-answer', { checkpoint: id, action: 'refuse', comment: 'Revise the IA' }),
+  ).toEqual({ applied: true });
+  const revised = (await state()).iteration;
+  expect(revised).toMatchObject({ id: iteration, state: 'working' });
+  expect(revised).not.toHaveProperty('restored');
+  expect(await page('iteration/abandon', { iteration })).toEqual({ applied: false });
+  expect(readFileSync(join(root, path), 'utf8')).toBe('# Information architecture');
+});
+
 test('delivers the reference when a changed checkpoint returns to working', async () => {
   const { root, studio } = await fixture();
   const { page, worker, state } = api(studio);
@@ -529,10 +559,21 @@ test('replays queued references after restart, protects old sets, and keeps miss
   expect(before.references).toHaveLength(21);
   expect(before.references.at(-1)).toMatchObject({ id: kept.set, items: [{ queued: true }] });
   expect(before.references.some(({ id }) => id === removed.set)).toBe(false);
-  await resumed.worker('failed', { iteration, message: 'No further changes' });
+  expect(before.iteration).toMatchObject({
+    id: iteration,
+    outcome: 'failed',
+    summary: 'interrupted',
+  });
+  expect(restarted.bridge.store.events.at(-1)).toMatchObject({
+    kind: 'resume',
+    iteration,
+    payload: { iteration, state: 'failed' },
+  });
+  const releaseFrom = restarted.bridge.store.events.length;
   expect(await resumed.page('iteration/abandon', { iteration })).toEqual({ applied: true });
-  const released = restarted.bridge.store.events.slice(3);
+  const released = restarted.bridge.store.events.slice(releaseFrom);
   expect(released.map(({ kind, payload }) => [kind, payload.record ?? payload.set])).toEqual([
+    ['iteration', undefined],
     ['annotation', 'legacy'],
     ['annotation', 'timestamp tie'],
     ['reference', kept.set],
@@ -546,6 +587,60 @@ test('replays queued references after restart, protects old sets, and keeps miss
   });
   expect((await resumed.state()).references.at(-1)?.items[0]?.queued).toBe(false);
 });
+
+test.each(['inbox', 'channel'] as const)(
+  'sends one resume in %s, supersedes earlier resumes, and skips ended iterations',
+  async (mode) => {
+    const { root, studio } = await fixture();
+    const { worker } = api(studio);
+    const { iteration } = await worker('plan', plan);
+    await worker('ready', { iteration, summary: 'Ready to review' });
+    const old = studio.bridge.store.addEvent('resume', { iteration, state: 'ready' }, iteration);
+    await studio.close();
+
+    const restarted = await start(root, { mode });
+    const resumed = api(restarted);
+    const event = {
+      id: old.id + 1,
+      kind: 'resume',
+      iteration,
+      payload: { iteration, state: 'ready' },
+    };
+    if (mode === 'channel') {
+      const stream = await sse(restarted.port, '/agent/stream', agent(restarted));
+      try {
+        await stream.wait((message) => message.event === 'event');
+        expect(stream.messages.filter((message) => message.event === 'event')).toMatchObject([
+          { data: event },
+        ]);
+      } finally {
+        stream.close();
+      }
+    } else {
+      const reply = await http(restarted.port, {
+        path: '/agent/next?wait=0',
+        headers: agent(restarted),
+      });
+      expect(reply.status).toBe(200);
+      expect(JSON.parse(reply.body)).toMatchObject(event);
+      expect(await resumed.worker('hello')).toMatchObject({ pending: [event.id] });
+    }
+    expect(restarted.bridge.store.isAcked(old.id)).toBe(true);
+    expect(restarted.bridge.store.events).toHaveLength(2);
+    expect((await resumed.state()).iteration).toMatchObject({ id: iteration, restored: true });
+    expect(await resumed.page('iteration/abandon', { iteration })).toEqual({ applied: true });
+    await restarted.close();
+
+    const ended = await start(root, { mode: 'inbox' });
+    expect(await api(ended).worker('hello')).toMatchObject({ iteration: null });
+    expect(ended.bridge.store.isAcked(event.id)).toBe(true);
+    expect(ended.bridge.store.events.map(({ kind }) => kind)).toEqual([
+      'resume',
+      'resume',
+      'iteration',
+    ]);
+  },
+);
 
 test('watcher advances a plan without a redraw and a state request detects a branch move', async () => {
   const { root, studio } = await fixture();

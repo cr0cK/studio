@@ -10,6 +10,7 @@ import {
   directionNumber,
   readArtifact,
 } from './checkpoints.js';
+import type { DetachedAgent } from './detached-agent.js';
 import type { FindingsSnapshot } from './findings.js';
 import { designChanges, gitHead, matchesBaseline } from './iteration-git.js';
 import {
@@ -26,13 +27,14 @@ import { type ReferenceSet, References, referenceItemId, referenceSetId } from '
 import { studioDirOf } from './session.js';
 import type { ChatItem, Store, StudioEvent } from './store.js';
 
-export type Mode = 'channel' | 'inbox';
+export type Mode = 'channel' | 'inbox' | 'detached';
 export type AgentState = 'none' | 'waiting' | 'connected' | 'ended';
 
 type PresentedIteration = IterationRecord & {
   state: IterationRecord['outcome'];
   error?: IterationError;
   baselineMoved?: boolean;
+  restored?: boolean;
 };
 
 interface CheckpointChatItem extends Omit<ChatItem, 'kind'> {
@@ -69,6 +71,7 @@ export interface BridgeOptions {
   mode: Mode;
   /** False with `--no-agent`. */
   agent: boolean;
+  detachedAgent?: () => DetachedAgent | undefined;
   /** Time from `hello` to the `ping`, and from the `ping` to the banner. */
   pingDelayMs?: number;
   pingTimeoutMs?: number;
@@ -105,6 +108,8 @@ export class Bridge {
   private readonly pageStreams = new Set<ServerResponse>();
   private readonly waiters = new Set<() => void>();
   private ended = false;
+  private saidHello = false;
+  private eventSink: ((event: StudioEvent) => void) | undefined;
   private delivery: 'ok' | 'failing' = 'ok';
   private ping: { id: number; timer: NodeJS.Timeout } | undefined;
   private pingTimer: NodeJS.Timeout | undefined;
@@ -116,6 +121,8 @@ export class Bridge {
   private readonly publishedPins = new Set<number>();
   private ownerQueueError: string | undefined;
   private referencesReadyError: string | undefined;
+  private resumePending = true;
+  private resumeEventError: string | undefined;
   private referenceRevision:
     | { id: number; queued: QueuedReference[]; task: Promise<void> }
     | undefined;
@@ -127,13 +134,15 @@ export class Bridge {
   private publishing: Promise<void> | undefined;
   private snapshotPending = false;
   private closed = false;
+  private lastActivity = Date.now();
 
   constructor(
     readonly store: Store,
     private readonly options: BridgeOptions,
   ) {
-    // A ping of an earlier run means nothing now.
-    for (const e of store.pending()) if (e.kind === 'ping') store.ack(e.id);
+    for (const e of store.pending()) {
+      if (e.kind === 'ping' || e.kind === 'resume') store.ack(e.id);
+    }
     const studioDir = studioDirOf(options.root);
     this.annotations = new Annotations(studioDir);
     this.referenceQueue = new ReferenceQueue(studioDir, store.maxReferenceNumber);
@@ -172,6 +181,7 @@ export class Bridge {
     });
     for (const id of this.iterations.checkpoints.keys()) store.observeChatId(id);
     void this.iterations.resumed.then(() => {
+      this.sendResume();
       this.flushOwnerEvents();
       this.changed();
     });
@@ -181,10 +191,38 @@ export class Bridge {
     return this.options.mode;
   }
 
+  touch(): void {
+    this.lastActivity = Date.now();
+  }
+
+  isIdle(timeoutMs: number): boolean {
+    const current = this.iterations.current;
+    return (
+      (!current || current.outcome === 'ready' || current.outcome === 'failed') &&
+      Date.now() - this.lastActivity >= timeoutMs
+    );
+  }
+
   agentState(): AgentState {
     if (!this.options.agent) return 'none';
     if (this.ended) return 'ended';
+    if (this.mode === 'detached') {
+      const agent = this.options.detachedAgent?.();
+      return agent?.pid !== undefined && agent.helloReceived ? 'connected' : 'waiting';
+    }
     return this.agentStreams.size > 0 ? 'connected' : 'waiting';
+  }
+
+  agentStatus(): { mode: Mode; agent: AgentState; hello: boolean } {
+    return { mode: this.mode, agent: this.agentState(), hello: this.saidHello };
+  }
+
+  setEventSink(sink: ((event: StudioEvent) => void) | undefined): void {
+    this.eventSink = sink;
+  }
+
+  agentChanged(): void {
+    this.changed();
   }
 
   /** The art director's session ended (`studio up` saw `claude` exit). */
@@ -201,7 +239,12 @@ export class Bridge {
   async hello(args: Record<string, unknown> = {}) {
     fields(args, []);
     await this.resumeDelivery();
-    if (this.options.mode === 'channel' && !this.ended && !this.closed) this.schedulePing();
+    this.saidHello = true;
+    if (this.mode === 'detached') {
+      this.options.detachedAgent?.()?.hello();
+      this.agentChanged();
+    }
+    if (this.mode === 'channel' && !this.ended && !this.closed) this.schedulePing();
     return {
       mode: this.options.mode,
       pending: this.store.pending().map((e) => e.id),
@@ -627,7 +670,28 @@ export class Bridge {
     if (this.iterations.error?.code === 'log' || this.iterations.current?.outcome === 'accepting') {
       await this.iterations.resume();
     }
+    this.sendResume();
     this.flushOwnerEvents();
+  }
+
+  private sendResume(): void {
+    if (this.closed || !this.resumePending || this.iterations.error?.code === 'log') return;
+    const current = this.iterations.current;
+    try {
+      const event =
+        current && this.iterations.restored
+          ? this.store.addEvent(
+              'resume',
+              { iteration: current.id, state: current.outcome },
+              current.id,
+            )
+          : undefined;
+      this.resumePending = false;
+      this.resumeEventError = undefined;
+      if (event) this.deliver(event);
+    } catch (error) {
+      this.resumeEventError = `Cannot deliver resume: ${String(error)}`;
+    }
   }
 
   private schedulePing(): void {
@@ -654,6 +718,10 @@ export class Bridge {
   }
 
   private deliver(event: StudioEvent): void {
+    if (this.mode === 'detached') {
+      this.eventSink?.(event);
+      return;
+    }
     for (const res of this.agentStreams) {
       if (this.options.mode === 'channel') writeSse(res, 'event', event);
     }
@@ -677,6 +745,7 @@ export class Bridge {
 
   /** Inbox mode: the first event not acknowledged, waiting up to `waitMs` for one. */
   async next(waitMs: number, aborted: AbortSignal): Promise<StudioEvent | undefined> {
+    if (this.mode === 'detached') return undefined;
     await this.resumeDelivery();
     const deadline = Date.now() + waitMs;
     for (;;) {
@@ -714,6 +783,7 @@ export class Bridge {
     if (this.iterations.warning) warnings.push(this.iterations.warning);
     if (this.ownerQueueError) warnings.push(this.ownerQueueError);
     if (this.referencesReadyError) warnings.push(this.referencesReadyError);
+    if (this.resumeEventError) warnings.push(this.resumeEventError);
     const checked = this.iterations.current;
     const baseline =
       checked &&
@@ -740,6 +810,7 @@ export class Bridge {
       ...current,
       state: current.outcome,
       ...(error && { error }),
+      ...(this.iterations.restored && { restored: true }),
       baselineMoved: current.id === checked?.id && !!baseline && baseline.ok && !baseline.value,
     };
     if (!iteration && this.iterations.error) warnings.push(this.iterations.error.message);
@@ -900,8 +971,9 @@ export class Bridge {
     for (const res of [...this.agentStreams, ...this.pageStreams]) res.write(': keep-alive\n\n');
   }
 
-  async close(): Promise<void> {
+  async close(options?: { graceMs?: number }): Promise<void> {
     this.closed = true;
+    if (options?.graceMs !== undefined) await this.iterations.settle(options.graceMs);
     this.controller.abort();
     clearTimeout(this.pingTimer);
     if (this.ping) clearTimeout(this.ping.timer);

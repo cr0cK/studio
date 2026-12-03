@@ -685,6 +685,7 @@ test('returns 409 for a review drawing requested after the canvas closes', async
       annotations: [],
       branch: null,
       baseline: null,
+      feature: null,
       started: '2026-01-01T00:00:00Z',
       ready: '2026-01-01T00:00:01Z',
       summary: 'New design',

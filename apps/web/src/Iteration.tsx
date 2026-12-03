@@ -30,7 +30,7 @@ export function IterationCard({
   const busy = state === 'accepting' || (state === 'refusing' && !error);
   const review =
     !checkpoint && (state === 'ready' || state === 'accepting' || state === 'refusing' || stale);
-  const abandon = baselineMoved || sessionEnded || state === 'failed';
+  const abandon = baselineMoved || sessionEnded || iteration.restored || state === 'failed';
   const failure = stale
     ? undefined
     : baselineMoved

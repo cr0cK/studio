@@ -12,6 +12,9 @@ export const INSTRUCTIONS = `You are the art director of a studio up session. Ca
 What the owner does in the studio page reaches you as an event {id, kind, at, iteration?, payload}.
 In channel mode it arrives as a <channel source="studio"> message whose body is that JSON; in inbox
 mode you run studio inbox --wait (one JSON event per line, then it exits) in a loop instead.
+In detached mode, events arrive as user messages whose text is the event JSON. Never wait inside
+a turn: after ask, checkpoint, ready or failed, end the turn and let the next event start a new one.
+The resume event names an iteration that was open when the studio started.
 Kinds: message (payload.text is a request from the owner), answer (payload.ask and payload.answer),
 annotation (the pin and its comment), checkpoint (an answer with payload.checkpoint, step and
 action, plus choice or comment if given), iteration (payload.outcome is accepted, refused,
@@ -33,7 +36,7 @@ const TOOLS = [
   {
     name: 'hello',
     description:
-      'Call once at the start of the session. Returns { mode, pending, iteration }: channel or inbox, the ids of the events not acknowledged, the open iteration or null.',
+      'Call once at the start of the session. Returns { mode, pending, iteration }: channel, inbox or detached, the ids of the events not acknowledged, the open iteration or null.',
     inputSchema: { type: 'object', properties: {} },
   },
   {

@@ -79,6 +79,7 @@ export interface Iteration {
   started: string;
   ready: string | null;
   baselineMoved?: boolean;
+  restored?: boolean;
   error?: { code: string; message: string };
   checkpoint?: { id: number; answer?: CheckpointAnswer };
   plan?: { level: string; targets: string[]; reason: string };
@@ -156,7 +157,10 @@ export interface Snapshot {
   product: string;
   branch: string | null;
   warnings: string[];
-  agent: { state: 'none' | 'waiting' | 'connected' | 'ended'; mode: 'channel' | 'inbox' };
+  agent: {
+    state: 'none' | 'waiting' | 'connected' | 'ended';
+    mode: 'channel' | 'inbox' | 'detached';
+  };
   delivery: 'ok' | 'failing';
   chat: (ChatItem | CheckpointItem)[];
   annotations: Annotation[];

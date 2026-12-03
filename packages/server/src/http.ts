@@ -302,6 +302,7 @@ export function createHandler(o: HttpOptions) {
           method: 'GET',
           run: async () => json(res, 200, await bridge.snapshot()),
         },
+        '/api/status': { method: 'GET', run: () => json(res, 200, bridge.agentStatus()) },
         '/api/stream': {
           method: 'GET',
           run: () => stream(res, () => bridge.attachPage(res, () => canvas.initialError())),
@@ -375,7 +376,19 @@ export function createHandler(o: HttpOptions) {
         res.setHeader('allow', entry.method);
         return json(res, 405, { error: { code: 'method', message: `use ${entry.method}` } });
       }
-      return entry.run();
+      if (
+        agent &&
+        pathname.startsWith('/agent/') &&
+        pathname !== '/agent/stream' &&
+        pathname !== '/agent/next'
+      ) {
+        bridge.touch();
+      }
+      await entry.run();
+      if (!agent && method === 'POST' && pathname.startsWith('/api/') && res.statusCode < 400) {
+        bridge.touch();
+      }
+      return;
     }
     if (method !== 'GET') {
       res.setHeader('allow', 'GET');

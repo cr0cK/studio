@@ -1,3 +1,4 @@
+import { closeSync, constants, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Checkpoint, CheckpointAnswer } from './checkpoints.js';
 import {
@@ -17,7 +18,7 @@ import {
   resetDesignCommand,
   resetDesignIndex,
 } from './iteration-git.js';
-import { appendLine, readLines, type Store, type StudioEvent } from './store.js';
+import { appendLine, openLog, readLines, type Store, type StudioEvent } from './store.js';
 
 export type IterationState =
   | 'planned'
@@ -50,6 +51,7 @@ export interface IterationRecord {
   annotations: readonly number[];
   branch: string | null;
   baseline: string | null;
+  feature: string | null;
   started: string;
   ready: string | null;
   summary: string | null;
@@ -77,6 +79,10 @@ export type IterationError = {
 type Failure = { ok: false; error: IterationError };
 export type IterationResult<T> = { ok: true; value: T } | Failure;
 type Decision = { applied: boolean };
+type JournalRecord = Omit<IterationRecord, 'outcome' | 'feature'> & {
+  outcome?: IterationState;
+  feature?: string | null;
+};
 
 type OperationRecord =
   | { type: 'accept'; id: number; revision: number; intent: AcceptIntent }
@@ -97,6 +103,7 @@ export interface IterationOptions {
 }
 
 const openStates = ['planned', 'working', 'ready', 'failed', 'accepting', 'refusing'];
+const states = [...openStates, 'accepted', 'refused', 'abandoned'];
 const canAbandon = ['planned', 'working', 'ready', 'failed'];
 const isOpen = (record: IterationRecord) => openStates.includes(record.outcome);
 const applied: IterationResult<Decision> = { ok: true, value: { applied: true } };
@@ -108,6 +115,25 @@ const fail = (code: IterationError['code'], message: string): Failure => ({
 });
 const busy = () => fail('busy', 'an iteration is already open');
 const uncertainIndex = `Accept was interrupted. Run \`${resetDesignCommand}\` if the design index needs updating.`;
+
+function activeFeature(dir: string): string | null {
+  try {
+    const fd = openLog(join(dir, 'state.json'), constants.O_RDONLY);
+    try {
+      const state = JSON.parse(readFileSync(fd, 'utf8'));
+      const active = state?.active;
+      return typeof active === 'string' && active.length > 0 ? active : null;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+
+function interrupted(record: IterationRecord | null): boolean {
+  return record?.outcome === 'planned' || record?.outcome === 'working';
+}
 
 function baselineOf(record: IterationRecord): GitHead {
   return { head: record.baseline, branch: record.branch };
@@ -188,16 +214,18 @@ export class Iterations {
   private readonly protectedPaths = new Map<number, string[]>();
   private readonly events: PendingEvent[] = [];
   private readonly controller = new AbortController();
+  private startupRecord: IterationRecord | null;
   private task: Promise<unknown> | undefined;
-  private pendingRecord: IterationRecord | undefined;
+  private pendingRecord: { record: IterationRecord; recovery?: boolean } | undefined;
   private currentRecord: IterationRecord | null = null;
   private problem: IterationError | undefined;
   private logProblem: IterationError | undefined;
   private indexWarning: string | undefined;
   private recoveredIndex: Extract<OperationRecord, { type: 'index' }> | undefined;
+  private closing = false;
   private closed = false;
 
-  /** Resolves after recovering a prior Accept and publishing any durable events missing from Store. */
+  /** Resolves after restoring the open iteration and publishing durable events missing from Store. */
   readonly resumed: Promise<IterationResult<void>>;
 
   constructor(
@@ -213,8 +241,15 @@ export class Iterations {
         (event) => `${event.kind}:${event.iteration}:${String(event.payload.transition)}`,
       ),
     );
-    for (const record of readLines<IterationRecord>(this.file)) {
-      for (const event of this.remember(record)) {
+    for (const record of readLines<JournalRecord | null>(this.file)) {
+      if (!record || !Number.isSafeInteger(record.id)) continue;
+      const { outcome, feature, ...fields } = record;
+      for (const event of this.remember({
+        ...fields,
+        feature: feature ?? null,
+        // Treat legacy and unknown states as unfinished work, without replaying a terminal event.
+        outcome: outcome && states.includes(outcome) ? outcome : 'planned',
+      })) {
         const key = `${event.iteration}:${event.payload.transition}`;
         // Runs of the earlier engine delivered Retry as a message with the same transition.
         if (
@@ -225,6 +260,7 @@ export class Iterations {
         }
       }
     }
+    this.startupRecord = this.currentRecord;
     const latest = [...this.records.values()].at(-1);
     const latestRevision = latest && this.revisions.get(latest.id);
     for (const entry of readLines<OperationRecord>(this.operations)) {
@@ -252,6 +288,7 @@ export class Iterations {
     }
     this.resumed =
       this.events.length > 0 ||
+      interrupted(this.currentRecord) ||
       this.currentRecord?.outcome === 'accepting' ||
       this.currentRecord?.outcome === 'refusing'
         ? this.resume()
@@ -260,6 +297,10 @@ export class Iterations {
 
   get current(): Readonly<IterationRecord> | null {
     return this.currentRecord;
+  }
+
+  get restored(): boolean {
+    return this.currentRecord !== null && this.currentRecord.id === this.startupRecord?.id;
   }
 
   get canReleaseAnnotations(): boolean {
@@ -319,7 +360,7 @@ export class Iterations {
     return { ok: false, error: { code: 'log', message } } as const;
   }
 
-  private save(record: IterationRecord): IterationResult<void> {
+  private save(record: IterationRecord, recovery = false): IterationResult<void> {
     try {
       appendLine(this.file, `${JSON.stringify(record)}\n`);
     } catch (error) {
@@ -327,6 +368,8 @@ export class Iterations {
     }
     this.logProblem = undefined;
     this.problem = undefined;
+    // Abandon remains available through startup recovery until a new transition is saved.
+    if (!recovery) this.startupRecord = null;
     this.events.push(...this.remember(record));
     if (!isOpen(record)) {
       this.intents.delete(record.id);
@@ -365,7 +408,8 @@ export class Iterations {
   /** Flush a completed Git action before allowing the next decision or plan. */
   private flush(): IterationResult<void> {
     if (this.pendingRecord) {
-      const saved = this.save(this.pendingRecord);
+      const { record, recovery } = this.pendingRecord;
+      const saved = this.save(record, recovery);
       if (!saved.ok) return saved;
       this.pendingRecord = undefined;
     }
@@ -378,9 +422,10 @@ export class Iterations {
   }
 
   private run<T>(action: () => Promise<IterationResult<T>>): Promise<IterationResult<T>> {
-    if (this.closed) return Promise.resolve(fail('closed', 'iterations are closed'));
+    if (this.closing || this.closed)
+      return Promise.resolve(fail('closed', 'iterations are closed'));
     const execute = async () => {
-      if (this.closed) return fail('closed', 'iterations are closed');
+      if (this.closing || this.closed) return fail('closed', 'iterations are closed');
       const flushed = this.flush();
       if (!flushed.ok) return flushed;
       return action();
@@ -395,6 +440,12 @@ export class Iterations {
 
   private async recover(): Promise<IterationResult<void>> {
     const current = this.currentRecord;
+    if (current && current === this.startupRecord && interrupted(current)) {
+      return this.save(
+        { ...current, outcome: 'failed', summary: 'interrupted', ended: null },
+        true,
+      );
+    }
     if (current?.outcome === 'refusing' && !this.problem) {
       return this.recordError({
         code: 'git',
@@ -419,15 +470,7 @@ export class Iterations {
     if (intent) {
       const moved = await acceptedIntent(this.root, intent, this.controller);
       if (!moved.ok) return this.recordError(moved.error);
-      if (moved.value) {
-        // Since the ref moved, keep any index and working-tree edits made after the interruption.
-        const index = this.recoveredIndex;
-        this.indexWarning =
-          index?.id === record.id && index.revision === (this.revisions.get(record.id) ?? 0) + 1
-            ? (index.warning ?? undefined)
-            : uncertainIndex;
-        return this.finish(record, 'accepted', intent.commit);
-      }
+      if (moved.value) return this.finishAccept(record, moved.value, intent.commit);
     }
     const checkpoint = record.checkpoint;
     const ready = { ...record, outcome: 'ready' as const };
@@ -435,7 +478,7 @@ export class Iterations {
       const { answer: _answer, ...unanswered } = checkpoint;
       ready.checkpoint = unanswered;
     }
-    this.pendingRecord = ready;
+    this.pendingRecord = { record: ready, recovery: record === this.startupRecord };
     const saved = this.flush();
     return saved.ok ? this.recordError(error) : saved;
   }
@@ -458,6 +501,7 @@ export class Iterations {
         annotations: [...(input.annotations ?? [])],
         branch: head.value.branch,
         baseline: head.value.head,
+        feature: activeFeature(join(this.root, 'design', '.studio')),
         started: this.now(),
         ready: null,
         summary: null,
@@ -604,7 +648,9 @@ export class Iterations {
     outcome: 'accepted' | 'refused' | 'abandoned',
     commit?: string,
   ): IterationResult<void> {
-    this.pendingRecord = { ...record, outcome, ended: this.now(), ...(commit && { commit }) };
+    this.pendingRecord = {
+      record: { ...record, outcome, ended: this.now(), ...(commit && { commit }) },
+    };
     return this.flush();
   }
 
@@ -660,28 +706,43 @@ export class Iterations {
         return recovered.ok ? applied : recovered;
       }
       const { commit } = accepted.value;
-      const saved = this.finish(accepting, 'accepted', commit);
-      await this.resetIndex({ branch: head.branch, head: commit ?? head.head });
-      // The record may still be queued if its log is unavailable. The reset belongs to that
-      // terminal revision either way, so recovery can tell if the reset already finished.
+      const saved = await this.finishAccept(
+        accepting,
+        { ...head, head: commit ?? head.head },
+        commit,
+      );
+      return saved.ok ? applied : saved;
+    });
+  }
+
+  private async finishAccept(
+    record: IterationRecord,
+    head: GitHead,
+    commit?: string,
+  ): Promise<IterationResult<void>> {
+    const { id } = record;
+    const revision = (this.revisions.get(id) ?? 0) + 1;
+    if (this.recoveredIndex?.id === id && this.recoveredIndex.revision === revision) {
+      this.indexWarning = this.recoveredIndex.warning ?? undefined;
+    } else {
+      await this.resetIndex(head);
+      // Journal the reset against the terminal revision so a restart can finish the record.
       const index = this.saveOperation({
         type: 'index',
         id,
-        revision: (this.revisions.get(id) ?? 0) + (this.pendingRecord ? 1 : 0),
+        revision,
         warning: this.indexWarning ?? null,
       });
-      if (!saved.ok) return saved;
-      return index.ok ? applied : index;
-    });
+      if (!index.ok) return index;
+    }
+    return this.finish(record, 'accepted', commit);
   }
 
   private async resetIndex(head: GitHead): Promise<void> {
     if (head.head !== null) {
       const reset = await resetDesignIndex(this.root, head, this.controller);
-      if (!reset.ok) this.indexWarning = reset.error.message;
+      this.indexWarning = reset.ok ? undefined : reset.error.message;
     }
-    // Let observers refresh dirtiness after the temporary index has become the Git baseline.
-    this.changed();
   }
 
   private async restore(record: IterationRecord, head: GitHead): Promise<IterationResult<void>> {
@@ -751,7 +812,9 @@ export class Iterations {
         return ignored;
       const head = await this.currentBaseline(record);
       if (head.ok) {
-        if (record.outcome !== 'failed' && !this.options.sessionEnded?.()) return ignored;
+        if (record.outcome !== 'failed' && !this.restored && !this.options.sessionEnded?.()) {
+          return ignored;
+        }
         if (record.outcome === 'refusing' && !this.error) return ignored;
         const restored = await this.restore(record, head.value);
         if (!restored.ok) return restored;
@@ -784,6 +847,7 @@ export class Iterations {
         branch: head.value.branch,
         head: committed.value.commit ?? head.value.head,
       });
+      this.changed();
       return committed;
     });
   }
@@ -798,6 +862,24 @@ export class Iterations {
       this.changed();
       return restored;
     });
+  }
+
+  /** Give a running Git action time to finish before shutdown aborts it. */
+  async settle(ms: number): Promise<void> {
+    this.closing = true;
+    const task = this.task;
+    if (!task) return;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        task.catch(() => undefined),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, ms);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Stop new actions and wait for Git to close before its temporary index can be removed. */
