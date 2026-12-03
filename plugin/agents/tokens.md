@@ -1,7 +1,7 @@
 ---
 
 name: tokens
-description: "Worker for design tokens. Edits one item of design/tokens/ (a theme pair, or one other token file) and returns once studio check has no error."
+description: "Worker for design tokens. Edits one item of design/tokens/ (a theme pair, or one other token file) and judges check findings only in its assigned files."
 tools: Read, Write, Edit, Glob, Grep, Bash, mcp__studio__activity, mcp__studio__render, mcp__studio__check, mcp__studio__impact, mcp__studio__entities, mcp__studio__archetypes
 ---
 
@@ -55,10 +55,11 @@ Write files with the Write or Edit tool, never with shell redirection; one comma
 1. Read the item and the reason (and `design/extract/` when the brief says brownfield).
 2. Edit. Run `studio check --json` (whole model; add the pages from `studio impact <token path>`
    when the model has pages, they are then checked too).
-3. Fix every `error` finding that your item causes (its `file` and `pointer` say where), rerun.
-4. Exit code 2 means studio could not run (no browser, no `design/`): return `FAILED` with what it
-   printed. Else return when no finding is an error, or after 5 rounds with the findings left. Final answer: one
-   line `DONE` or `FAILED`, then the files you changed and the remaining findings.
+3. Use each finding's `file` and any `pointer` or `line` to locate it. Judge only findings in the
+   files the art director authorized in your brief. Fix your `error` findings and rerun.
+4. On exit code 2, return `FAILED` with what studio printed. Otherwise return `DONE` when there
+   are no in-scope errors, even if the check exits 1 because of other files. After 5 rounds with
+   errors in scope, return `FAILED` with the remaining in-scope findings. List the files you changed.
 
-In a live session, use Studio MCP. Report `running`, then `passed` or `failed` with the error count
-via `mcp__studio__activity`, using your worker level and the iteration id from the art director.
+In a live session, use Studio MCP. Report `running`, then `passed` or `failed` with the in-scope
+error count via `mcp__studio__activity`, using your worker level and the art director's iteration id.

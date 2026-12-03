@@ -48,13 +48,19 @@ under `design/`; not a page id) tells you which pages it reaches. Then dispatch 
   `Agent` calls in one message); at most 3 page workers at once.
 - The prompt is self-contained: the item, the reason, the stage (`design/studio.json`), the relevant
   decisions of `design/DESIGN.md`, and for a brownfield product the extract (`design/extract/`).
-  Name the files the worker may touch; it knows its rules.
-- A worker returns `DONE` or `FAILED` with the findings left. Check with `studio check --json`
-  yourself. When a worker returns with errors, send it back once with those findings; after a second
-  failure stop the step and report the findings to the owner. Errors that first show when you set
-  the step's `stage` count as the workers' errors: send the page or item concerned back with them.
-  `studio` exiting 2 (no browser, no `design/`) is not a pass: stop and say what it printed. In an unattended run, list them for
-  the end and go on with the next step.
+  Name the files or directories the worker may touch, including any it will create.
+- A worker returns `DONE` or `FAILED` for its assigned files. After every worker in the batch has
+  returned, run one shared `studio check --json`. Use this check to catch errors across items,
+  including checks skipped while a file was incomplete. Send each finding to the worker allowed to
+  edit its `file`. Triage findings outside the batch yourself. Before asking for a fix, use the
+  finding's `component` or `studio impact <target>` when needed to trace a failure to a dependency.
+  Dispatch the worker who owns the file that needs the fix. In its brief, name the change needed
+  in its own file and include the cross-file finding as context. Verify the fix in the next shared check.
+- Send a worker that failed or has errors to fix back once with its findings. Treat retries as a
+  new batch and run the shared check after they all return. After a second failure, stop the step
+  and report the findings to the owner. Route errors that first show when you set the step's
+  `stage` by the same file ownership. If the shared check exits 2, stop and report what it printed.
+  In an unattended run, list failures for the end and go on with the next step.
 
 ## A studio up session
 

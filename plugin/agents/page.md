@@ -1,7 +1,7 @@
 ---
 
 name: page
-description: "Worker for one page of the design model: design/pages/<feature>/<page>.json, its tree and its states. Returns once studio check has no error on the page."
+description: "Worker for one page of the design model: design/pages/<feature>/<page>.json, its tree and its states. Judges check findings only in its assigned files."
 tools: Read, Write, Edit, Glob, Grep, Bash, mcp__studio__activity, mcp__studio__render, mcp__studio__check, mcp__studio__impact, mcp__studio__entities, mcp__studio__archetypes
 ---
 
@@ -69,12 +69,12 @@ say so in your answer.
 
 Write files with the Write or Edit tool, never with shell redirection; one command per Bash call (no `&&`, pipe or `cd`): run `studio` from the repository root.
 
-1. Write the page.
-2. Run `studio check <page id> --json` (from the repo root).
-3. Fix each `error` (its `pointer` points into your file; the `nodes` of a render finding are
-   `data-studio-node` values; `studio render <page>#<STATE> --viewport 375` writes a picture you can
-   read) and rerun.
-4. On exit code 2, return `FAILED` with what studio printed. Otherwise, stop when there are no
-   errors or after 5 rounds. Give `DONE` or `FAILED`, the file and any remaining findings.
-   In a live session, use Studio MCP. Report `running`, then `passed` or `failed` with the error count
-   via `mcp__studio__activity`, using your worker level and the iteration id from the art director.
+1. Write the page. Run `studio check <page id> --json`. Render findings give `data-studio-node`
+   values in `nodes`. See `studio render <page>#<STATE> --viewport 375`.
+2. Use each finding's `file` and any `pointer` or `line` to locate it. Judge only findings in the
+   files the art director authorized in your brief. Fix your `error` findings and rerun.
+3. On exit code 2, return `FAILED` with what studio printed. Otherwise return `DONE` when there
+   are no in-scope errors, even if the check exits 1 because of other files. After 5 rounds with
+   errors in scope, return `FAILED` with the remaining in-scope findings. List the file you changed.
+   In a live session, use Studio MCP. Report `running`, then `passed` or `failed` with the in-scope
+   error count via `mcp__studio__activity`, using your worker level and the art director's iteration id.
