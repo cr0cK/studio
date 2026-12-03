@@ -878,13 +878,17 @@ export class DartScanner {
     segs.forEach((seg, idx) => {
       if (!seg.args || !(seg.name === 'TextStyle' || (idx > 0 && seg.name === 'copyWith'))) return;
       for (const arg of this.splitArgs(f, seg.args)) {
-        if (
-          arg.name &&
-          FONT_KEYS.includes(arg.name) &&
-          this.text(f, arg.start, arg.end) !== 'null'
-        ) {
-          out.push({ ...arg, f, scope });
+        if (!arg.name || !FONT_KEYS.includes(arg.name)) continue;
+        let { start, end } = arg;
+        if (seg.name === 'copyWith') {
+          // Strip grouping from the whole argument to recognize a literal null.
+          while (f.tokens[start]?.text === '(' && f.pair[start] === end - 1) {
+            start++;
+            end--;
+          }
         }
+        if (end === start + 1 && f.tokens[start]?.text === 'null') continue;
+        out.push({ ...arg, f, scope });
       }
     });
     return out;
@@ -898,6 +902,8 @@ export class DartScanner {
   ): { f: SourceFile; range: [number, number]; scope: Member | undefined } | undefined {
     const name = names[0] as string;
     if (names.length === 2) {
+      // A parameter can hide the class in a qualified receiver.
+      if (scope?.shadow.has(name)) return undefined;
       const entry = this.constEntry(f, names.join('.'));
       const range = entry?.member.init;
       return entry && range ? { f: entry.file, range, scope: entry.member } : undefined;
