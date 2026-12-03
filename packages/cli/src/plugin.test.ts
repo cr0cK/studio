@@ -188,6 +188,14 @@ describe('the studio plugin (FND §8)', () => {
     );
   });
 
+  test('direction candidates are rendered at stage direction, so the sample is checked (FND §4.4)', () => {
+    const step = /^2\. \*\*Direction\*\*([\s\S]*?)^3\. /m.exec(skill)?.[1] ?? '';
+    const staged = step.search(/Set `stage` to\s+`direction` now/);
+    expect(staged).toBeGreaterThan(-1);
+    expect(staged).toBeLessThan(step.indexOf('studio render --all'));
+    expect(step).toMatch(/`studio check` clean at it/);
+  });
+
   test('struck decisions keep their tags inside the ~~, and DESIGN.md edits are rechecked', () => {
     expect(skill).toMatch(/strikes the whole old bullet, tags\s+included, with `~~`/);
     expect(skill).toMatch(/Run `studio check` again after each edit of `DESIGN.md`/);

@@ -276,7 +276,9 @@ accepts the work you mark ready.
    archetype, route, data bindings, one state, an empty tree; then the `studio:layout` worker for
    the navigation. Run `studio ia` and show `design/IA.md`. Interactive: stop for the owner.
 2. **Direction** (`stage: direction`): choose one page as the sample; its `studio:page` worker
-   fills it fully, flags it `"sample": true` and draws it with the seed kit. Tokens: brownfield,
+   fills it fully, flags it `"sample": true` and draws it with the seed kit. Set `stage` to
+   `direction` now, before any candidate is rendered or shown, and have each candidate's
+   `studio check` clean at it: at `ia`, the sample's checks do not run. Tokens: brownfield,
    `studio:tokens` workers map `design/extract/inventory.json` (one per item, in parallel); greenfield,
    propose two or three directions (a few words each: mood, palette, type, density, radius). For each
    direction n in turn: tokens workers write it into `design/tokens/` (color pair, `type.json`,
