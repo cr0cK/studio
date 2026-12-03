@@ -105,7 +105,7 @@ test('idle waits through working and fires once after ready and a new idle perio
   // The window must outlast the setup below, which a loaded runner can stretch past 300 ms.
   const idleStopMs = 2000;
   const studio = await fake.start(100, { idleStopMs, onIdle });
-  await expect.poll(() => studio.agent?.pgid).toBeGreaterThan(1);
+  await expect.poll(() => studio.agent?.pgid, { timeout: idleStopMs }).toBeGreaterThan(1);
   const pgid = groupOf(studio);
   const planned = await postJson(studio.port, '/agent/plan', agent(studio), {
     level: 'page',
