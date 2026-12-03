@@ -38,7 +38,7 @@ Commands:
                                Start the live studio and the art director's Claude Code session
   down                         Stop a detached studio
   url                          Print the running studio's owner URL
-  mcp                          The studio MCP server on stdio (started by Claude Code)
+  mcp [--sdp]                  The studio MCP server on stdio (SDP tools with --sdp)
   inbox [--wait]               Print the first event not acknowledged, as one JSON line
 `;
 

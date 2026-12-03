@@ -74,7 +74,8 @@ export class KitWorker {
       this.kitDir = kitDir;
       LIVE.add(this);
       const child = fork(workerFile(), [], {
-        stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+        // Kit code can log during an MCP export, where the parent reserves stdout for JSON-RPC.
+        stdio: ['ignore', 2, 2, 'ipc'],
         execArgv: ['--max-old-space-size=1024'],
         ...(this.deterministic
           ? {

@@ -3,11 +3,9 @@ import {
   closeSync,
   constants,
   fstatSync,
-  lstatSync,
   openSync,
   readFileSync,
   readSync,
-  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -39,6 +37,7 @@ import {
 import { cannotRun, EXIT, type Io, locate } from './commands.js';
 import { writeFileReplacing } from './design-dir.js';
 import { type ClaudeConfigPaths, readMobbinConfig } from './mobbin-config.js';
+import { entryOf, liveSession } from './studio-session.js';
 
 const exec = promisify(execFile);
 
@@ -75,8 +74,6 @@ const WEB_DIST = fileURLToPath(new URL('../../../apps/web/dist', import.meta.url
 const DETACH_TIMEOUT_MS = 120_000;
 const TERM_GRACE_MS = 10_000;
 const LOG_TAIL_BYTES = 64 * 1024;
-
-const entryOf = (seams: UpSeams) => realpathSync(seams.entry ?? process.argv[1] ?? '');
 
 async function defaultPluginList(): Promise<string | undefined> {
   try {
@@ -202,12 +199,6 @@ function writeAgentConfig(root: string, studioDir: string, paths: ClaudeConfigPa
   writeFileReplacing(join(studioDir, 'settings.json'), `${JSON.stringify(settings, null, 2)}\n`);
 }
 
-async function liveSession(dir: string, entry: string): Promise<Session | undefined> {
-  if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return undefined;
-  const session = readSession(dir);
-  if (session && session.pid > 0 && (await isStudioProcess(session.pid, entry))) return session;
-}
-
 function signal(pid: number, sig: NodeJS.Signals | 0): boolean {
   try {
     process.kill(pid, sig);
@@ -298,9 +289,16 @@ function detachedStatus(session: Session, timeoutMs: number): Promise<string | u
   });
 }
 
-async function startDetached(root: string, entry: string, io: Io, seams: UpSeams): Promise<number> {
+async function startDetached(
+  root: string,
+  entry: string,
+  io: Io,
+  seams: UpSeams,
+  abort?: AbortSignal,
+): Promise<number> {
   const dir = await prepareStudioDir(root);
   const running = await liveSession(dir, entry);
+  abort?.throwIfAborted();
   if (running) {
     return cannotRun(
       io,
@@ -343,6 +341,7 @@ async function startDetached(root: string, entry: string, io: Io, seams: UpSeams
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', interrupt);
   process.on('SIGHUP', interrupt);
+  abort?.addEventListener('abort', interrupt, { once: true });
   try {
     while (!exited && !interrupted && Date.now() < deadline) {
       const nextPoll = Date.now() + 100;
@@ -402,6 +401,7 @@ async function startDetached(root: string, entry: string, io: Io, seams: UpSeams
     process.off('SIGINT', interrupt);
     process.off('SIGTERM', interrupt);
     process.off('SIGHUP', interrupt);
+    abort?.removeEventListener('abort', interrupt);
   }
 }
 
@@ -441,7 +441,7 @@ export async function runUrl(args: string[], io: Io): Promise<number> {
 }
 
 /** `studio up [--no-agent] [--inbox] [--open] [--detach]` (LIV §1, MCP §2). */
-export async function runUp(args: string[], io: Io): Promise<number> {
+export async function runUp(args: string[], io: Io, abort?: AbortSignal): Promise<number> {
   let noAgent = false;
   let inbox = false;
   let open = false;
@@ -475,13 +475,14 @@ export async function runUp(args: string[], io: Io): Promise<number> {
     const missing = await preflight(seams);
     if (missing) return cannotRun(io, missing);
   }
+  abort?.throwIfAborted();
 
   // The ignore lines come before any file under `.studio/`, `.render/` or `.export/`.
   ensureGitignore(root);
   const entry = entryOf(seams);
   if (detach) {
     try {
-      return await startDetached(root, entry, io, seams);
+      return await startDetached(root, entry, io, seams, abort);
     } catch (error) {
       if (error instanceof StudioStartError) return cannotRun(io, error.message);
       throw error;
@@ -628,6 +629,10 @@ export async function runUp(args: string[], io: Io): Promise<number> {
 
 /** `studio mcp`: the studio MCP server on stdio (LIV §4). */
 export async function runMcpCommand(args: string[], io: Io): Promise<number> {
+  if (args.length === 1 && args[0] === '--sdp') {
+    const { runSdpMcp } = await import('./sdp-mcp.js');
+    return runSdpMcp(io);
+  }
   if (args.length > 0) return cannotRun(io, `mcp takes no argument, got ${args[0]}`);
   const where = locate(io);
   if ('error' in where) return cannotRun(io, where.error);

@@ -1,4 +1,4 @@
-import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
+import type { Browser, BrowserContext, Page } from 'playwright';
 
 /** Chromium cannot be started: the CLI exits 2 (FND §4.3). */
 export class BrowserUnavailable extends Error {}
@@ -67,14 +67,17 @@ export async function openBrowser(
   const onSigterm = stop(143);
   process.on('SIGINT', onSigint);
   process.on('SIGTERM', onSigterm);
-  launching = chromium.launch({
-    headless: true,
-    handleSIGINT: false,
-    handleSIGTERM: false,
-    handleSIGHUP: false,
-    // Keep Chromium in the caller's cgroup by disabling its systemd user bus connection.
-    env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: '/dev/null' },
-  });
+  // Load Playwright only for commands that actually open Chromium.
+  launching = import('playwright').then(({ chromium }) =>
+    chromium.launch({
+      headless: true,
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
+      // Keep Chromium in the caller's cgroup by disabling its systemd user bus connection.
+      env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: '/dev/null' },
+    }),
+  );
   // A launch that fails is reported below; a close that races it must not leave it unhandled.
   launching.catch(() => undefined);
   let browser: Browser;

@@ -13,7 +13,7 @@ import {
 import type { DetachedAgent } from './detached-agent.js';
 import type { FindingsSnapshot } from './findings.js';
 import type { HistorySource } from './history.js';
-import { designChanges, gitHead, matchesBaseline } from './iteration-git.js';
+import { designChanges, designDirty, gitHead, matchesBaseline } from './iteration-git.js';
 import {
   type IterationError,
   type IterationRecord,
@@ -25,6 +25,14 @@ import {
 import type { downloadImage } from './reference-download.js';
 import { type QueuedReference, ReferenceQueue } from './reference-queue.js';
 import { type ReferenceSet, References, referenceItemId, referenceSetId } from './references.js';
+import {
+  featurePageIds,
+  readSdpState,
+  type SdpOpen,
+  sdpFeature,
+  sdpOpenFields,
+  writeSdpState,
+} from './sdp.js';
 import { studioDirOf } from './session.js';
 import type { ChatItem, Store, StudioEvent } from './store.js';
 
@@ -50,6 +58,7 @@ interface CheckpointChatItem extends Omit<ChatItem, 'kind'> {
 /** What the page shows (LIV §3.1, §3.4, §3.8). */
 export interface Snapshot {
   product: string;
+  feature: string | null;
   branch: string | null;
   warnings: string[];
   agent: { state: AgentState; mode: Mode };
@@ -122,6 +131,10 @@ export class Bridge {
   private readonly publishedPins = new Set<number>();
   private ownerQueueError: string | undefined;
   private referencesReadyError: string | undefined;
+  private queuedOpenError: string | undefined;
+  private featureTask: Promise<unknown> = Promise.resolve();
+  private planning = false;
+  private dirtyPlan = false;
   private resumePending = true;
   private resumeEventError: string | undefined;
   private referenceRevision:
@@ -177,6 +190,7 @@ export class Bridge {
         options.onIterationChange?.(this.reviewIteration());
         if (event) this.deliver(event);
         this.flushOwnerEvents();
+        this.flushQueuedOpen();
         this.changed();
       },
     });
@@ -184,6 +198,7 @@ export class Bridge {
     void this.iterations.resumed.then(() => {
       this.sendResume();
       this.flushOwnerEvents();
+      this.flushQueuedOpen();
       this.changed();
     });
   }
@@ -272,21 +287,27 @@ export class Bridge {
       return pin;
     });
     await this.resumeDelivery();
-    if (this.ownerQueueError && !this.iterations.current) {
-      throw new ApiError('log', this.ownerQueueError, 500);
-    }
     const request = pins.length
       ? pins.map((pin) => pin.comment).join('\n\n')
       : (this.store.chat.findLast((item) => item.kind === 'message')?.text ?? reason);
-    return {
-      iteration: value(
-        await this.iterations.plan({
+    return this.withFeatureState(async () => {
+      const deliveryError = this.ownerQueueError ?? this.queuedOpenError;
+      if (deliveryError && !this.iterations.current) throw new ApiError('log', deliveryError, 500);
+      this.planning = true;
+      try {
+        const result = await this.iterations.plan({
           request,
           annotations: pins.map((pin) => pin.id),
           plan: { level, targets, reason },
-        }),
-      ),
-    };
+        });
+        if (result.ok) this.dirtyPlan = false;
+        else if (result.error.code === 'dirty') this.dirtyPlan = true;
+        return { iteration: value(result) };
+      } finally {
+        this.planning = false;
+        this.flushQueuedOpen();
+      }
+    });
   }
 
   async ready(args: Record<string, unknown>): Promise<Record<string, never>> {
@@ -412,6 +433,141 @@ export class Bridge {
     if (state === 'none' || state === 'ended') {
       throw new ApiError('no-agent', 'there is no art director session', 409);
     }
+  }
+
+  private withFeatureState<T>(action: () => T | Promise<T>): Promise<T> {
+    // Let a plan capture its active feature before a concurrent switch decides whether to queue.
+    const task = this.featureTask.then(action, action);
+    this.featureTask = task;
+    return task;
+  }
+
+  sdpOpen(
+    body: Record<string, unknown>,
+  ): Promise<{ active: boolean; queuedBehind: number | null }> {
+    return this.withFeatureState(() => {
+      this.requireAgent();
+      fields(body, ['feature', 'spec', 'code']);
+      const request = sdpOpenFields(body);
+      if (this.closed) throw new ApiError('closed', 'the bridge is closed', 503);
+      const studioDir = studioDirOf(this.options.root);
+      const { active, queued } = readSdpState(studioDir);
+      if (request.feature === active) return { active: true, queuedBehind: null };
+      const current = this.iterations.current;
+      if (!current) {
+        if (queued && this.queuedOpenError) {
+          // Finish the interrupted switch before appending another open to the journal.
+          this.flushQueuedOpen();
+          if (this.queuedOpenError) throw new ApiError('log', this.queuedOpenError, 500);
+          if (queued.feature === request.feature) return { active: true, queuedBehind: null };
+        }
+        this.activateFeature(request);
+        return { active: true, queuedBehind: null };
+      }
+      writeSdpState(studioDir, { active, queued: request });
+      this.store.addChat({
+        from: 'agent',
+        kind: 'reply',
+        text: `The switch to feature ${request.feature} is queued behind iteration ${current.id}.`,
+      });
+      this.changed();
+      return { active: false, queuedBehind: current.id };
+    });
+  }
+
+  private activateFeature(request: SdpOpen): void {
+    const { feature, spec, code } = request;
+    const last = this.store.events.findLast((event) => event.kind === 'open');
+    // An event can outlive a failed state write. Finish that switch without delivering it again.
+    if (
+      last?.payload.feature !== feature ||
+      last.payload.spec !== spec ||
+      last.payload.code !== code
+    ) {
+      this.deliver(this.store.addEvent('open', request));
+    }
+    writeSdpState(studioDirOf(this.options.root), { active: feature, queued: null });
+    this.queuedOpenError = undefined;
+    this.changed();
+  }
+
+  private flushQueuedOpen(): void {
+    if (this.closed || this.planning || !this.iterations.canReleaseAnnotations) return;
+    const agent = this.agentState();
+    if (agent === 'none' || agent === 'ended') return;
+    const { queued } = readSdpState(studioDirOf(this.options.root));
+    if (!queued) return;
+    try {
+      this.activateFeature(queued);
+    } catch (error) {
+      this.queuedOpenError = `Cannot deliver queued open: ${String(error)}`;
+      this.changed();
+    }
+  }
+
+  async sdpStatus(input: unknown) {
+    const feature = sdpFeature(input);
+    const { root } = this.options;
+    const dirty = this.dirtyPlan && value(await designDirty(root, this.controller));
+    const agentState = this.agentState();
+    const agent: 'none' | 'ended' | 'deaf' | 'running' =
+      agentState === 'none' || agentState === 'waiting'
+        ? 'none'
+        : agentState === 'ended'
+          ? 'ended'
+          : this.delivery === 'failing'
+            ? 'deaf'
+            : 'running';
+    const current = this.iterations.current;
+    const state = current?.outcome;
+    const { active, queued } = readSdpState(studioDirOf(root));
+    const last = this.iterations
+      .list()
+      .findLast((record) => record.feature === feature && record.ended !== null);
+    let awaiting: 'owner' | 'agent' | null = null;
+    if (
+      state === 'ready' ||
+      state === 'failed' ||
+      (state === 'refusing' && this.iterations.error) ||
+      this.store.chat.some((item) => item.kind === 'ask' && !item.answer) ||
+      (this.dirtyPlan && dirty)
+    ) {
+      awaiting = 'owner';
+    } else if (
+      agent !== 'ended' &&
+      (state === 'planned' ||
+        state === 'working' ||
+        this.store.pending().some((event) => event.kind !== 'ping'))
+    ) {
+      awaiting = 'agent';
+    }
+    const result = this.options.findings?.();
+    let findings = null;
+    if (result && result.snapshot !== null) {
+      const pages = featurePageIds(root, feature);
+      const prefix = `design/pages/${feature}/`;
+      let errors = 0;
+      let warnings = 0;
+      for (const finding of result.findings) {
+        if (finding.file.startsWith(prefix) || (finding.page && pages.has(finding.page))) {
+          if (finding.severity === 'error') errors++;
+          else if (finding.severity === 'warning') warnings++;
+        }
+      }
+      findings = { errors, warnings, snapshot: result.snapshot, outdated: result.outdated };
+    }
+    return {
+      agent,
+      starting: agentState === 'waiting',
+      iteration: current
+        ? { id: current.id, state: current.outcome, feature: current.feature }
+        : null,
+      awaiting,
+      active,
+      queued: queued?.feature ?? null,
+      last: last ? { id: last.id, outcome: last.outcome } : null,
+      findings,
+    };
   }
 
   chat(body: { text?: unknown }): { id: number } {
@@ -574,10 +730,12 @@ export class Bridge {
         integer(body.iteration, 'iteration');
         return ignored;
       }
-      if (action === 'commit')
-        return { applied: true, ...value(await this.iterations.commitBaseline()) };
-      value(await this.iterations.discard());
-      return { applied: true };
+      const committed =
+        action === 'commit'
+          ? value(await this.iterations.commitBaseline())
+          : value(await this.iterations.discard());
+      this.dirtyPlan = false;
+      return { applied: true, ...committed };
     }
     const id = integer(body.iteration, 'iteration');
     if (action === 'retry') {
@@ -713,6 +871,7 @@ export class Bridge {
     }
     this.sendResume();
     this.flushOwnerEvents();
+    this.flushQueuedOpen();
   }
 
   private sendResume(): void {
@@ -823,6 +982,7 @@ export class Bridge {
     if (!changes.ok) warnings.push(changes.error.message);
     if (this.iterations.warning) warnings.push(this.iterations.warning);
     if (this.ownerQueueError) warnings.push(this.ownerQueueError);
+    if (this.queuedOpenError) warnings.push(this.queuedOpenError);
     if (this.referencesReadyError) warnings.push(this.referencesReadyError);
     if (this.resumeEventError) warnings.push(this.resumeEventError);
     const checked = this.iterations.current;
@@ -898,6 +1058,7 @@ export class Bridge {
     );
     return {
       product: product(),
+      feature: readSdpState(studioDirOf(root)).active,
       branch,
       warnings,
       agent: { state: this.agentState(), mode: this.options.mode },

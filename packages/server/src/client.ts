@@ -28,14 +28,14 @@ export function currentSession(studioDir: string): Session | { error: CallError 
 export const baseOf = (session: Session) => `http://127.0.0.1:${session.port}`;
 export const bearer = (session: Session) => ({ authorization: `Bearer ${session.token}` });
 
-/** One call of the agent API (`/agent/...`) with the session's bearer token. */
+/** One call of a bearer-only API with a known session or the current session on disk. */
 export async function callStudio(
-  studioDir: string,
+  source: string | Session,
   path: string,
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<CallResult> {
-  const session = currentSession(studioDir);
+  const session = typeof source === 'string' ? currentSession(source) : source;
   if ('error' in session) return { ok: false, error: session.error };
   try {
     const res = await fetch(`${baseOf(session)}${path}`, {

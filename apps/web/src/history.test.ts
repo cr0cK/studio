@@ -41,6 +41,7 @@ test('refreshes for changes to HEAD, the open iteration, and recent outcomes', (
   const recent = { ...iteration, id: 2, state: 'accepted' } as const;
   const snapshot: Snapshot = {
     product: 'Acme',
+    feature: null,
     branch: 'main',
     warnings: [],
     agent: { state: 'connected', mode: 'channel' },

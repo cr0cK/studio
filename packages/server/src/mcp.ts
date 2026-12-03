@@ -15,7 +15,8 @@ mode you run studio inbox --wait (one JSON event per line, then it exits) in a l
 In detached mode, events arrive as user messages whose text is the event JSON. Never wait inside
 a turn: after ask, checkpoint, ready or failed, end the turn and let the next event start a new one.
 The resume event names an iteration that was open when the studio started.
-Kinds: message (payload.text is a request from the owner), answer (payload.ask and payload.answer),
+Kinds: open (payload {feature, spec, code} asks you to build the feature from the spec),
+message (payload.text is a request from the owner), answer (payload.ask and payload.answer),
 annotation (the pin and its comment), checkpoint (an answer with payload.checkpoint, step and
 action, plus choice or comment if given), iteration (payload.outcome is accepted, refused,
 abandoned, changed-since-review or retry), ping (acknowledge it and say nothing).

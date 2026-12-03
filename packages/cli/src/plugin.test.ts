@@ -1,9 +1,13 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { describe, expect, test } from 'vitest';
 import { z } from 'zod';
 import { HELP } from './index.js';
+import { createSdpMcp } from './sdp-mcp.js';
+import { errorSchema } from './sdp-schemas.js';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -112,6 +116,33 @@ describe('the studio plugin (FND §8)', () => {
     expect(section.replace(inboxProhibition, '')).not.toMatch(/\bstudio inbox\b/);
   });
 
+  test('the open event explains feature checkpoints, staging and translation from the spec', () => {
+    const section = (skill.split(/^### The `open` event$/m)[1]?.split(/^### /m)[0] ?? '').replace(
+      /\s+/g,
+      ' ',
+    );
+    for (const rule of [
+      'payload `{ feature, spec, code }`',
+      'read the spec file',
+      'with the owner present in the studio page',
+      'each screen named in the spec a page in `design/pages/<feature>/`',
+      "Add a state whenever the spec's rules call for one",
+      'Start new state ids with `<code>-` and keep existing ids',
+      'routes, navigation, conditions and responsive behavior into pages, states, actions and adaptations',
+      'Never copy visual values written in the spec (sizes, colors, fonts) into the model',
+      'visual rules left to design/',
+      'Always hold an IA checkpoint',
+      'Direction checkpoint while `stage` is `ia` or `direction`',
+      'Kit and Layout steps while `stage` is before `pages`',
+      'iterations the owner accepts or refuses',
+      'If `stage` is already `pages`, keep it there',
+      'Write only its checkpoint artifact under the ignored `design/.render/` directory',
+      'Write the pages at full detail only after the owner accepts the proposal',
+    ]) {
+      expect(section).toContain(rule);
+    }
+  });
+
   test('the art director skill names the Mobbin tools and studio references protocol', () => {
     for (const name of [
       '`mcp__mobbin__search_screens`',
@@ -201,4 +232,21 @@ describe('the studio plugin (FND §8)', () => {
     for (const r of rules.filter((x) => x?.startsWith('Bash(git ')))
       expect(r, r).toMatch(/^Bash\(git (add design|commit):\*\)$/);
   });
+});
+
+test('the sdp contract lists every advertised tool and schema error code', async () => {
+  const docs = readFileSync(join(ROOT, 'docs/sdp.md'), 'utf8');
+  const server = createSdpMcp({ cwd: ROOT, stdout: () => {}, stderr: () => {} });
+  const client = new Client({ name: 'sdp-docs-test', version: '0.0.0' });
+  const [toServer, toClient] = InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(toClient);
+    await client.connect(toServer);
+    const { tools } = await client.listTools();
+    for (const { name } of tools) expect(docs).toContain(`| \`${name}\` |`);
+    for (const code of errorSchema.shape.code.options) expect(docs).toContain(`| \`${code}\` |`);
+  } finally {
+    await client.close();
+    await server.close();
+  }
 });

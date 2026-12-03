@@ -45,9 +45,23 @@ const STUDIO_VERSION: string = (
   }
 ).version;
 
-function refuse(io: Io, message: string): number {
+export interface ExportRefusal {
+  kind: 'stage' | 'unknown-feature' | 'destination' | 'busy' | 'check-failed' | 'other';
+  message: string;
+  findings?: Finding[];
+}
+
+function refuse(io: Io, message: string, kind: ExportRefusal['kind'] = 'other'): number {
+  io.exportRefusal?.({ kind, message });
   io.stderr(`studio: ${message}\n`);
   return EXIT.cannotRun;
+}
+
+function refuseFindings(io: Io, message: string, findings: Finding[]): number {
+  io.exportRefusal?.({ kind: 'check-failed', message, findings });
+  report(io, findings);
+  io.stderr(`studio: ${message}\n`);
+  return EXIT.errors;
 }
 
 /** The text of `HEAD`'s hash, or null in a repository with no commit. */
@@ -184,7 +198,7 @@ export async function runExport(args: string[], io: Io): Promise<number> {
   try {
     return await exportFrom({ io, root, source, head, dirty, ...parsed });
   } catch (error) {
-    if (error instanceof ExportRefused) return refuse(io, error.message);
+    if (error instanceof ExportRefused) return refuse(io, error.message, error.kind);
     return refuse(io, `export failed: ${(error as Error).message}`);
   } finally {
     cleanup();
@@ -209,10 +223,10 @@ async function exportFrom(input: {
   if (loaded.fatal) return refuse(io, loaded.fatal.message);
   const stage = loaded.model.studio?.stage;
   if (stage !== undefined && !stageAtLeast(stage, 'pages')) {
-    return refuse(io, `the model is at stage ${stage}; export needs stage pages`);
+    return refuse(io, `the model is at stage ${stage}; export needs stage pages`, 'stage');
   }
   const pageIds = featurePageIds(files, feature);
-  if (pageIds.length === 0) return refuse(io, `unknown feature ${feature}`);
+  if (pageIds.length === 0) return refuse(io, `unknown feature ${feature}`, 'unknown-feature');
   const badViewports = badViewportNames(files);
   if (badViewports.length > 0) {
     return refuse(
@@ -230,9 +244,7 @@ async function exportFrom(input: {
   const checked = await checkFiles({ files, fonts, selected: pageIds, quick: false }, io);
   if ('error' in checked) return refuse(io, checked.error);
   if (hasErrors(checked.findings)) {
-    report(io, checked.findings);
-    io.stderr(`studio: ${feature} does not check; nothing was exported\n`);
-    return EXIT.errors;
+    return refuseFindings(io, `${feature} does not check; nothing was exported`, checked.findings);
   }
   if (checked.findings.length > 0) {
     const n = checked.findings.length;
@@ -249,9 +261,7 @@ async function exportFrom(input: {
     measures: shellMeasures(checked.model),
   });
   if (!built.bundle) {
-    report(io, built.findings);
-    io.stderr('studio: the bundle cannot be built; nothing was exported\n');
-    return EXIT.errors;
+    return refuseFindings(io, 'the bundle cannot be built; nothing was exported', built.findings);
   }
   const bundle: BundleFiles = built.bundle;
 
@@ -273,9 +283,11 @@ async function exportFrom(input: {
     throw error;
   }
   if (hasErrors(drawn.findings)) {
-    report(io, drawn.findings);
-    io.stderr(`studio: the references of ${feature} do not check; nothing was exported\n`);
-    return EXIT.errors;
+    return refuseFindings(
+      io,
+      `the references of ${feature} do not check; nothing was exported`,
+      drawn.findings,
+    );
   }
   if (drawn.findings.length > 0) {
     const n = drawn.findings.length;

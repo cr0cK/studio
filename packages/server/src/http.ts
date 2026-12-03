@@ -11,6 +11,7 @@ import type { History } from './history.js';
 const MAX_BODY = 256 * 1024;
 /** The longest `studio inbox --wait` the server holds open. */
 const MAX_WAIT_S = 120;
+const bearerOnly = (path: string) => path.startsWith('/agent/') || path.startsWith('/sdp/');
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -257,13 +258,7 @@ export function createHandler(o: HttpOptions) {
       const { status, html } = await canvas.draw(url);
       return sendDrawing(res, status, html);
     }
-    const isApi = pathname.startsWith('/api/') || pathname.startsWith('/agent/');
-
-    if (pathname.startsWith('/agent/') && !agent) {
-      return json(res, 401, {
-        error: { code: 'unauthorized', message: 'a bearer token is required' },
-      });
-    }
+    const isApi = pathname.startsWith('/api/') || bearerOnly(pathname);
     if (isApi) {
       type Route = { method: 'GET' | 'POST'; run: () => Promise<void> | void; ownerOnly?: boolean };
       const referenceImage = /^\/api\/references\/([^/]*)\/([^/]*)\/image$/.exec(pathname);
@@ -350,6 +345,11 @@ export function createHandler(o: HttpOptions) {
           run: async () => json(res, 200, await bridge.snapshot()),
         },
         '/api/status': { method: 'GET', run: () => json(res, 200, bridge.agentStatus()) },
+        '/sdp/open': post((body) => bridge.sdpOpen(body)),
+        '/sdp/status': {
+          method: 'GET',
+          run: async () => json(res, 200, await bridge.sdpStatus(url.searchParams.get('feature'))),
+        },
         '/api/stream': {
           method: 'GET',
           run: () => stream(res, () => bridge.attachPage(res, () => canvas.initialError())),
@@ -483,6 +483,11 @@ export function createHandler(o: HttpOptions) {
         owner = given !== undefined && sameToken(given, o.token);
       }
       if (!agent && !owner) return reply(401, UNAUTHORIZED, 'text/html; charset=utf-8');
+      if (!agent && bearerOnly(url.pathname)) {
+        return json(res, 401, {
+          error: { code: 'unauthorized', message: 'a bearer token is required' },
+        });
+      }
 
       if (
         (draw || url.pathname === '/api/model' || url.pathname === fontPath) &&

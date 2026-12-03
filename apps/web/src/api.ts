@@ -189,6 +189,7 @@ export interface ReferenceSelection {
 
 export interface Snapshot {
   product: string;
+  feature: string | null;
   branch: string | null;
   warnings: string[];
   agent: {

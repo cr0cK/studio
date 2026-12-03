@@ -51,6 +51,8 @@ export interface Io {
   seedDir?: string;
   /** Test seam of `studio export`: runs between the two renames that publish a bundle. */
   exportHooks?: PublishHooks;
+  /** Optional structured refusal for callers that embed studio export. */
+  exportRefusal?: (refusal: import('./export.js').ExportRefusal) => void;
   stdout: (text: string) => void;
   stderr: (text: string) => void;
 }

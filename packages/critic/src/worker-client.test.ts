@@ -1,6 +1,40 @@
+import { spawnSync } from 'node:child_process';
 import { expect, test } from 'vitest';
 import { demoFiles } from './test-support.js';
 import { KitWorker, RenderError, type RenderJob } from './worker-client.js';
+
+test('a kit component logging to stdout reaches the parent stderr', () => {
+  const files = demoFiles();
+  const marker = 'kit component logged';
+  files['design/kit/web/Button.tsx'] = `export default function Button() {
+    console.log(${JSON.stringify(marker)});
+    return <span>Rendered kit</span>;
+  }`;
+  const worker = new URL('../dist/worker-client.js', import.meta.url).href;
+  const script = `
+    import { readFileSync } from 'node:fs';
+    import { KitWorker } from ${JSON.stringify(worker)};
+    const worker = new KitWorker(JSON.parse(readFileSync(0, 'utf8')), {}, 10_000);
+    try {
+      const { html } = await worker.render({
+        pageId: '@kit:Button', stateIndex: 0,
+        viewport: { id: '1280', width: 1280, height: 800 },
+        theme: 'light', withLayout: false, hrefs: {},
+      });
+      if (!html.includes('Rendered kit')) throw new Error('kit component did not render');
+    } finally {
+      worker.close();
+    }
+  `;
+  const result = spawnSync(process.execPath, ['--input-type=module', '--eval', script], {
+    encoding: 'utf8',
+    input: JSON.stringify(files),
+    timeout: 20_000,
+  });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toBe('');
+  expect(result.stderr).toContain(marker);
+});
 
 test('reload is serialized, retains the built kit, clears stress data, and survives a restart', async () => {
   const files = demoFiles();

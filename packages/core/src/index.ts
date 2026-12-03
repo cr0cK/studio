@@ -28,7 +28,7 @@ export {
 export { type Bundle, type BundleInput, buildBundle } from './handoff/bundle.js';
 export { type Closure, closureOf, pageClosure } from './handoff/closure.js';
 export { buildFlows, type FlowEdge, type Flows } from './handoff/flows.js';
-export type { MeasureRow } from './handoff/markdown.js';
+export { decisionsOf, type MeasureRow } from './handoff/markdown.js';
 export {
   COMPARE_DEFAULT_MAX_DIFF,
   type PlannedReference,
@@ -59,7 +59,15 @@ export {
 export { nodeName } from './names.js';
 export { own } from './own.js';
 export { SIZE_CLASSES, type SizeClass } from './schema/common.js';
-export type { DataRecord, Entity, Kit, Page, State, Studio } from './schema/files.js';
+export {
+  type DataRecord,
+  type Entity,
+  type Kit,
+  type Page,
+  pageSchema,
+  type State,
+  type Studio,
+} from './schema/files.js';
 export type { Node, PropValue } from './schema/node.js';
 export { isAction } from './schema/node.js';
 export { STRESS_SETS, usesTypicalSet, withStressSet } from './stress.js';

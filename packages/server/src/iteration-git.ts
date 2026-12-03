@@ -365,7 +365,7 @@ export function matchesBaseline(
 
 export function designChanges(
   root: string,
-  options: GitOptions = {},
+  options: GitOptions & { includeStudio?: boolean } = {},
 ): Promise<GitResult<string[]>> {
   return result(async () => {
     const status = await git(
@@ -378,7 +378,7 @@ export function designChanges(
         '--untracked-files=all',
         '--no-renames',
         '--',
-        ...paths,
+        ...(options.includeStudio ? ['design/'] : paths),
       ],
       options,
     );
@@ -404,44 +404,52 @@ export function designTree(
   options: GitOptions = {},
 ): Promise<GitResult<DesignTree>> {
   return result(async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'studio-index-'));
-    const index = join(dir, 'index');
-    try {
-      await git(root, ['read-tree', head ?? '--empty'], options, index);
-      // Supplying only eligible paths keeps private logs out even if .gitignore changes. Adding
-      // design/ with an exclude pathspec can make Git reject the ignored directory explicitly.
-      const files = await git(
+    const tree = await stageTree(root, head, paths, options);
+    return {
+      tree,
+      snapshot: await entry(root, tree, options),
+      previous: await entry(root, head, options),
+    };
+  });
+}
+
+async function stageTree(
+  root: string,
+  head: string | null,
+  paths: string[],
+  options: GitOptions,
+): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'studio-index-'));
+  const index = join(dir, 'index');
+  try {
+    await git(root, ['read-tree', head ?? '--empty'], options, index);
+    // Listing eligible paths first also lets Git stage deletions and skip ignored files.
+    const files = await git(
+      root,
+      ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...paths],
+      options,
+      index,
+    );
+    if (files !== '') {
+      const pathspec = join(dir, 'paths');
+      await writeFile(pathspec, files);
+      await git(
         root,
-        ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...paths],
+        [
+          '--literal-pathspecs',
+          'add',
+          '-A',
+          `--pathspec-from-file=${pathspec}`,
+          '--pathspec-file-nul',
+        ],
         options,
         index,
       );
-      if (files !== '') {
-        const pathspec = join(dir, 'paths');
-        await writeFile(pathspec, files);
-        await git(
-          root,
-          [
-            '--literal-pathspecs',
-            'add',
-            '-A',
-            `--pathspec-from-file=${pathspec}`,
-            '--pathspec-file-nul',
-          ],
-          options,
-          index,
-        );
-      }
-      const tree = (await git(root, ['write-tree'], options, index)).trim();
-      return {
-        tree,
-        snapshot: await entry(root, tree, options),
-        previous: await entry(root, head, options),
-      };
-    } finally {
-      await rm(dir, { recursive: true, force: true });
     }
-  });
+    return (await git(root, ['write-tree'], options, index)).trim();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 function commitMessage(summary: string): string {
@@ -469,34 +477,82 @@ export function acceptDesign(
     if (tree.snapshot !== reviewed) throw new GitFailure(changedSinceReview);
     await stillAt(root, head, options);
     if (tree.snapshot === tree.previous) return {};
-    const commit = (
-      await git(
-        root,
-        [
-          'commit-tree',
-          tree.tree,
-          ...(head.head === null ? [] : ['-p', head.head]),
-          '-m',
-          commitMessage(summary),
-        ],
-        options,
-      )
-    ).trim();
-    const saved = options.beforeUpdate?.({ ...head, commit });
-    if (saved && !saved.ok) throw new GitFailure(saved.error);
-    await stillAt(root, head, options);
+    const commit = await commitTree(root, head, tree.tree, summary, options);
+    return { commit };
+  });
+}
+
+async function commitTree(
+  root: string,
+  head: GitHead,
+  tree: string,
+  summary: string,
+  options: GitOptions & { beforeUpdate?: (intent: AcceptIntent) => GitResult<void> },
+): Promise<string> {
+  const commit = (
     await git(
       root,
       [
-        'update-ref',
-        ...(head.branch === null ? ['--no-deref', 'HEAD'] : [`refs/heads/${head.branch}`]),
-        commit,
-        head.head ?? '',
+        'commit-tree',
+        tree,
+        ...(head.head === null ? [] : ['-p', head.head]),
+        '-m',
+        commitMessage(summary),
       ],
       options,
+    )
+  ).trim();
+  const saved = options.beforeUpdate?.({ ...head, commit });
+  if (saved && !saved.ok) throw new GitFailure(saved.error);
+  await stillAt(root, head, options);
+  await git(
+    root,
+    [
+      'update-ref',
+      ...(head.branch === null ? ['--no-deref', 'HEAD'] : [`refs/heads/${head.branch}`]),
+      commit,
+      head.head ?? '',
+    ],
+    options,
+  );
+  return commit;
+}
+
+/** Commit just these paths on an existing HEAD, leaving unrelated index entries intact. */
+export function commitDesignPaths(
+  root: string,
+  paths: string[],
+  summary: string,
+  options: GitOptions = {},
+): Promise<GitResult<{ commit?: string }>> {
+  return result(async () => {
+    if (paths.length === 0) return {};
+    const head = await readHead(root, options);
+    if (head.head === null) throw new GitFailure({ code: 'git', message: 'HEAD has no commit' });
+    const tree = await stageTree(
+      root,
+      head.head,
+      paths.map((path) => `:(literal)${path}`),
+      options,
     );
+    const previous = (await git(root, ['rev-parse', `${head.head}^{tree}`], options)).trim();
+    if (tree === previous) return {};
+    const commit = await commitTree(root, head, tree, summary, options);
+    await stillAt(root, { ...head, head: commit }, options);
+    await git(root, ['--literal-pathspecs', 'reset', '-q', '--', ...paths], options);
     return { commit };
   });
+}
+
+/** Read the regular file at path in HEAD, without following a committed symlink. */
+export async function readCommittedFile(root: string, path: string): Promise<string> {
+  const entry = await git(
+    root,
+    ['--literal-pathspecs', 'ls-tree', '--format=%(objectmode) %(objectname)', 'HEAD', '--', path],
+    {},
+  );
+  const blob = /^100(?:644|755) ([0-9a-f]+)\n$/.exec(entry)?.[1];
+  return blob ? git(root, ['cat-file', 'blob', blob], {}) : '';
 }
 
 /** A reset failure after the ref moved is a warning, with the command for manual recovery. */
