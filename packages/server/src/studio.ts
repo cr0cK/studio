@@ -263,6 +263,7 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
   };
 
   try {
+    tools.cleanStaleRenders();
     const range = o.ports ?? { first: PORT_FIRST, last: PORT_LAST };
     for (let candidate = range.first; candidate <= range.last && !server; candidate++) {
       const attempt = createServer(
