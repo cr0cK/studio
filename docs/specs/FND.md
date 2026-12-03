@@ -132,13 +132,15 @@ where the code goes.
   `lineHeight` (a number, the multiplier of the size) and `letterSpacing` (a dimension). A
   missing or extra role is a `type-roles` finding.
   - Font family tokens use `type.family.*` and font weight tokens use `type.weight.*`.
+  - `type-roles` counts only `typography` tokens as roles.
   - A `fontFamily` token may carry `$extensions.studio.fontFiles`, mapping a weight to a file
     under `design/fonts/`. A missing file is an `asset` finding.
 - **Radius** and **elevation**: free scales, each at most 6 steps. Elevation is `shadow`. A scale
   with more than 6 steps is a `schema` finding.
-- **Size classes**: `studio init` writes `size-class.json` with exactly `size-class.compact`,
-  `size-class.medium` and `size-class.expanded`. Each is a `dimension` with the class's lower
-  bound (0, 600 and 840 px, respectively). A different bound is a `schema` finding.
+- **Size classes**: `size-class.json` holds exactly `size-class.compact`, `size-class.medium`
+  and `size-class.expanded`. A missing or extra token is a `schema` finding.
+  - Each is a `dimension` with the class's lower bound (0, 600 and 840 px, respectively).
+    A different bound is a `schema` finding.
 - **CSS**: the renderer turns tokens into CSS custom properties: `--<path, dots as dashes>`; a
   typography token becomes `--type-<role>-font-family`, `-font-size`, `-font-weight`,
   `-line-height`, `-letter-spacing`; a shadow becomes one `box-shadow` value. Kit code reads
@@ -157,9 +159,9 @@ where the code goes.
   - `views` has `ref` (inline chip), `row`, `card` and `header`, each a list of nodes (§2.7) in
     which a prop value may be `{ "bind": "<field>" }`. Only entity views may bind fields.
 - `data/<entity>.json` maps a fixture set name to a list of records. `typical` is written by hand
-  or by an agent, with at least 3 records (`fixture` finding otherwise). The other sets are
-  derived from it by `studio fixtures`, deterministically, and rewritten whole each time. Lengths
-  count Unicode code points; text is NFC.
+  or by an agent, with at least 3 records (`fixture` finding otherwise). The five sets below are
+  derived from it by `studio fixtures`, deterministically, and rewritten whole each time.
+  Lengths count Unicode code points and text is NFC.
   - `empty`: no record;
   - `long`: each `string` field not `key`, not `unique` and not `id`, when not empty, is repeated,
     separated by spaces, until it is at least three times its length and at least 40 characters,
@@ -246,8 +248,6 @@ where the code goes.
   `Menu`, `Dialog` (at compact, `as: Sheet`), `Sheet`, `Toast`, `Banner`, `Progress`. Tables are
   not in the mobile seed.
 - `NavBar` requires a `label` prop and an `items` slot that accepts `IconButton`.
-- The demo layout draws `NavBar` in its `footer` zone, with `navigate` actions to the states
-  listed in `layout.navigation`.
 - **The seed icons**: about 24 simple icons drawn for studio (navigation, actions, status), with
   `provenance: seed`. The kit worker may add icons; each new one is listed in `index.json`.
 - A missing or unlisted icon SVG is an `asset` finding.
@@ -387,9 +387,7 @@ where the code goes.
   the layout's `adapt` for the size class.
 - The renderer inlines its shell CSS and a universal reset. `.studio-screen` uses
   `transform: translateZ(0)` to keep fixed layers inside the drawn screen.
-- The composed state carries its layout zones in `zones`. In the renderer's per-record tree,
-  `@record` marks a record and its bound values, `@group` marks a collection group and its
-  header, and `@disclosure` marks a compact section's secondary nodes.
+- The renderer substitutes each bound value from the record whose view it draws.
 - The renderer fills empty `data-icon` spans with the SVG from `design/icons/<name>.svg`.
   When an icon name is bound to a record field, the renderer uses the field's value.
 - The shell CSS caps `Text` at `65ch` for line length.
@@ -409,7 +407,9 @@ where the code goes.
   `design/kit/web/` with `react` and `react/jsx-runtime` marked external, and the worker resolves
   them to the same React instance as `react-dom/server`, from studio's own installation. No
   network access is needed.
-- Renders run one at a time in a single worker. A render that times out kills the worker and
+- A kit render is the server-side React render of one state. Kit renders run one at a time in
+  a single worker process.
+- In `studio check` and `studio render`, a kit render that exceeds 30 s kills the worker and
   fails only that state.
 - The parent removes the temporary kit directory on exit, including on SIGINT.
 - **Failures**: before a page renders, each kit component used by the state is rendered alone
@@ -431,12 +431,13 @@ of the elements at fault.
 
 | Check | Error when |
 |---|---|
-| `schema` | A file is not valid JSON (with its line), fails its schema (one finding per issue; an unknown key is reported at the key's pointer), or an alias does not resolve |
-| `fixture`, `design-md`, `pattern`, `asset` | §2.4, §2.2, §2.6, §2.3 |
+| `schema` | A file is not valid JSON (with its line), fails its schema (one finding per issue, with each unknown key reported at its own pointer), or violates a `schema` rule in §2 |
+| `fixture`, `design-md`, `pattern` | §2.4, §2.2, §2.6 |
+| `asset` | §2.3 and §2.5 |
 | `token-contrast`, `space-grid`, `type-roles` | §2.3 |
 | `kit-import`, `kit-suspense`, `kit-inline-style`, `kit-literal`, `kit-position`, `kit-tokens`, `status-role-scope`, `status-cue` | §2.5 |
 | `sample` | §2.7 |
-| `unknown-ref` | A node, view, action `to`, `confirm`, `groupBy`, `ref`, `viewports` entry, icon, `accepts` entry, `hue`, layer name, or token path names something that does not exist |
+| `unknown-ref` | A node, view, action `to`, `confirm`, `groupBy`, `ref`, `viewports` entry, icon, `accepts` entry, `hue`, layer name, or token path names something that does not exist, or a PascalCase kit file has no contract (§2.5) |
 | `states-required` | §2.7 |
 | `entity-text` | A page `Text` holds a value of a `string` field of a fixture record of an entity the page binds: entity data reaches a page only through its views |
 | `primary-action` | In a state's composed tree, more than one `Button` of variant `primary` on the base layer or in one overlay (a `Collection`'s view counts once), or, for an archetype with `primaryAction: "one"`, none in a state where no binding is `loading` or `error` |
@@ -447,8 +448,10 @@ of the elements at fault.
 
 - A check that needs a file that failed `schema` skips what depends on it, and says so in one
   `warning` finding per skipped check.
-- If a page fails `schema`, tree checks still run on the other pages. Only action-target
-  resolution on those pages is skipped because of the failed page.
+- If a page fails `schema`, tree checks still run on the other pages.
+- A page that fails `schema` suspends existence checks for all action and navigation targets.
+- From `stage: direction` onward, one `unknown-ref` warning lists the pages that failed
+  `schema`.
 - Composed-tree checks produce findings per state and size class. Identical findings are merged
   and their message ends with `(at <size classes>)` when they apply to fewer than all three.
 
@@ -463,7 +466,7 @@ of the elements at fault.
 
 | Check | Error when |
 |---|---|
-| `off-scale-spacing` | A computed padding, gap or margin of a drawn element is not 0 nor a `space` value |
+| `off-scale-spacing` | A computed padding, gap or non-`auto` margin of a drawn element is not 0 nor a `space` value |
 | `kit-margin` | The root element of a kit component has a non-zero computed margin |
 | `alignment` | Two block children of one `Stack` with `align` `start` or `stretch` have left edges 1 to 3 px apart |
 | `touch-target` | The root of an `interactive` component, or a visible `button`, `a`, `input`, `select`, `textarea` or `[role=button]`, has a bounding box smaller than `minTarget` × `minTarget`; an input hidden inside a `label` is measured by its label |
@@ -485,9 +488,10 @@ of the elements at fault.
 - It writes findings as text, or as one JSON array with `--json`. It exits 0 with no error, 1
   with at least one error, 2 when it could not run (no `design/`, not a git repository,
   unsupported model, no browser).
-- It renders in one headless Chromium launched without the session D-Bus. It closes Chromium
-  on exit, on error and on SIGINT.
-- It keeps at most 4 Chromium pages and replaces each page after 16 uses.
+- The screenshot pool runs in one headless Chromium launched without the session D-Bus.
+- The critic closes Chromium on exit, on error and on SIGINT.
+- The screenshot pool holds at most 4 Chromium pages and replaces each page after 16 uses.
+  One use is one state drawn on the page.
 - **Time**: on the owner's workstation, with Chromium installed and after one warm-up run,
   `studio check` of herdr's model (§7) takes at most 180 s, and `studio check <page>` of its
   largest page at most 45 s. FND-P6 records both, with the machine's CPU and RAM.
@@ -521,11 +525,13 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
 | `studio render <page>[#<STATE>] [--viewport <id>] [--theme light\|dark] [--out <dir>]` | Writes the pictures of §3 per state; by default every state of the page, at 375, 768 and 1280 and its extra viewports, in both themes, into `design/.render/` |
 | `studio render --all [--out <dir>]` | Every state of every page, plus an `index.html` contact sheet, grouped by feature and page, each state at its viewports |
 | `studio impact <target> [--json]` | The pages that use a component, a token path, an entity, an archetype, a pattern, the layout, or a file under `design/`, one per line |
-| `studio up` | Prints "studio up arrives with LIV" and exits 2 |
+| `studio up` | Starts the studio (LIV §1 and §7) |
 
-- `studio init` runs inside a git work tree. It exits 2 if `design` already exists in the
-  working directory as a directory, file or link, including a dangling link, or if a model
-  exists in an ancestor directory of the same work tree.
+- Outside a git work tree, `studio init` exits 2 and prints `studio: not a git repository` to
+  standard error.
+- `studio init` exits 2 if `design` already exists in the working directory as a directory,
+  file or link, including a dangling link, or if a model exists in an ancestor directory of
+  the same work tree.
 - `studio init` names the product after the basename of the repository's main checkout, the
   parent of the path from `git rev-parse --path-format=absolute --git-common-dir`.
 - `studio init` reads the seed before creating `design/`. It writes `studio.json` with
@@ -552,12 +558,26 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
   height?, letterSpacing?, unresolved?, params? }`. Its `kind` is `color`, `length`,
   `text-style`, `radius`, or `component`. Its `value` is the resolved value (`#rrggbbaa` for a
   color, a number for a length), or `null`.
+  - `unit` is a string naming the unit of a numeric value, such as `px`.
+  - `name` is a string identifying a declaration, such as a constant, a theme-tokens instance's
+    color, a CSS custom property or a component class.
+  - `fontFamily` is a string naming the resolved font family, the first family for CSS.
+  - `fontWeight` is the resolved numeric font weight.
+  - `height` is the numeric line height multiplier of a text style.
+  - `letterSpacing` is the numeric letter spacing of a text style, in px.
+  - `unresolved` maps unresolved text style property names to their source expressions as
+    strings.
+  - `params` is a list of the component's constructor parameter names as strings, excluding
+    `key`.
 - Each location is `file:line`. Paths are relative to the directory holding `design/`, and
   absolute for files outside it.
-- The scanner skips `build/`, `.dart_tool/`, `node_modules/`, `.git/`, `design/`, `*.g.dart`,
-  `*.freezed.dart` and symbolic links.
-- It lists an explicit input in `skipped` if the input is a link, has an ignored directory or
-  link anywhere in its path, is a generated file, or has an unsupported file type.
+- The scanner skips directories named `build`, `.dart_tool`, `node_modules` and `.git`, and the
+  model's own `design/`.
+- The scanner skips `*.g.dart`, `*.freezed.dart` and symbolic links.
+- An explicit input goes in `skipped` if it is a link, a generated file, or a file of an
+  unsupported type.
+- An explicit input also goes in `skipped` if a path component below the directory holding
+  `design/` is an ignored directory or a link. Components above that directory are ignored.
 - It reads Dart: `Color(0x…)`, `Color.fromARGB`, `Colors.white`, `black`, `transparent` (other
   `Colors.*` stay `null`), `.withValues(alpha:)`, `.withOpacity()`, `Color.alphaBlend` of two
   resolved colors, constructor arguments of a theme-tokens class instance (each instance's
@@ -569,9 +589,12 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
   scope.
 - Public Dart `static const` numbers are `length` items. Private ones are used only to resolve
   expressions.
-- Dart string constants with `font` or `family` in their name are `text-style` items with
-  `fontFamily`. `TextStyle` and its `copyWith` produce such items only with at least one font
-  key. A Dart text style's `value` is its font size. Dart lengths use `px`.
+- Public Dart string constants whose qualified name contains `font` or `family`, matched
+  case-insensitively, are `text-style` items with `fontFamily`.
+- `TextStyle` and `copyWith` produce `text-style` items only when they set at least one of the
+  font keys `fontFamily`, `fontSize`, `fontWeight`, `height` or `letterSpacing`.
+- A Dart text style's `value` is its font size.
+- Dart lengths use `px`.
 - The scanner resolves `Color.alphaBlend` with Flutter's floating-point blend on normalized
   channels and rounds them when writing the hex value.
 - CSS named colors are listed with a `null` value.
@@ -582,8 +605,8 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
 
 `design/extract/debt.md`, computed from the inventory by code:
 
-- distinct text styles (size, weight, family) and their counts from uses. A style with weight
-  or family and no size is `inherited`;
+- the total of distinct text styles (size, weight, family) and the number of uses of each style.
+  - A style with weight or family and no specified size is `inherited`.
 - spacing values from uses, with values off the 4 px grid marked;
 - near-duplicate colors grouped into connected components, joining pairs with alpha within 0.05
   and CIEDE2000 distance below 3;
@@ -619,8 +642,6 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
   exception), its tokens and contracts extracted from its design system, its fonts (Inter and
   JetBrains Mono, from herdr's assets with their licenses), and its pages, on a herdr-anywhere
   branch `studio/nav-model` from `11665d2` that adds `design/` and changes nothing else.
-- Acceptance uses the first unattended run on `studio/nav-model-run1`. Gaps from the isolated
-  run are follow-up fixes.
 - **What it must remove**: at most the 7 type roles; every spacing on the scale; each entity
   (host, key, agent, shell, workspace, pane) drawn only through its views (`entity-text`); a
   status never by color alone (`status-role-scope`, `status-cue`); one dismissal control per
@@ -628,11 +649,15 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
   `studio check`.
 - The same in-page function counts distinct text styles and spacing values in the input mockup
   and the rebuilt model in the dark theme.
-- A text style is the tuple of font family, size, weight, line height and letter spacing.
-- A spacing value is a computed margin, padding or gap greater than 0 and at most 64 px.
-  Exclude `auto` margins, including when layout resolves them to a length within that range.
-- **Fidelity**: in a sixth step, the visual critic compares each rebuilt state with the same
-  state of the input mockup, three states per call. It lists dropped content and actions.
+- A text style is the tuple of the first family in the computed font stack, size, weight, style,
+  line height, letter spacing and text transform.
+- A spacing value is a computed margin, padding or gap greater than 0 and at most 64 px after
+  rounding to hundredths of a pixel.
+- The spacing count excludes `auto` margins, including when layout resolves them to a length
+  within that range.
+- **Fidelity**: after the steps in §8, the eval brief has the visual critic compare each rebuilt
+  state with the same state of the input mockup, three states per call. It lists dropped content
+  and actions.
 - One restore pass handles the critic's findings. Any remaining deviation is recorded with its
   reason in the run's report and in `DESIGN.md` as a proposed decision.
 
@@ -643,8 +668,9 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
   `layout`, `page`), and the visual critic.
   Each worker's instructions fit in about one page.
 - The repository's `.claude-plugin/marketplace.json` lists the plugin at `./plugin`.
-- Workers have `Read`, `Write`, `Edit`, `Glob`, `Grep` and `Bash`. The visual critic has `Read`
-  only.
+- Workers have `Read`, `Write`, `Edit`, `Glob`, `Grep` and `Bash`, plus the `mcp__studio__*`
+  tools marked for workers in LIV §4.
+- The visual critic has `Read` only.
 - **Prerequisite**: the `studio` command on the `PATH`: in this repository, `pnpm build`, then
   `pnpm link --global` in `packages/cli`; the plugin's README says so. `studio` resolves React,
   esbuild and Playwright from its own installation, never from the product repo.
@@ -656,13 +682,15 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
   changes (token paths, entity types, component names, `layout`, page ids), at the highest level
   that explains the request.
 - The art director's direct edits under `design/` are limited to `DESIGN.md` and the `stage`,
-  `minTarget`, `viewports`, `locale` and `copy` fields of `studio.json`. It applies the last
-  four fields as the brief specifies them.
+  `minTarget`, `viewports`, `locale` and `copy` fields of `studio.json`, and the direction
+  snapshots in step 2.
+- The art director applies `minTarget`, `viewports`, `locale` and `copy` as the brief specifies
+  them.
 - The art director assigns one item per worker, with one worker per item, and runs independent
-  workers in parallel. An item is a component (its contract, implementation and stylesheet),
-  the icon set, a theme pair (both color files), one other token file, the entities
-  (`entities.json` with every fixture file), the layout, or a page.
-- `design/fonts/` is a work item owned by the tokens worker.
+  workers in parallel. An item is a component (its contract, implementation, stylesheet and
+  pattern file), the icon set, a theme pair (both color files), one other token file (with
+  `design/fonts/` owned by the tokens worker for `type.json`), the entities (`entities.json`
+  with every fixture file), the layout, or a page.
 - **A worker** edits only its item, then runs `studio check` on what it touched (a kit or token
   change: on every page `studio impact` lists), fixes its findings, and returns once none is an
   error, or after 5 rounds with the findings left. The art director sends a worker that returns
@@ -682,7 +710,8 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
      directions), and one page flagged `"sample": true`, drawn with the seed kit; `stage:
      direction`. For several directions, a tokens worker writes each in turn into
      `design/tokens/`. `studio render --all --out design/.render/direction-<n>` writes its contact
-     sheet with the sample and the IA skeleton pages. The direction's tokens are kept there.
+     sheet with the sample and the IA skeleton pages. After rendering, the art director uses
+     `Read` and `Write` to copy `design/tokens/` to `design/.render/direction-<n>/tokens/`.
      The art director shows the sheets and stops for the owner, then a tokens worker writes the
      chosen direction back.
   3. **Kit** (`stage: kit`): assign one kit worker per component that the pages use or need and
