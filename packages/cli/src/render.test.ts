@@ -263,6 +263,25 @@ describe('studio impact', () => {
     expect((await run(dir, none, 'impact', 'switch')).out).toBe('settings\n');
   });
 
+  test.each(['deleted', 'renamed'])('reads a %s path on HEAD', async (change) => {
+    const dir = project(commit);
+    const path = 'design/patterns/switch.md';
+    expect(await run(dir, none, 'impact', path, '--json')).toEqual({
+      code: 0,
+      out: '["settings"]\n',
+      err: '',
+    });
+
+    if (change === 'deleted') rmSync(join(dir, path));
+    else execFileSync('git', ['mv', path, 'design/patterns/toggle.md'], { cwd: dir });
+
+    expect(await run(dir, none, 'impact', path, '--json')).toEqual({
+      code: 0,
+      out: '["settings"]\n',
+      err: '',
+    });
+  });
+
   test('an unknown target, no target, no model: exit 2', async () => {
     const dir = project();
     expect((await run(dir, none, 'impact', 'Nope')).code).toBe(2);
