@@ -1,4 +1,12 @@
-import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import {
+  type Dirent,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs';
 import { join, relative } from 'node:path';
 import { type Finding, findingSchema, loadModel } from '@studio/core';
 import { ApiError, fields, integer, oneOf, text } from './arguments.js';
@@ -7,6 +15,49 @@ import { readDesignFiles } from './design-files.js';
 
 const pageName = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const stateName = /^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*$/;
+const renderFile = /^[\w-]+\.(?:light|dark)\.[\w-]+\.(?:html|png)$/;
+const renderFolder = /^studio-[a-zA-Z0-9]{6}$/;
+const MAX_RENDER_FOLDERS = 20;
+
+function renderBase(root: string, create: boolean): string {
+  const design = join(root, 'design');
+  if (realpathSync(design) !== design) {
+    throw new ApiError('invalid-artifact', 'design must be a directory without symlinks');
+  }
+  const base = join(design, '.render');
+  if (create) {
+    try {
+      mkdirSync(base);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+  }
+  if (!lstatSync(base).isDirectory() || realpathSync(base) !== base) {
+    throw new ApiError('invalid-artifact', 'design/.render must be a directory without symlinks');
+  }
+  return base;
+}
+
+function isRenderFile(entry: Dirent): boolean {
+  return entry.isFile() && renderFile.test(entry.name);
+}
+
+function isStaleRender(dir: string): boolean {
+  if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() || realpathSync(dir) !== dir) {
+    return false;
+  }
+  // Legacy renders have no ownership marker. Keep directories with any unexpected contents.
+  return readdirSync(dir, { withFileTypes: true }).every((entry) => {
+    if (isRenderFile(entry)) return true;
+    // An interrupted CLI render can leave unpublished pictures in its staging directory.
+    if (!entry.isDirectory() || !/^\.render-staging-[1-9]\d*$/.test(entry.name)) return false;
+    const stage = join(dir, entry.name);
+    return (
+      realpathSync(stage) === stage &&
+      readdirSync(stage, { withFileTypes: true }).every(isRenderFile)
+    );
+  });
+}
 
 function name(value: unknown, what: string, pattern: RegExp): string {
   const valid = text(value, what, 256);
@@ -22,10 +73,72 @@ function strings(value: unknown): string[] {
 }
 
 export class AgentTools {
+  private readonly renderDirs = new Map<string, 'rendering' | 'finished'>();
+
   constructor(
     private readonly root: string,
     private readonly commands: Commands,
   ) {}
+
+  /** Called after studio acquires the checkout lock and before it accepts requests. */
+  cleanStaleRenders(): void {
+    let base: string;
+    let entries: Dirent[];
+    try {
+      base = renderBase(realpathSync(this.root), false);
+      entries = readdirSync(base, { withFileTypes: true });
+    } catch (error) {
+      if (!(error instanceof ApiError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.error('studio: cannot inspect the agent render cache', error);
+      }
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !renderFolder.test(entry.name)) continue;
+      const dir = join(base, entry.name);
+      try {
+        if (isStaleRender(dir)) rmSync(dir, { recursive: true, force: true });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          console.error('studio: cannot clean a stale agent render', error);
+        }
+      }
+    }
+  }
+
+  private makeRenderRoom(): void {
+    if (this.renderDirs.size < MAX_RENDER_FOLDERS) return;
+
+    // Map iteration preserves creation order when concurrent renders finish out of order.
+    const finished: string[] = [];
+    for (const [dir, state] of this.renderDirs) {
+      if (state === 'rendering') continue;
+      if (lstatSync(dir, { throwIfNoEntry: false })) {
+        finished.push(dir);
+      } else {
+        this.renderDirs.delete(dir);
+      }
+    }
+    if (this.renderDirs.size < MAX_RENDER_FOLDERS) return;
+
+    let evictionError: unknown;
+    for (const dir of finished) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+        this.renderDirs.delete(dir);
+        return;
+      } catch (error) {
+        // Keep counting a folder we could not remove and try the next oldest.
+        evictionError ??= error;
+      }
+    }
+    if (evictionError) throw evictionError;
+    throw new ApiError(
+      'render-cache-full',
+      'Too many renders in flight. Retry when one finishes.',
+      409,
+    );
+  }
 
   async render(body: Record<string, unknown>): Promise<string[]> {
     fields(body, ['page', 'state', 'width', 'theme']);
@@ -40,31 +153,28 @@ export class AgentTools {
     // Separate invocations cannot overwrite each other's pictures. A failed render publishes no
     // partial output, and a pre-existing link cannot redirect writes outside the product.
     const root = realpathSync(this.root);
-    const design = join(root, 'design');
-    if (realpathSync(design) !== design) {
-      throw new ApiError('invalid-artifact', 'design must be a directory without symlinks');
-    }
-    const base = join(design, '.render');
-    try {
-      mkdirSync(base);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    }
-    if (!lstatSync(base).isDirectory() || realpathSync(base) !== base) {
-      throw new ApiError('invalid-artifact', 'design/.render must be a directory without symlinks');
-    }
+    const base = renderBase(root, true);
+    this.makeRenderRoom();
     const dir = mkdtempSync(join(base, 'studio-'));
+    this.renderDirs.set(dir, 'rendering');
     try {
       const files = strings(await this.commands.json([...args, '--out', dir]));
       return files.map((file) => {
-        if (!/^[\w-]+\.(?:light|dark)\.[\w-]+\.(?:html|png)$/.test(file)) {
+        if (!renderFile.test(file)) {
           throw new ApiError('command', 'studio render returned an invalid file path', 500);
         }
         return relative(root, join(dir, file));
       });
     } catch (error) {
-      rmSync(dir, { recursive: true, force: true });
+      try {
+        rmSync(dir, { recursive: true, force: true });
+        this.renderDirs.delete(dir);
+      } catch (cleanupError) {
+        console.error('studio: cannot clean a failed agent render', cleanupError);
+      }
       throw error;
+    } finally {
+      if (this.renderDirs.has(dir)) this.renderDirs.set(dir, 'finished');
     }
   }
 
