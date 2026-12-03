@@ -8,11 +8,12 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   ensureGitignore,
   readSession,
@@ -511,14 +512,14 @@ test('down kills both groups when the server stalls after losing its session fil
   }
 }, 30_000);
 
-test.each(['forced', 'graceful'])(
-  '%s down kills a running check and its Chromium',
+test.each(['forced down', 'graceful down', 'up after a crash'])(
+  '%s kills a running check and its Chromium',
   async (mode) => {
     const { root, dir, env } = project();
     const entry = join(root, 'check-server.mjs');
     const browserTmp = join(root, 'browser');
     mkdirSync(browserTmp);
-    // Use the real server and browser launcher, but keep the check running until down kills it.
+    // Use the real server and browser launcher, with a check that stays running until stopped.
     writeFileSync(
       entry,
       `
@@ -549,6 +550,7 @@ test.each(['forced', 'graceful'])(
     const server = launch(root, [entry, 'up', '--detached-server'], env, true);
     const session = await current(dir);
     const check = api(session, '/agent/check', { agent: true, body: {} }).catch(() => undefined);
+    const markers = () => readdirSync(dir).filter((file) => file.startsWith('command-group-'));
     try {
       await expect
         .poll(checkAndBrowser, { timeout: 10_000 })
@@ -558,7 +560,50 @@ test.each(['forced', 'graceful'])(
             expect.stringContaining(browserTmp),
           ]),
         );
-      if (mode === 'forced') {
+      expect(markers()).toHaveLength(1);
+      if (mode === 'up after a crash') {
+        const liveGroup = launch(root, ['-e', 'setInterval(() => {}, 1000)'], env, true);
+        const liveMarker = `command-group-${process.pid}-${'a'.repeat(64)}-${liveGroup.child.pid}.tmp`;
+        // Model a stale marker whose group ID has been recycled by an unrelated process.
+        const reusedMarker = `command-group-${session.pid}-${'a'.repeat(64)}-${liveGroup.child.pid}.tmp`;
+        writeFileSync(join(dir, liveMarker), '');
+        writeFileSync(join(dir, reusedMarker), '');
+        // A recycled group can itself be a newer Studio command, with the same startup argument.
+        const gate = join(root, 'command-start.js');
+        writeFileSync(gate, '');
+        const newerGroup = launch(
+          root,
+          [`--import=${pathToFileURL(gate).href}`, '-e', 'setInterval(() => {}, 1000)'],
+          env,
+          true,
+        );
+        const olderMarker = join(
+          dir,
+          `command-group-${session.pid}-${'a'.repeat(64)}-${newerGroup.child.pid}.tmp`,
+        );
+        writeFileSync(olderMarker, '');
+        utimesSync(olderMarker, 1, 1);
+        expect(server.child.kill('SIGKILL')).toBe(true);
+        await server.done;
+        expect(server.child.signalCode).toBe('SIGKILL');
+        const restart = launch(root, [entry, 'up', '--no-agent'], env);
+        try {
+          await expect.poll(restart.stdout, { timeout: 15_000 }).toMatch(/^studio is at /);
+          const markersAtStartup = markers();
+          await expect
+            .poll(() => ({ processes: checkAndBrowser(), markers: markersAtStartup }), {
+              timeout: 3000,
+            })
+            .toEqual({ processes: [], markers: [liveMarker] });
+          expect(sessionAlive(-(liveGroup.child.pid as number))).toBe(true);
+          expect(sessionAlive(-(newerGroup.child.pid as number))).toBe(true);
+        } finally {
+          restart.child.kill('SIGTERM');
+          await restart.done;
+        }
+        return;
+      }
+      if (mode === 'forced down') {
         expect(server.child.kill('SIGSTOP')).toBe(true);
         expect(await local(root, ['down'], { entry, termGraceMs: 150 })).toMatchObject({
           code: 1,
@@ -574,8 +619,11 @@ test.each(['forced', 'graceful'])(
         expect((await server.done).code).toBe(0);
       }
       await expect.poll(checkAndBrowser, { timeout: 3000 }).toEqual([]);
-      expect(readdirSync(dir).filter((file) => file.startsWith('command-group-'))).toEqual([]);
+      expect(markers()).toEqual([]);
     } finally {
+      if (mode === 'up after a crash' && session.agentPgid && sessionAlive(-session.agentPgid)) {
+        process.kill(-session.agentPgid, 'SIGKILL');
+      }
       for (const line of checkAndBrowser()) {
         if (!isCheck(line)) continue;
         const pid = Number(line.trim().split(/\s+/, 1)[0]);

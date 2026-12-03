@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { AgentTools } from './agent-tools.js';
 import { Bridge, type Mode } from './bridge.js';
 import { Canvas } from './canvas.js';
-import { Commands } from './commands.js';
+import { Commands, stopOrphanedCommandGroups } from './commands.js';
 import { DetachedAgent } from './detached-agent.js';
 import { type CheckRunner, Findings } from './findings.js';
 import { History } from './history.js';
@@ -166,6 +166,14 @@ export async function startStudio(o: StartOptions): Promise<RunningStudio> {
     throw new StudioStartError(`a studio is already running here (pid ${locked.pid}): ${where}`);
   }
   const lock: LockHandle = locked.lock;
+  try {
+    stopOrphanedCommandGroups(studioDir);
+  } catch (cause) {
+    await lock.release();
+    throw new StudioStartError(`cannot recover command groups: ${(cause as Error).message}`, {
+      cause,
+    });
+  }
   const token = randomBytes(32).toString('base64url');
   const detached = o.mode === 'detached';
   const commands = new Commands(
