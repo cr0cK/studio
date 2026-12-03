@@ -24,6 +24,7 @@ import {
   changedFiles,
   findDesignRoot,
   inGitRepository,
+  mainCheckoutRoot,
   readHeadFiles,
   readSeedFiles,
   readSources,
@@ -390,7 +391,8 @@ export function runInit(args: string[], io: Io): number {
     return cannotRun(io, '--extract takes the paths to scan');
   }
   const dir = resolve(io.cwd);
-  if (!inGitRepository(dir)) return cannotRun(io, 'not a git repository');
+  const checkout = mainCheckoutRoot(dir);
+  if (checkout === undefined) return cannotRun(io, 'not a git repository');
   const target = join(dir, 'design');
   const exists = (where: string) =>
     cannotRun(io, `${where} already exists; init never overwrites a model or shadows one`);
@@ -406,7 +408,7 @@ export function runInit(args: string[], io: Io): number {
   // Read the seed and the sources before creating design/: a failure here leaves nothing behind.
   let files: Record<string, string>;
   try {
-    files = initFiles(readSeedFiles(io.seedDir), basename(dir) || 'Product');
+    files = initFiles(readSeedFiles(io.seedDir), basename(checkout) || 'Product');
   } catch (error) {
     return cannotRun(io, `cannot read the seed catalog: ${(error as Error).message}`);
   }

@@ -325,6 +325,18 @@ describe('a symbolic link named design', () => {
 });
 
 describe('studio init', () => {
+  test('names the product after the main checkout from a linked worktree', async () => {
+    const dir = emptyRepo();
+    const worktree = join(dir, '.claude', 'worktrees', 'feature');
+    execFileSync('git', ['worktree', 'add', '--orphan', '-b', 'feature', worktree], { cwd: dir });
+
+    expect((await run(worktree, 'init')).code).toBe(0);
+    const title = readFileSync(join(worktree, 'design/DESIGN.md'), 'utf8').split('\n')[0];
+    expect(title).toBe('# acme design');
+    const studio = JSON.parse(readFileSync(join(worktree, 'design/studio.json'), 'utf8'));
+    expect(studio.product).toBe('acme');
+  });
+
   test('in an empty git repository writes a model that passes studio check at stage ia', async () => {
     const dir = emptyRepo();
     const result = await run(dir, 'init');
@@ -422,7 +434,7 @@ describe('studio init', () => {
     const dir = emptyRepo('acme', false);
     const result = await run(dir, 'init');
     expect(result.code).toBe(2);
-    expect(result.err).toContain('not a git repository');
+    expect(result.err).toBe('studio: not a git repository\n');
     expect(readdirSync(dir)).toEqual([]);
   });
 
@@ -430,7 +442,7 @@ describe('studio init', () => {
     const dir = emptyRepo();
     const result = await run(join(dir, '.git'), 'init');
     expect(result.code).toBe(2);
-    expect(result.err).toContain('not a git repository');
+    expect(result.err).toBe('studio: not a git repository\n');
     expect(existsSync(join(dir, '.git/design'))).toBe(false);
   });
 
@@ -453,12 +465,14 @@ describe('studio init', () => {
     expect(existsSync(join(child, 'design'))).toBe(false);
   });
 
-  test('puts design/ in a subdirectory when no model is above it', async () => {
+  test('puts design/ in a subdirectory and names the product after the checkout', async () => {
     const dir = emptyRepo();
     const child = join(dir, 'app');
     mkdirSync(child);
     expect((await run(child, 'init')).code).toBe(0);
-    expect(JSON.parse(readFileSync(join(child, 'design/studio.json'), 'utf8')).product).toBe('app');
+    expect(JSON.parse(readFileSync(join(child, 'design/studio.json'), 'utf8')).product).toBe(
+      'acme',
+    );
     expect(existsSync(join(dir, 'design'))).toBe(false);
   });
 
