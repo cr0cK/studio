@@ -9,8 +9,14 @@ import {
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fontFaceCss, referenceCss, referenceFontCss, shellCss, tokenCss } from './css.js';
-import { aloneProps, type Ctx, describeThrown, drawNode, KitNodeForCheck } from './draw.js';
-import { nodeName } from './names.js';
+import {
+  aloneProps,
+  attrsOf,
+  type Ctx,
+  describeThrown,
+  drawNode,
+  KitNodeForCheck,
+} from './draw.js';
 import type { RenderFailure, RenderInput, RenderOutput } from './types.js';
 
 export function sizeClassOf(width: number): SizeClass {
@@ -215,14 +221,12 @@ export function renderDocument(input: RenderInput): RenderOutput {
       try {
         const impl = input.kit[c.type];
         if (!impl || 'error' in impl) throw new Error('not built');
+        const at = { ...ctx, record };
         return renderToStaticMarkup(
           createElement(KitNodeForCheck, {
             impl,
-            props: aloneProps(c, { ...ctx, record }),
-            attrs: {
-              'data-studio-node': nodeName(c.origin, c.id),
-              'data-studio-component': c.type,
-            },
+            props: aloneProps(c, at),
+            attrs: attrsOf(c, at, 'kit'),
             action: undefined,
           }),
         );
