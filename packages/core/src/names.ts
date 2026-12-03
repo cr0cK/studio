@@ -1,21 +1,41 @@
-/** A node's name in `data-studio-node`: its id, or its path (FND §2.7), such as `list.0.2`. */
-export function nodeName(origin: { file: string; pointer: string }, id?: string): string {
-  if (id !== undefined) return id;
-  const segments = origin.pointer
+import { FILES } from './model.js';
+
+function pointerSegments(pointer: string): string[] {
+  return pointer
     .split('/')
     .slice(1)
     .map((s) => s.replaceAll('~1', '/').replaceAll('~0', '~'));
-  const keep = (list: string[]) => list.filter((s) => s !== 'children' && s !== 'slots');
-  if (origin.file === 'design/layout/app.json') {
-    return ['layout', ...keep(segments.slice(1))].join('.');
+}
+
+function appendPath(path: string[], descendants: string[]): string {
+  // Only the structural keys are elided. The next segment after `slots` is always a name.
+  const rest = descendants.values();
+  for (const segment of rest) {
+    if (segment === 'slots') {
+      const slot = rest.next();
+      if (!slot.done) path.push(slot.value);
+    } else if (segment !== 'children') path.push(segment);
   }
-  if (origin.file === 'design/entities.json') {
-    const [entity, , view, ...rest] = segments;
-    return ['entity', entity, view, ...keep(rest)].join('.');
+  return path.join('.');
+}
+
+/** A node's name in `data-studio-node`: its id, or its path (FND §2.7), such as `list.0.2`. */
+export function nodeName(origin: { file: string; pointer: string }, id?: string): string {
+  if (id !== undefined) return id;
+  const segments = pointerSegments(origin.pointer);
+  const descendants = segments.slice(3);
+  if (origin.file === FILES.layout) {
+    return appendPath(['layout', ...segments.slice(1, 3)], descendants);
   }
-  if (segments[0] === 'states') {
-    // `/states/<i>/overlay[/<k>]...`: the overlay roots of a state.
-    return ['overlay', ...keep(segments.slice(3))].join('.');
+  if (origin.file === FILES.entities) {
+    const [entity, , view] = segments;
+    return appendPath(['entity', entity ?? '', view ?? ''], descendants);
   }
-  return keep(segments.slice(1)).join('.');
+  if (segments[0] === 'states') return appendPath(['overlay'], descendants);
+  return appendPath(segments.slice(1, 3), descendants);
+}
+
+/** The path below the view's own name (HOF §5). */
+export function nodePathInView(pointer: string): string {
+  return appendPath([], pointerSegments(pointer).slice(3));
 }

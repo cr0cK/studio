@@ -678,6 +678,67 @@ describe('flows.json (HOF §5)', () => {
     });
   });
 
+  test('slots named children and slots keep distinct paths on a page and in a record view', () => {
+    const control = {
+      type: 'IconButton',
+      props: { icon: 'filter', label: 'Filter', onPress: { kind: 'custom' } },
+    };
+    const parent = {
+      type: 'ListItem',
+      props: { title: 'Slots' },
+      slots: { children: [control], slots: [control] },
+    };
+    let files = editJson(notesModel(), 'design/kit/ListItem.json', (j: Json) => {
+      j.slots.children = j.slots.trailing;
+      j.slots.slots = j.slots.trailing;
+    });
+    files = editJson(files, 'design/pages/notes/notes-list.json', (j: Json) => {
+      j.tree.list = [j.tree.list[0], parent];
+    });
+    files = editJson(files, 'design/entities.json', (j: Json) => {
+      j.note.views.row = [parent];
+    });
+
+    const paths = buildFlows(load(files), 'notes')
+      .edges.filter(
+        (e) =>
+          e.from === 'NOTES-LIST' &&
+          e.kind === 'custom' &&
+          (e.via.startsWith('list.0#note-1.') || e.via.startsWith('list.1.')),
+      )
+      .map((e) => e.via);
+    expect(paths).toEqual([
+      'list.0#note-1.0.children.0',
+      'list.0#note-1.0.slots.0',
+      'list.1.children.0',
+      'list.1.slots.0',
+    ]);
+  });
+
+  test('a group header and row with the same record id and control path keep distinct edges', () => {
+    let files = editJson(notesModel(), 'design/data/folder.json', (j: Json) => {
+      j.typical.push({ id: 'a', name: 'Group A' });
+    });
+    files = editJson(files, 'design/data/note.json', (j: Json) => {
+      j.typical.push({ ...j.typical[0], id: 'a', folderId: 'a' });
+    });
+    files = editJson(files, 'design/entities.json', (j: Json) => {
+      j.folder.views.header = [
+        {
+          type: 'ListItem',
+          props: { title: { bind: 'name' }, onPress: j.note.views.row[0].props.onPress },
+        },
+      ];
+    });
+
+    const paths = buildFlows(load(files), 'notes')
+      .edges.filter(
+        (e) => e.from === 'NOTES-LIST' && e.to === 'NOTE-EDIT' && e.via.startsWith('list.0#a.'),
+      )
+      .map((e) => e.via);
+    expect(paths).toEqual(['list.0#a.0', 'list.0#a.0.@header']);
+  });
+
   test('two controls with the same id keep their own edges: via is the path', () => {
     const count = (model: ReturnType<typeof load>) =>
       buildFlows(model, 'notes').edges.filter(
