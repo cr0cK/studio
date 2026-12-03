@@ -361,7 +361,7 @@ function extractFiles(
   skipDir: string,
 ): { files: Record<string, string>; summary: string; skipped: string[] } {
   const { files: sources, unread } = readSources(paths, cwd, base, skipDir);
-  // The walk has left the ignored directories out; an input named on purpose is read whatever its path.
+  // readSources has already applied the scanner's path rules to the inputs and directory walks.
   const inventory = scanSources(sources, { filterDirs: false });
   inventory.skipped.push(...unread);
   inventory.skipped.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
