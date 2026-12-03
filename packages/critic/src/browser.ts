@@ -18,6 +18,7 @@ export const RECYCLE_AFTER = 16;
 interface PooledPage {
   page: Page;
   uses: number;
+  crashed: boolean;
 }
 
 /** A signal waits this long for a Chromium that is still starting, then exits anyway. */
@@ -122,12 +123,21 @@ export async function openBrowser(
           });
         const page = await (await context).newPage();
         if (page.isClosed()) throw new Error('the page closed during acquisition');
-        const pooled = { page, uses: 0 };
-        page.once('close', () => {
+        const pooled = { page, uses: 0, crashed: false };
+        const removeFromIdle = () => {
           const index = idle.indexOf(pooled);
           if (index !== -1) idle.splice(index, 1);
+        };
+        page.once('close', () => {
+          removeFromIdle();
           openOrOpening--;
           waiting.shift()?.();
+        });
+        page.once('crash', () => {
+          // A crashed page is still open. Keep its slot reserved until Playwright closes it.
+          pooled.crashed = true;
+          removeFromIdle();
+          void page.close().catch(() => undefined);
         });
         return pooled;
       } catch (error) {
@@ -147,11 +157,11 @@ export async function openBrowser(
         return await fn(page);
       } finally {
         pooled.uses++;
-        if (pooled.uses >= RECYCLE_AFTER && !page.isClosed()) {
+        if (pooled.uses >= RECYCLE_AFTER && !pooled.crashed && !page.isClosed()) {
           await page.close().catch(() => undefined);
         }
-        // If close failed and the page is still open, offer it again and retry on release.
-        if (!page.isClosed()) {
+        // If recycling failed and the page is still usable, offer it again and retry on release.
+        if (!pooled.crashed && !page.isClosed()) {
           idle.push(pooled);
           waiting.shift()?.();
         }
