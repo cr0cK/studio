@@ -367,6 +367,12 @@ describe('kit source checks', () => {
     );
     expect(run(files)).toEqual([]);
   });
+  test('kit-import: an existing file outside kit/web is reported', () => {
+    const files = editText(base, tsx, (t) => withLine(t, "import '../../shared/label.ts';"));
+    files['design/shared/label.ts'] = 'export const label = "Shared";';
+    const hit = at(only(files, 'kit-import', 1), tsx, { line: 1 });
+    expect(hit.message).toContain('outside design/kit/web/');
+  });
   test('kit-import: JavaScript helpers resolve and their imports are checked', () => {
     const helper = 'design/kit/web/theme.js';
     const files = editText(base, tsx, (t) => withLine(t, "import './theme';"));

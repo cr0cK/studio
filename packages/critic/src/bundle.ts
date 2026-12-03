@@ -33,10 +33,11 @@ function plugin(files: Record<string, string>): Plugin {
         external: true,
       }));
       b.onResolve({ filter: /^\.{1,2}\// }, (args) => {
-        const { path } = resolveKitImport(files, args.importer, args.path);
+        // The worker can preview shared files in this snapshot. Source checks enforce FND §2.5.
+        const { path } = resolveKitImport(files, args.importer, args.path, 'design');
         return path
           ? { path, namespace: 'studio' }
-          : { errors: [{ text: `cannot resolve "${args.path}" under design/kit/web/` }] };
+          : { errors: [{ text: `cannot resolve "${args.path}" under design/` }] };
       });
       b.onResolve({ filter: /.*/ }, (args) => ({
         errors: [
