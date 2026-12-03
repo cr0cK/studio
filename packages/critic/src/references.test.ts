@@ -580,6 +580,96 @@ export default function Status({ props }: KitProps) {
   );
 
   test(
+    'the self-contained HTML scan reports a scheme-relative image source',
+    async () => {
+      const files = fontedFiles((f) => {
+        f['design/kit/web/Status.tsx'] = `import type { KitProps } from './types';
+export default function Status({ props }: KitProps) {
+  return <img alt={String(props.label)} src="//cdn.example/a.png" width="16" height="16" />;
+}
+`;
+      });
+      const { references: out, findings } = await references(
+        files,
+        ['NOTES-ERROR'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      expect(out[0]?.html).toContain('src="//cdn.example/a.png"');
+      expect(findings).toContainEqual(
+        expect.objectContaining({
+          check: 'render',
+          severity: 'error',
+          message:
+            'the reference refers to the network (//cdn.example/a.png): it must be self-contained',
+        }),
+      );
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'the self-contained HTML scan reads resource attributes and srcset candidates',
+    async () => {
+      const files = fontedFiles((f) => {
+        f['design/kit/web/Status.tsx'] = `import type { KitProps } from './types';
+export default function Status({ props }: KitProps) {
+  return <div data-src="//example.test/metadata">
+    <link rel="alternate" href="HTTPS://example.test/alternate" />
+    <link rel="alternate" href="https:example.test/no-slashes" />
+    <link rel="alternate" href="./notes.html#details" />
+    <picture>
+      <source media="(min-width: 9999px)" srcSet="//example.test/wide.png, //example.test/wider.png 2x" />
+      <img alt={String(props.label)} width="16" height="16"
+        srcSet="data:,//embedded 1x, //example.test/retina.png?a=1&amp;b=2 2x" />
+    </picture>
+    <video poster="//example.test/poster.png">
+      <source src="//example.test/video.mp4" />
+    </video>
+    <object data="//example.test/object.svg" />
+    <table>
+      <colgroup background="//example.test/group.png"><col background="//example.test/col.png" /></colgroup>
+      <thead background="//example.test/head.png"><tr><th>Title</th></tr></thead>
+      <tbody background="//example.test/table.png"><tr><td>Note</td></tr></tbody>
+      <tfoot background="//example.test/foot.png"><tr><td>One result</td></tr></tfoot>
+    </table>
+    <a href="NOTES-LIST.light.375.html">Back to notes</a>
+  </div>;
+}
+`;
+      });
+      const { findings } = await references(
+        files,
+        ['NOTES-ERROR'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      const messages = findings
+        .filter((f) => f.check === 'render' && f.severity === 'error')
+        .map((f) => f.message);
+      expect(messages.sort()).toEqual(
+        [
+          '//example.test/col.png',
+          '//example.test/foot.png',
+          '//example.test/group.png',
+          '//example.test/head.png',
+          '//example.test/object.svg',
+          '//example.test/poster.png',
+          '//example.test/retina.png?a=1&b=2',
+          '//example.test/table.png',
+          '//example.test/video.mp4',
+          '//example.test/wide.png',
+          '//example.test/wider.png',
+          'HTTPS://example.test/alternate',
+          'https:example.test/no-slashes',
+        ].map(
+          (address) =>
+            `the reference refers to the network (${address}): it must be self-contained`,
+        ),
+      );
+    },
+    TIMEOUT,
+  );
+
+  test(
     'a request the CSS scan cannot see is blocked and reported',
     async () => {
       const files = fontedFiles((f) => {
