@@ -321,6 +321,14 @@ runs at the direction and at the end. Write each such decision as `(proposed)`, 
 each step as `design: <step>`, stay within about 50 minutes, and end with the list of proposed
 decisions and of findings left for the owner.
 
+## Final report
+
+For standalone runs, after all edits (including the last edit to `design/DESIGN.md`) and any
+commits, run `studio check --json` from the repository root as the last command before the
+final report. Report the model clean only if this check exits 0. If it exits 1, fix the errors
+within the edit and worker retry limits above and repeat this step, or report `FAILED` with the
+findings. If it exits 2 or cannot run, report `FAILED` with any output from the check.
+
 ## Style
 
 Short messages. Report results, not narration: the checkpoint, its contact sheet path, the findings.
