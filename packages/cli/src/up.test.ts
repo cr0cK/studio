@@ -61,7 +61,11 @@ interface Run {
 }
 
 /** `studio up` in this process, stopped by an abort signal in place of Ctrl-C. */
-function up(cwd: string, args: string[], seams: Io['up'] = {}): Run {
+function up(
+  cwd: string,
+  args: string[],
+  { useDefaultLaunch, ...seams }: Io['up'] & { useDefaultLaunch?: boolean } = {},
+): Run {
   let out = '';
   let err = '';
   const controller = new AbortController();
@@ -77,7 +81,9 @@ function up(cwd: string, args: string[], seams: Io['up'] = {}): Run {
       entry: BIN,
       ports: ports(),
       pluginList: async () => PLUGINS,
-      launch: () => ({ done: new Promise<number>(() => undefined), stop: () => undefined }),
+      ...(!useDefaultLaunch && {
+        launch: () => ({ done: new Promise<number>(() => undefined), stop: () => undefined }),
+      }),
       claudeConfig: { home: join(cwd, 'test-claude-home') },
       stop: controller.signal,
       webDir: join(cwd, 'no-web'),
@@ -661,6 +667,32 @@ describe('studio up: the art director session (LIV §1)', () => {
     run.stop();
     expect(await run.code).toBe(0);
     expect(stopped).toBe(true);
+  });
+
+  test('clears the agent shutdown timer when the child exits', async () => {
+    const root = project();
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o700 });
+    vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH ?? ''}`);
+    const run = up(root, [], { useDefaultLaunch: true });
+    const schedule = vi.spyOn(globalThis, 'setTimeout');
+    const clear = vi.spyOn(globalThis, 'clearTimeout');
+    try {
+      await run.url();
+      run.stop();
+      const index = schedule.mock.calls.findIndex(([, ms]) => ms === 3000);
+      expect(index).toBeGreaterThanOrEqual(0);
+      const timer = schedule.mock.results[index]?.value;
+      expect(timer).toBeDefined();
+      await expect.poll(run.out).toContain('The art director session ended.');
+      expect(clear.mock.calls.some(([cleared]) => cleared === timer)).toBe(true);
+    } finally {
+      run.stop();
+      await run.code;
+      schedule.mockRestore();
+      clear.mockRestore();
+    }
   });
 });
 
