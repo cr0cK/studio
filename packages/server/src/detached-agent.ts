@@ -1,5 +1,15 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
-import { closeSync, constants, writeSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  ftruncateSync,
+  readSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { studioDirOf } from './session.js';
 import { openLog, type Store, type StudioEvent } from './store.js';
@@ -53,6 +63,32 @@ function signalGroup(pgid: number, signal: NodeJS.Signals | 0): boolean {
 }
 
 const MAX_LINE_BYTES = 8 * 1024 * 1024;
+const LOG_ROTATE_BYTES = 5 * 1024 * 1024;
+const LOG_CHECK_MS = 30_000;
+
+function archiveLog(fd: number, size: number, archive: string): void {
+  const buffer = Buffer.alloc(Math.min(size, 64 * 1024));
+  // The checkout lock serializes rotations. Reuse the path if a previous server died mid-copy.
+  const temp = `${archive}.tmp`;
+  rmSync(temp, { force: true });
+  const backup = openLog(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL);
+  try {
+    try {
+      for (let offset = 0; offset < size; ) {
+        const bytes = readSync(fd, buffer, 0, Math.min(buffer.length, size - offset), offset);
+        if (bytes === 0) throw new Error('agent.log shrank while being copied');
+        writeFileSync(backup, buffer.subarray(0, bytes));
+        offset += bytes;
+      }
+    } finally {
+      closeSync(backup);
+    }
+    renameSync(temp, archive);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+}
 
 /** Find the first stream-json session id, skipping oversized or non-JSON lines. */
 function sessionReader(found: (id: string) => void): (chunk: Buffer) => void {
@@ -90,7 +126,9 @@ function sessionReader(found: (id: string) => void): (chunk: Buffer) => void {
 export class DetachedAgent {
   private run: Run | undefined;
   private log: number | undefined;
+  private logTimer: NodeJS.Timeout | undefined;
   private logError = false;
+  private rotationFailed = false;
   private currentSession: string | null = null;
   private saidHello = false;
   private started = false;
@@ -127,9 +165,10 @@ export class DetachedAgent {
     if (this.started || this.stopping) return;
     this.log = openLog(
       join(studioDirOf(this.root), 'agent.log'),
-      constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT,
+      constants.O_RDWR | constants.O_APPEND | constants.O_CREAT,
     );
     this.started = true;
+    this.logTimer = setInterval(() => this.rotateLog(), LOG_CHECK_MS).unref();
     this.launch();
   }
 
@@ -148,8 +187,27 @@ export class DetachedAgent {
     );
   }
 
+  private rotateLog(): void {
+    if (this.log === undefined) return;
+    try {
+      const size = fstatSync(this.log).size;
+      if (size >= LOG_ROTATE_BYTES) {
+        archiveLog(this.log, size, join(studioDirOf(this.root), 'agent.log.1'));
+        // Server and child descriptors keep appending to this inode. Raw writes between
+        // taking the copy's size and truncating can be lost.
+        ftruncateSync(this.log, 0);
+      }
+      this.rotationFailed = false;
+    } catch (error) {
+      if (!this.rotationFailed) console.error('studio: cannot rotate agent.log', error);
+      // Keep draining and let the next timer tick retry the copy.
+      this.rotationFailed = true;
+    }
+  }
+
   private append(chunk: Buffer): void {
     if (this.log === undefined) return;
+    if (!this.rotationFailed) this.rotateLog();
     try {
       for (let offset = 0; offset < chunk.length; ) {
         const written = writeSync(this.log, chunk, offset, chunk.length - offset);
@@ -223,7 +281,7 @@ export class DetachedAgent {
       this.run = undefined;
       if (this.stopping) return;
       if (this.restarted) {
-        this.closeLog();
+        // The server and its children can still write after the art director has ended.
         this.options.onEnded?.();
       } else {
         this.restarted = true;
@@ -238,6 +296,7 @@ export class DetachedAgent {
   }
 
   private async shutdown(graceMs: number): Promise<void> {
+    clearInterval(this.logTimer);
     const run = this.run;
     const pgid = run?.child.pid;
     let timer: NodeJS.Timeout | undefined;

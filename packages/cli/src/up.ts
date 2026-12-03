@@ -184,6 +184,7 @@ function writeAgentConfig(root: string, studioDir: string, paths: ClaudeConfigPa
         'Read(design/.studio/settings.json)',
         'Read(design/.studio/open.html)',
         'Read(design/.studio/agent.log)',
+        'Read(design/.studio/agent.log.1)',
         'Read(design/.studio/state.json)',
         'Read(design/.studio/*.tmp)',
         'Read(design/.studio/lock*)',
@@ -257,6 +258,18 @@ async function stopDetached(
   // The server removes the session file on shutdown, so use the last group we saw.
   if (agentPgid !== undefined && signal(-agentPgid, 0)) signal(-agentPgid, 'SIGKILL');
   return signalled ? 'stopped' : 'missing';
+}
+
+function readLogTail(file: string, limit: number): Buffer {
+  const fd = openLog(file, constants.O_RDONLY);
+  try {
+    const size = fstatSync(fd).size;
+    const tail = Buffer.alloc(Math.min(size, limit));
+    const bytes = readSync(fd, tail, 0, tail.length, size - tail.length);
+    return tail.subarray(0, bytes);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function detachedStatus(
@@ -382,21 +395,17 @@ async function startDetached(
         removeStoppedFiles(dir, child.pid);
       }
       try {
-        const logFd = openLog(log, constants.O_RDONLY);
-        try {
-          const size = fstatSync(logFd).size;
-          const buffer = Buffer.alloc(Math.min(size, LOG_TAIL_BYTES));
-          const bytes = readSync(logFd, buffer, 0, buffer.length, size - buffer.length);
-          const tail = buffer
-            .toString('utf8', 0, bytes)
-            .trimEnd()
-            .split('\n')
-            .slice(-20)
-            .join('\n');
-          if (tail) io.stderr(`${tail}\n`);
-        } finally {
-          closeSync(logFd);
+        let bytes = readLogTail(log, LOG_TAIL_BYTES);
+        if (bytes.length < LOG_TAIL_BYTES) {
+          try {
+            // A line or UTF-8 character may be split across the two files.
+            bytes = Buffer.concat([readLogTail(`${log}.1`, LOG_TAIL_BYTES - bytes.length), bytes]);
+          } catch {
+            // The archive is optional. Still report the active log if it cannot be read.
+          }
         }
+        const tail = bytes.toString('utf8').trimEnd().split('\n').slice(-20).join('\n');
+        if (tail) io.stderr(`${tail}\n`);
       } catch (error) {
         io.stderr(`studio: cannot read agent.log: ${(error as Error).message}\n`);
       }

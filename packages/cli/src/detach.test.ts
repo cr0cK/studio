@@ -235,6 +235,74 @@ test('the detached server and Claude survive the calling shell and stop via down
   });
 }, 30_000);
 
+test('rotates raw stderr with a quiet agent and keeps the inherited child descriptor', async () => {
+  const { root, dir, env } = project();
+  const entry = join(root, 'noisy-server.mjs');
+  const worker = join(root, 'noisy-child.mjs');
+  const before = 'child stderr before rotation';
+  const after = 'child stderr after rotation';
+  const resume = join(root, 'resume-child');
+  const written = join(root, 'child-wrote');
+  writeFileSync(
+    worker,
+    `
+      import { existsSync, writeFileSync } from 'node:fs';
+      import { setTimeout as delay } from 'node:timers/promises';
+      const bulk = Buffer.alloc(6 * 1024 * 1024, 's');
+      bulk.write('\\n' + ${JSON.stringify(before)} + '\\n');
+      writeFileSync(2, bulk);
+      writeFileSync(${JSON.stringify(written)}, '');
+      const deadline = Date.now() + 45_000;
+      while (!existsSync(${JSON.stringify(resume)}) && Date.now() < deadline) await delay(50);
+      writeFileSync(2, ${JSON.stringify(after)} + '\\n');
+    `,
+  );
+  writeFileSync(
+    entry,
+    `
+      import { spawn } from 'node:child_process';
+      import { main } from ${JSON.stringify(CLI)};
+      process.once('SIGUSR2', () => {
+        spawn(process.execPath, [${JSON.stringify(worker)}], { stdio: ['ignore', 1, 2] }).unref();
+      });
+      process.exitCode = await main(process.argv.slice(2), {
+        cwd: process.cwd(), stdout: (text) => process.stdout.write(text),
+        stderr: (text) => process.stderr.write(text)
+      });
+    `,
+  );
+  const log = join(dir, 'agent.log');
+  const archive = `${log}.1`;
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(archive, 'old backup\n', { mode: 0o600 });
+  try {
+    expect(await launch(root, [entry, 'up', '--detach'], env).done).toMatchObject({
+      code: 0,
+      stderr: '',
+    });
+    const session = await current(dir);
+    await expect.poll(() => readFileSync(log).includes('fake Claude stderr\n')).toBe(true);
+    const inode = statSync(log).ino;
+    process.kill(session.pid, 'SIGUSR2');
+    await expect.poll(() => existsSync(written)).toBe(true);
+    expect(readFileSync(log).includes(before) || readFileSync(archive).includes(before)).toBe(true);
+    await expect
+      .poll(() => readFileSync(archive).includes(before), { timeout: 35_000, interval: 200 })
+      .toBe(true);
+    await expect.poll(() => statSync(log).size).toBeLessThan(5 * 1024 * 1024);
+    expect(statSync(log).ino).toBe(inode);
+    expect(readFileSync(archive).includes('old backup')).toBe(false);
+    expect((await current(dir)).agentPgid).toBe(session.agentPgid);
+
+    writeFileSync(resume, '');
+    await expect.poll(() => readFileSync(log).includes(after)).toBe(true);
+    expect(readFileSync(archive).includes(after)).toBe(false);
+  } finally {
+    writeFileSync(resume, '');
+    await local(root, ['down'], { entry });
+  }
+}, 55_000);
+
 test('down sends SIGTERM only to the server after the second agent exit', async () => {
   const { root, dir, env } = project();
   const server = launch(root, [BIN, 'up', '--detached-server'], env, true);
@@ -353,6 +421,29 @@ test.each([false, true])(
     expect(existsSync(log)).toBe(false);
     expect(readSession(dir)).toBeUndefined();
     expect(existsSync(join(dir, 'lock'))).toBe(false);
+  },
+);
+
+test.each([false, true])(
+  'detach reports a raw startup error from the log tail (archive exists: %s)',
+  async (archived) => {
+    const { root, dir } = project();
+    const entry = join(root, 'crashing-server.mjs');
+    const log = join(dir, 'agent.log');
+    if (archived) {
+      mkdirSync(dir);
+      writeFileSync(`${log}.1`, 'archived diagnostic\n', { mode: 0o600 });
+    }
+    writeFileSync(entry, 'throw new Error("server startup crashed");\n');
+    const result = await local(root, ['up', '--detach'], {
+      entry,
+      pluginList: async () => '[{"id":"studio@studio"}]',
+    });
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain('Error: server startup crashed');
+    expect(result.stderr).toContain('crashing-server.mjs:1');
+    expect(result.stderr).toContain('the detached studio exited before the art director connected');
+    if (archived) expect(result.stderr).toMatch(/^archived diagnostic\n/);
   },
 );
 
