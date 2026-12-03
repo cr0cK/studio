@@ -1,8 +1,8 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Finding, Model, PageEntry } from '@studio/core';
 import { describeThrown, sizeClassOf } from '@studio/renderer-web';
-import { openBrowser } from './browser.js';
+import { type BrowserSession, openBrowser } from './browser.js';
 import { criticHeight } from './checks.js';
 import { KitWorker } from './worker-client.js';
 
@@ -148,22 +148,57 @@ export interface PictureResult {
   findings: Finding[];
 }
 
+async function repairActionLinks(
+  session: BrowserSession,
+  path: string,
+  previous: Record<string, string>,
+  hrefs: Record<string, string>,
+): Promise<void> {
+  const broken = Object.entries(previous).filter(([id, href]) => hrefs[id] !== href);
+  if (broken.length === 0) return;
+
+  const html = readFileSync(path, 'utf8');
+  if (!broken.some(([, href]) => html.includes(`href="${escapeHtml(href)}"`))) return;
+
+  const repaired = await session.withPage((page) =>
+    page.evaluate(
+      ({ html, broken, hrefs }) => {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        let changed = false;
+        for (const [id, href] of broken) {
+          const selector = `a[data-studio-to="${CSS.escape(id)}"][href="${CSS.escape(href)}"]`;
+          const fallback = hrefs[id];
+          for (const link of doc.querySelectorAll(selector)) {
+            if (fallback) link.setAttribute('href', fallback);
+            else {
+              link.removeAttribute('href');
+              link.setAttribute('aria-disabled', 'true');
+            }
+            changed = true;
+          }
+        }
+        return changed ? `<!doctype html>\n${doc.documentElement.outerHTML}\n` : undefined;
+      },
+      { html, broken, hrefs },
+    ),
+  );
+  if (repaired !== undefined) writeFileSync(path, repaired);
+}
+
 /** Draws the pictures into `outDir`: each as `<name>.html` and a full-height `<name>.png`. */
 export async function renderPictures(options: PictureOptions): Promise<PictureResult> {
   const { model, outDir } = options;
   const pictures = planPictures(options);
   mkdirSync(outDir, { recursive: true });
-  const names = new Set(
-    pictures.map((p) => `${p.page.page.states[p.stateIndex]?.id}.${p.theme}.${p.viewport}`),
-  );
+  const names = new Set(pictures.map((p) => p.name));
   const stateIds = [...new Set(pictures.map((p) => p.name.split('.')[0] as string))];
   /** The file an action to `stateId` leads to: the same viewport and theme, else the 375 one. */
-  const hrefsFor = (picture: Picture) =>
+  const hrefsFor = (picture: Picture, available = names): Record<string, string> =>
     Object.fromEntries(
       stateIds.flatMap((id) => {
         for (const viewport of [picture.viewport, '375']) {
           const name = `${id}.${picture.theme}.${viewport}`;
-          if (names.has(name)) return [[id, `${name}.html`]];
+          if (available.has(name)) return [[id, `${name}.html`]];
         }
         return [];
       }),
@@ -175,9 +210,26 @@ export async function renderPictures(options: PictureOptions): Promise<PictureRe
     options.renderTimeoutMs ?? 30_000,
   );
   const session = await openBrowser({ deviceScaleFactor: 2 });
-  const written: string[] = [];
-  const done: Picture[] = [];
+  let done: Picture[] = [];
   const findings = new Map<string, Finding>();
+  const failPicture = (picture: Picture, error: unknown, extensions: string[]) => {
+    // Remove any half-written pair, preserving the original failure as the finding.
+    for (const extension of extensions) {
+      try {
+        rmSync(join(outDir, `${picture.name}.${extension}`), { force: true });
+      } catch {
+        // The output may be unwritable. The pair is still excluded from this run.
+      }
+    }
+    findings.set(JSON.stringify([picture.name, 'draw']), {
+      check: 'render',
+      severity: 'error',
+      file: picture.page.file,
+      page: picture.page.id,
+      state: picture.page.page.states[picture.stateIndex]?.id ?? '',
+      message: `the state could not be drawn: ${describeThrown(error)}`,
+    });
+  };
   try {
     await worker.start();
     let next = 0;
@@ -223,23 +275,9 @@ export async function renderPictures(options: PictureOptions): Promise<PictureRe
           });
           // The pair is complete only once the picture exists: the page file goes second.
           writeFileSync(join(outDir, `${picture.name}.html`), rendered.html);
-          written.push(`${picture.name}.html`, `${picture.name}.png`);
           done.push(picture);
         } catch (error) {
-          // No half pair: the picture goes with the page file that failed to follow it.
-          try {
-            rmSync(join(outDir, `${picture.name}.png`), { force: true });
-          } catch {
-            // the original failure is the finding
-          }
-          findings.set(JSON.stringify([picture.name, 'draw']), {
-            check: 'render',
-            severity: 'error',
-            file: picture.page.file,
-            page: picture.page.id,
-            state: state?.id ?? '',
-            message: `the state could not be drawn: ${describeThrown(error)}`,
-          });
+          failPicture(picture, error, ['png']);
         }
       }
     };
@@ -254,10 +292,35 @@ export async function renderPictures(options: PictureOptions): Promise<PictureRe
     const settled = await Promise.allSettled(Array.from({ length: 4 }, guarded));
     const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
     if (failed) throw failed.reason;
+
+    // Correct planned links against completed pairs. A failed rewrite discards its pair,
+    // so another pass repairs links to pictures lost during the preceding pass.
+    let linked = names;
+    for (;;) {
+      const completed = new Set(done.map((picture) => picture.name));
+      if (completed.size === linked.size) break;
+      const survivors: Picture[] = [];
+      for (const picture of done) {
+        try {
+          await repairActionLinks(
+            session,
+            join(outDir, `${picture.name}.html`),
+            hrefsFor(picture, linked),
+            hrefsFor(picture, completed),
+          );
+          survivors.push(picture);
+        } catch (error) {
+          failPicture(picture, error, ['html', 'png']);
+        }
+      }
+      done = survivors;
+      linked = completed;
+    }
   } finally {
     worker.close();
     await session.close();
   }
+  const written = done.flatMap(({ name }) => [`${name}.html`, `${name}.png`]);
   if (options.contactSheet) {
     writeFileSync(join(outDir, 'index.html'), contactSheet(model, done));
     written.push('index.html');

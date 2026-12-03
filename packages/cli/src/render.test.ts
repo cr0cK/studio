@@ -1,19 +1,21 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import {
+import fs, {
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BrowserUnavailable, type RenderChecksOptions } from '@studio/critic';
 import { readDesignFiles } from '@studio/server';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { type Critic, main } from './index.js';
 import { noBrowserReferences } from './test-support.js';
 
@@ -389,6 +391,92 @@ describe('studio render (Chromium)', () => {
     expect((await real(dir, 'render', '--all', 'sign-in')).code).toBe(2);
     expect((await real(dir, 'render', 'sign-in', '--theme', 'blue')).code).toBe(2);
   });
+
+  test(
+    'render --all falls back or disables actions when a target picture fails to write',
+    async () => {
+      const dir = project();
+      const out = join(dir, 'design/.render');
+      const blocked = ['SIGN-IN.light.375', 'SIGN-IN.light.1280', 'SIGN-IN.dark.768'];
+      for (const name of blocked) mkdirSync(join(out, `${name}.png`), { recursive: true });
+
+      const result = await real(dir, 'render', '--all');
+      expect(result.code).toBe(1);
+      for (const name of blocked) {
+        expect(result.out).toContain(`open '${join(out, `${name}.png`)}'`);
+        expect(existsSync(join(out, `${name}.html`))).toBe(false);
+      }
+
+      const settings = (theme: string, viewport: string) =>
+        readFileSync(join(out, `SETTINGS.${theme}.${viewport}.html`), 'utf8');
+      const signOut = (theme: string, viewport: string) =>
+        settings(theme, viewport).match(/<a\b[^>]*data-studio-to="SIGN-IN"[^>]*>/)?.[0];
+      expect.soft(signOut('light', '375')).toContain('aria-disabled="true"');
+      expect.soft(signOut('light', '375')).not.toContain('href=');
+      expect.soft(signOut('light', '1280')).toContain('aria-disabled="true"');
+      expect.soft(signOut('light', '1280')).not.toContain('href=');
+      expect.soft(signOut('dark', '768')).toContain('href="SIGN-IN.dark.375.html"');
+      expect(signOut('light', '768')).toContain('href="SIGN-IN.light.768.html"');
+      const repaired = settings('dark', '768');
+      expect(repaired).toContain('<html lang="en"');
+      expect(repaired).toContain('<title>SETTINGS</title>');
+      expect(repaired).toContain('--color-primary:');
+
+      const missing: string[] = [];
+      for (const name of readdirSync(out)) {
+        if (!name.endsWith('.html') || name === 'index.html') continue;
+        const html = readFileSync(join(out, name), 'utf8');
+        for (const [, href] of html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)) {
+          if (href && !existsSync(join(out, href))) missing.push(`${name} -> ${href}`);
+        }
+      }
+      expect(missing).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    'render --all reports a failed action link rewrite and disables links to that picture',
+    async () => {
+      const dir = project();
+      const note = join(dir, 'design/pages/notes/note-edit.json');
+      writeFileSync(
+        note,
+        readFileSync(note, 'utf8').replace('"to": "NOTES-LIST"', '"to": "SETTINGS"'),
+      );
+      const out = join(dir, 'design/.render');
+      mkdirSync(join(out, 'SIGN-IN.light.375.png'), { recursive: true });
+
+      const settings = join(out, 'SETTINGS.light.375.html');
+      const realWrite = fs.writeFileSync;
+      let writes = 0;
+      const write = vi.spyOn(fs, 'writeFileSync').mockImplementation((path, data, options) => {
+        if (path === settings && ++writes === 2) throw new Error('test link rewrite failed');
+        realWrite(path, data, options);
+      });
+      syncBuiltinESMExports();
+      try {
+        const result = await real(dir, 'render', '--all');
+        expect(result.code).toBe(1);
+        expect(result.out).toContain('test link rewrite failed');
+        expect(result.out).toContain('SIGN-IN.light.375.png');
+      } finally {
+        write.mockRestore();
+        syncBuiltinESMExports();
+      }
+
+      expect(existsSync(settings)).toBe(false);
+      expect(existsSync(join(out, 'SETTINGS.light.375.png'))).toBe(false);
+      const html = readFileSync(join(out, 'NOTE-EDIT.light.375.html'), 'utf8');
+      const action = html.match(/<a\b[^>]*data-studio-to="SETTINGS"[^>]*>/)?.[0];
+      expect(action).toContain('aria-disabled="true"');
+      expect(action).not.toContain('href=');
+      expect(readFileSync(join(out, 'index.html'), 'utf8')).not.toContain(
+        'SETTINGS.light.375.html',
+      );
+    },
+    TIMEOUT,
+  );
 });
 
 /** The Chromium processes started with this temporary directory as their profile root. */
