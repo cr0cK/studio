@@ -652,18 +652,36 @@ describe('the bridge (LIV §4)', () => {
   });
 
   test('an acknowledgement of a late ping removes the banner, whichever ping it was', async () => {
-    const studio = await start(repo(), { pingTimeoutMs: 60 });
-    const stream = await sse(studio.port, '/agent/stream', agent(studio));
-    await postJson(studio.port, '/agent/hello', agent(studio), {});
-    const first = await stream.wait((m) => m.event === 'event');
-    const firstId = (first.data as { id: number }).id;
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect((await state(studio.port, owner(studio))).delivery).toBe('failing');
-    await postJson(studio.port, '/agent/hello', agent(studio), {});
-    await stream.wait((m) => m.event === 'event' && (m.data as { id: number }).id !== firstId);
-    await postJson(studio.port, '/agent/ack', agent(studio), { id: firstId });
-    expect((await state(studio.port, owner(studio))).delivery).toBe('ok');
-    stream.close();
+    const pingDelayMs = 20;
+    const pingTimeoutMs = 60;
+    const studio = await start(repo(), { pingDelayMs, pingTimeoutMs });
+    const pendingPingId = () =>
+      studio.bridge.store.pending().findLast((event) => event.kind === 'ping')?.id;
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await postJson(studio.port, '/agent/hello', agent(studio), {});
+      vi.advanceTimersByTime(pingDelayMs + pingTimeoutMs);
+      const firstId = pendingPingId();
+      expect(firstId).toBeDefined();
+
+      await postJson(studio.port, '/agent/hello', agent(studio), {});
+      vi.advanceTimersByTime(pingDelayMs);
+      const secondId = pendingPingId();
+      expect(secondId).toBeDefined();
+      expect(secondId).not.toBe(firstId);
+      expect((await state(studio.port, owner(studio))).delivery).toBe('failing');
+
+      const ack = await postJson(studio.port, '/agent/ack', agent(studio), { id: firstId });
+      expect(ack.status).toBe(200);
+      expect((await state(studio.port, owner(studio))).delivery).toBe('ok');
+
+      // The second ping can still raise the banner when its own deadline passes.
+      vi.advanceTimersByTime(pingTimeoutMs);
+      expect((await state(studio.port, owner(studio))).delivery).toBe('failing');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('a record cut short by a crash does not swallow the next event nor reuse an id', async () => {
