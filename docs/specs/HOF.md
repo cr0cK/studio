@@ -11,9 +11,9 @@ builds-on: FND
 
 HOF is the handoff of [`docs/architecture.md`](../architecture.md): `studio export`, which writes
 a bundle from which an agent with no other context implements a feature in any stack, and
-`studio compare`, which proves the result matches the reference screenshots. It keeps every rule
-of `FND`; it reads the design model and never changes it, except `design/.gitignore` (§1). §9
-lists what it changes from the architecture.
+`studio compare`, which proves the result matches the reference screenshots. It follows `FND` with
+the changes listed in §9. It reads the design model and never changes it, except
+`design/.gitignore` (§1).
 
 ## 1. `studio export`
 
@@ -22,42 +22,50 @@ lists what it changes from the architecture.
 - It needs `stage: pages` (FND §2.8); at an earlier stage it exits 2 with the stage.
 - Without `--commit` it reads the working tree, and adds `/.export/` to `design/.gitignore`
   when missing. With `--commit` it extracts `design/` at that commit into a temporary directory
-  and checks, renders and exports from it alone, writing nothing into `design/` but the
-  destination; an unknown commit exits 2. There, the check runs on the extracted directory
-  through studio's own modules, without git. The temporary directory is removed on exit, on error
-  and on SIGINT.
+  and checks, renders and exports from it alone. An unknown commit exits 2. There, the check runs
+  on the extracted directory through studio's own modules, without git. The temporary directory
+  is removed on exit, on error and on SIGINT.
 - **Destination**: `<dir>`, resolved with `realpath` on its nearest existing ancestor, must not
   contain, nor be inside, `design/` (other than a directory under `design/.export/`), and must be
   missing, empty, or a previous bundle of the same feature, recognized by its `bundle.json`, that
-  holds no file the export would not write. Otherwise export exits 2 and writes nothing.
+  holds no file the export would not write. A destination refusal exits 2 without publishing a
+  new bundle.
 - Export resolves the destination again and checks containment after the gate and reference renders,
-  after creating the destination's parent directory, and after taking the lock. A changed path
-  exits 2.
+  after creating any missing parent directories, and after taking the lock. A changed path exits
+  2. Parent directories already created are left in place.
 - Export checks the destination's contents before taking the lock and again under the lock after
-  restoring any interrupted bundle.
+  restoring any interrupted bundle. A refusal at the second check leaves the restored bundle in
+  place.
 - **Lock**: export creates `<dir>.lock` exclusively, holding its pid, and removes it at the end if
-  it still names that pid. A lock with a dead pid is stale immediately. An empty lock is stale
-  when it is older than 10 s. A lock that is held and is not stale causes export to exit 2.
+  it still names that pid. A lock with a dead pid is stale immediately. A lock that is empty
+  after trimming whitespace is stale when it is older than 10 s. Any other content that cannot
+  be read as a pid counts as a held lock and never becomes stale.
 - To take over a stale lock, export creates `<dir>.lock.takeover` exclusively. It rereads the lock
   and removes it only if it is still stale and either has the same pid or is still empty. It then
-  tries to create the lock exclusively and removes the takeover file it created. If the takeover
-  file already exists or another export takes the lock first, export exits 2 and leaves the other
-  file alone.
+  tries to create the lock exclusively and removes the takeover file it created. If another export
+  took the lock first, that export's lock stays in place.
+- An existing `<dir>.lock.takeover` blocks stale lock takeover. The file never expires. If the
+  export that created it leaves it behind, it must be removed by hand.
+- A lock refusal exits 2, names `<dir>.lock` and says whether the lock is held, is being taken
+  over, or changed hands. A refusal due to an existing takeover file also names that file.
 - **Gate**: it runs the full `studio check` on the feature's pages and the shared files. With
-  any error it exits 1 and prints the findings; when the check cannot run it exits 2; an unknown
-  feature exits 2. In each case nothing is written. An extra viewport whose name does not match
-  `[a-z0-9-]+`, or is `375`, `768` or `1280`, exits 2, since it names files.
+  any error it exits 1 and prints the findings. It exits 2 when the check cannot run or the
+  feature is unknown. In each case export stops before preparing the destination. An extra
+  viewport whose name does not match `[a-z0-9-]+`, or is `375`, `768` or `1280`, exits 2, since
+  it names files.
 - **Atomic**: the bundle is built in a sibling directory `<dir>.tmp-<pid>`. To publish it, the
   previous bundle is renamed to `<dir>.old-<pid>`, the new one renamed to `<dir>`, then the old
   one removed. A failure before the second rename renames the old bundle back. An export that
   finds `<dir>` missing renames back a `<dir>.old-<pid>` left by an interrupted run first. Only a
   `<dir>.tmp-<pid>` or `<dir>.old-<pid>` whose pid is not alive and which holds a `bundle.json`
   of the same feature is a leftover; among several `.old` leftovers the newest by modification
-  time is renamed back; once `<dir>` exists, the leftovers are removed. Leftovers are touched only while holding the lock. A
-  kill between the two renames leaves `<dir>` missing until the next export repairs it.
-- **Writes**: export writes only `<dir>`, its temporary and backup siblings, its lock and takeover
-  file, the `/.export/` line of `design/.gitignore`, and, with `--commit`, a temporary directory
-  under the system's temporary directory.
+  time is renamed back; once `<dir>` exists, the leftovers are removed. Leftovers are touched only
+  while holding the lock. A kill between the two renames leaves `<dir>` missing until the next
+  export repairs it.
+- **Writes**: outside temporary files for checks and rendering, export writes only `<dir>`, its
+  missing parent directories, its temporary and backup siblings, its lock and takeover file, the
+  `/.export/` line of `design/.gitignore` (without `--commit`), and, with `--commit`, a temporary
+  directory under the system's temporary directory.
 - **Inputs**: `bundle.json` is `{ format: 1, feature, studioVersion, head, dirty }`: `head` is
   `HEAD`, or `--commit` when given, or `null` in a repository with no commit; `dirty` is whether
   `design/` differed from `head` before export wrote anything, `false` with `--commit`.
@@ -80,14 +88,16 @@ lists what it changes from the architecture.
 | `HANDOFF.md` | The entry point (§3) |
 | `bundle.json` | §1 |
 | `model.json` | `studio.json`'s `model`, `product`, `locale`, `minTarget`, `viewports`, `copy` |
-| `tokens/source/` | The DTCG files, as in `design/tokens/`, their `fontFiles` paths rewritten to `tokens/fonts/` |
+| `tokens/source/` | The DTCG files from `design/tokens/`, with `fontFiles` adjusted (below) |
 | `tokens/tokens.css`, `tokens/tokens.dart`, `tokens/Tokens.swift` | Generated (§4) |
-| `tokens/fonts/` | The font files of the weights the type roles use, TrueType or OpenType (`.ttf`, `.otf`), with the files next to them whose name starts with `LICENSE` or `OFL` |
+| `tokens/fonts/` | The selected font files and their licenses (below) |
 | `icons/` | The icons the bundle's nodes and navigation use |
-| `kit/<Name>.json`, `kit/web/` | The contracts of the components in the closure (below), and their web implementations, as a reference |
+| `kit/<Name>.json` | The contracts of the components in the closure (below) |
+| `kit/web/` | Their web implementations, as a reference |
 | `patterns/` | Patterns with a `component` in the closure, plus FND §2.6's six family files |
-| `archetypes/`, `layers.json`, `entities.json`, `layout/` | The feature's archetypes, all layers, its entities, the layout whole |
-| `data/` | The fixture sets in the closure, as `studio fixtures` wrote them |
+| `archetypes/`, `entities.json` | The feature's archetypes and entities |
+| `layers.json`, `layout/` | All layers and the whole layout |
+| `data/` | The feature's fixture sets (below), as `studio fixtures` wrote them |
 | `pages/<page>.json`, `pages/<page>.md` | Each page tree, and its intent (§3) |
 | `flows.json` | The navigation graph (§5) |
 | `reference/` | Every state drawn (§6) |
@@ -100,14 +110,25 @@ lists what it changes from the architecture.
   `Entity`, `Collection`, `groupBy`, `ref` target or page data binding, the entity, its icon, its
   four views and their nodes, recursively. For each kit implementation, the closure includes the
   files under `kit/web/` it imports.
-- The bundle keeps `typical` for each entity and every set the feature's states name for a binding
-  of that entity. A missing `typical` or explicitly named set is a `fixture` error.
+- The feature's fixture sets include `typical` for each bundled entity and every set the feature's
+  states name for a binding of that entity. A missing `typical` or explicitly named set is a
+  `fixture` error.
+- A custom set is any set other than `typical` or one of FND §2.4's five derived sets.
 - A custom set also brings in a set of the same name on each entity reached through a `ref` field,
   wherever that set exists. This follows `ref` fields transitively through the included sets.
 - Slot `accepts` lists are not followed: in the bundle's copies of the contracts they are
   narrowed to the names the bundle holds, and `HANDOFF.md` says so. The bundle holds no
   reference to a component, entity, icon or fixture outside it, except action targets outside
   the feature, which `flows.json` lists.
+- Export uses the first family and the weight of each type role resolved in the light theme. For
+  each family and weight, it chooses the first matching `fontFiles` entry whose file exists in
+  `design/fonts/`, has a `.ttf` or `.otf` extension and starts with a TrueType, OpenType or font
+  collection signature. A used family with no `fontFiles` or a used weight without a file meeting
+  those conditions fails export with an `asset` error.
+- `tokens/fonts/` includes the files next to the selected fonts whose names start with `LICENSE`
+  or `OFL`.
+- `tokens/source/` keeps only `fontFiles` entries for selected files and rewrites their paths to
+  `tokens/fonts/`.
 
 ## 3. `HANDOFF.md` and the page intents
 
@@ -139,9 +160,10 @@ lists what it changes from the architecture.
 - `pages/<page>.md` holds the page's title, route and archetype, its `intent` (summary, and each
   pattern with why it was chosen), its data bindings, a table of its states (id, label, data,
   flags, overlays), and the components it uses.
-- Each page's Markdown includes only unstruck bullets from `DESIGN.md`'s `Decisions` section with
-  a `[page:<page>]`, `[state:<STATE>]` or `[component:<Name>]` tag matching the page, one of its
-  states or a component in its closure, which excludes the shared layout.
+- Each page's Markdown copies unstruck bullets from `DESIGN.md`'s `Decisions` section if a
+  `[page:<page>]`, `[state:<STATE>]` or `[component:<Name>]` tag matches the page, one of its
+  states or a component in the page's closure. That closure follows the dependencies of the
+  page's tree, states and overlays (§2) and excludes the shared layout.
 
 ## 4. Tokens for each platform
 
@@ -161,8 +183,9 @@ lists what it changes from the architecture.
   takes that role in each theme. A `fontWeight` is a multiple of 100 from 100 to 900, otherwise
   `token-unsupported`.
 - `tokens.css` keeps the full `fontFamily` list in order. Dart and Swift use its first family.
-- Size-class tokens appear only in `tokens.css` and `tokens/source/size-class.json`. Dart and Swift
-  generate six token groups: colors, space, size, radius, elevation and type.
+- Dart and Swift emit only six token groups: colors, space, size, radius, elevation and type
+  roles. They omit `type.family.*`, `type.weight.*` and size-class tokens. Size-class tokens
+  appear in `tokens.css` and `tokens/source/size-class.json`.
 - `tokens.css`: the custom properties of FND §2.3, the light theme on `:root`, the dark one on
   `[data-theme="dark"]`; colors as `rgb(R G B / A)`, `R G B` from 0 to 255 and `A` from 0 to 1.
 - `tokens.dart`: a `StudioColors` class with one `Color` field per role (`Color.fromARGB`) and two
@@ -190,6 +213,7 @@ lists what it changes from the architecture.
   removed: one edge per action drawn (page, overlay or layout), with `from` the state, `to` its
   target state or `null` and `kind` the action's kind. A `confirm` adds an edge of kind `confirm`
   to the confirm state.
+- An extra viewport composes as its size class and adds no edge of its own.
 - `via` uses the node path even when the node has an id. In an entity view drawn per record it is
   `<Entity or Collection path>#<record id>.<path in view>`.
 - Each entry of the layout's navigation gives an edge of kind `navigate` with `via`
@@ -209,19 +233,17 @@ lists what it changes from the architecture.
 - Reference HTML sets `.studio-screen` to the viewport height and clips its overflow.
 - **Self-contained**: each HTML file embeds its CSS, its icons and the font files of the weights
   it uses (as data URLs), and loads nothing from the network.
-- Export uses the first family and the weight of each type role resolved in the light theme. For
-  each family and weight, it chooses the first declared file that exists in `design/fonts/`, has
-  a `.ttf` or `.otf` extension and starts with a TrueType, OpenType or font collection signature.
-  A used family with no `fontFiles` or a used weight without a file meeting those conditions fails
-  export with an `asset` error.
 - Chromium tries to load every embedded font face, even when it is unused in the reference.
   A face that fails to load is a `render` error.
 - An `http://` or `https://` address in an embedded style block is a `render` error, except for
   `www.w3.org` addresses such as the SVG namespace. Scheme-relative addresses in `url()` or
   `@import` are also errors, even when capture does not request them.
 - HTTP and HTTPS requests made during capture are blocked and reported as `render` errors.
-- Links to states outside the feature keep an `href` to the target reference file even though the
-  bundle lacks that file. `flows.json` lists the target (§5).
+- In references, links to states outside the feature override FND §3's inert
+  `aria-disabled="true"` anchor. Their `href` is `<STATE>.<theme>.<viewport id>.html` beside the
+  current reference, for the target state in the same theme. The filename keeps the current
+  viewport for `375`, `768` and `1280`, and uses `375` for an extra viewport. The bundle lacks it.
+  `flows.json` lists the target (§5).
 - **Checks**: the render checks of FND §4.2 also run on each reference, at its size and scale
   factor 1: geometry on the light references, `axe` on the light ones and the dark `1280`. An
   error fails the export, with the findings in FND's format.
@@ -232,9 +254,9 @@ lists what it changes from the architecture.
 - **Flutter capture**, which `HANDOFF.md` gives: a widget test wraps the page in a
   `RepaintBoundary`, sets `tester.view.physicalSize` to the logical size × 2 and
   `tester.view.devicePixelRatio` to 2 (reset with `addTearDown`), loads the bundled fonts before
-  pumping (§3), then, inside `tester.runAsync`, calls
-  `toImage(pixelRatio: 2)` and `toByteData(format: ImageByteFormat.png)` and writes the shot; it
-  asserts the image's physical size.
+  pumping (§3), or the test font is drawn. Inside `tester.runAsync` the test then calls
+  `toImage(pixelRatio: 2)` and `toByteData(format: ImageByteFormat.png)` and writes the shot.
+  It asserts the image's physical size.
 
 ## 7. `studio compare`
 
@@ -243,14 +265,17 @@ lists what it changes from the architecture.
   §5's search for one.
 - Before building image paths, compare validates the manifest's state ids against
   `[A-Z][A-Z0-9]*(-[A-Z0-9]+)*`, viewport ids against `[a-z0-9-]+`, and themes against `light`
-  and `dark`. An invalid entry exits 2.
+  and `dark`. The manifest's `width` and `height` must be integers. An invalid entry exits 2.
 - The selection is the references of `manifest.json` that match the filters. An empty selection or
   an unknown state, theme or viewport exits 2.
-- A selected reference must be a readable regular file with a PNG header. A missing, unreadable
-  or linked reference, or one whose header declares more than 100 million pixels, exits 2.
-- Each selected reference is compared with `<shots>/<STATE>.<theme>.<viewport id>.png`. A missing
-  shot has the outcome `missing`. A shot whose PNG header gives a different size has the outcome
-  `size` without decoding, including a shot whose header declares more than 100 million pixels.
+- A selected reference must be a readable regular file with a PNG header. A missing or unreadable
+  reference, a symbolic link, or a header that declares more than 100 million pixels causes
+  exit 2.
+- Each selected reference is compared with `<shots>/<STATE>.<theme>.<viewport id>.png`. Compare
+  follows symbolic links for shots. A missing or unreadable shot, a directory, or a dangling
+  symbolic link has outcome `missing`.
+- A shot whose PNG header gives a different size has outcome `size` without decoding, including
+  a shot whose header declares more than 100 million pixels.
 - A readable shot without a PNG header or an image that fails to decode during comparison causes
   exit 2.
 - Both images are flattened over opaque white first. The comparison is pixelmatch with
@@ -258,6 +283,8 @@ lists what it changes from the architecture.
   of the whole image's pixels differ. The default is 5.1 percent.
 - An outcome of `fail` writes `<shots>/compare/<STATE>.<theme>.<viewport id>.diff.png`. A symbolic
   link at `<shots>/compare` causes exit 2 when there is a diff to write and is left alone otherwise.
+- For a passing shot, compare deletes its stale diff if present, unless `<shots>/compare` is a
+  symbolic link. A deletion error leaves the passing outcome in place.
 - A shot outside the selection is ignored.
 - It prints one line per selected reference (name, percent differing, outcome) and a total, or
   with `--json` `{ results: [{ state, theme, viewport, ratio, outcome }], passed, failed }`,
@@ -272,10 +299,13 @@ lists what it changes from the architecture.
 - Checking the generated Swift with a compiler (no Swift toolchain here): golden files only.
 - How sdp uses the bundle (`MCP`).
 
-## 9. Changes from the architecture
+## 9. Changes from FND and the architecture
 
 - Tokens are generated by studio's own code, not Style Dictionary; GTK CSS is deferred.
 - References capture the viewport, not the full page.
+- Export references link to states outside the feature, overriding FND §3's inert anchor (§6).
+- FND §4.2's shared truncation check exempts viewport-height `.studio-screen` clipping (§6)
+  in `studio check` as well as export references.
 
 ## 10. Plans' order and prerequisites
 
