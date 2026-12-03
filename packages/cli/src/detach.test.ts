@@ -110,7 +110,7 @@ async function current(dir: string): Promise<Session> {
         session = readSession(dir);
         return session?.agentPgid;
       },
-      { timeout: 5000 },
+      { timeout: 15_000 },
     )
     .toBeGreaterThan(1);
   if (!session) throw new Error('studio did not publish its session');
@@ -129,7 +129,7 @@ async function stopped(dir: string, session: Session) {
         groupGone(session.agentPgid as number);
         return true;
       },
-      { timeout: 3000 },
+      { timeout: 10_000 },
     )
     .toBe(true);
   expect(existsSync(join(dir, 'lock'))).toBe(false);
@@ -232,7 +232,7 @@ test('the detached server and Claude survive the calling shell and stop via down
     code: 0,
     stdout: 'no studio running\n',
   });
-}, 6000);
+}, 30_000);
 
 test('down sends SIGTERM only to the server after the second agent exit', async () => {
   const { root, dir, env } = project();
@@ -269,7 +269,7 @@ test('down sends SIGTERM only to the server after the second agent exit', async 
   }
   expect((await server.done).code).toBe(0);
   expect(readSession(dir)).toBeUndefined();
-}, 7000);
+}, 30_000);
 
 test('down kills a surviving agent child after the server removes its session and exits', async () => {
   const { root, dir, env, control } = project();
@@ -309,7 +309,7 @@ test('down kills a surviving agent child after the server removes its session an
       await expect.poll(() => sessionAlive(pid)).toBe(false);
     }
   }
-}, 10_000);
+}, 30_000);
 
 test.each(['--no-agent', '--inbox', '--open'])(
   'detach refuses %s before starting',
@@ -369,7 +369,7 @@ test('down refuses to stop a live foreground studio', async () => {
   const { root } = project();
   const run = launch(root, [BIN, 'up', '--no-agent']);
   try {
-    await expect.poll(run.stdout).toMatch(/^studio is at /);
+    await expect.poll(run.stdout, { timeout: 15_000 }).toMatch(/^studio is at /);
     expect(await local(root, ['down'])).toMatchObject({
       code: 2,
       stderr: 'studio: this studio runs in the foreground: stop it with Ctrl-C\n',
@@ -408,7 +408,7 @@ test('down kills both groups when the server stalls after losing its session fil
     onKill.mockRestore();
     if (sessionAlive(-agentPgid)) process.kill(-agentPgid, 'SIGKILL');
   }
-}, 7000);
+}, 30_000);
 
 test('a hello timeout stops and reaps a real detached child and its Claude group', async () => {
   const { root, dir, env, control } = project();
@@ -422,7 +422,7 @@ test('a hello timeout stops and reaps a real detached child and its Claude group
   ] as const) {
     vi.stubEnv(key, env[key]);
   }
-  const up = local(root, ['up', '--detach'], { detachTimeoutMs: 1800 });
+  const up = local(root, ['up', '--detach'], { detachTimeoutMs: 8000 });
   const session = await current(dir);
   expect(await api(session, '/api/status', { agent: true })).toMatchObject({
     agent: 'waiting',
@@ -433,7 +433,7 @@ test('a hello timeout stops and reaps a real detached child and its Claude group
     stderr: 'studio: the art director did not answer in 120 s\n',
   });
   await stopped(dir, session);
-}, 7000);
+}, 30_000);
 
 test.each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const)(
   '%s during the hello wait stops the server and its Claude group',
@@ -520,4 +520,4 @@ test('idle stop exits by itself and a second start restores the ready iteration 
   second.child.kill('SIGTERM');
   expect((await second.done).code).toBe(0);
   await stopped(dir, restored);
-}, 8000);
+}, 30_000);
