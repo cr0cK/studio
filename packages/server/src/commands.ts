@@ -1,46 +1,134 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { type Dirent, lstatSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ApiError } from './arguments.js';
-import { type Session, studioDirOf } from './session.js';
+import { type Session, sessionAlive, studioDirOf } from './session.js';
 
 const MAX_OUTPUT = 8 * 1024 * 1024;
 const START_GATE = new URL('./command-start.js', import.meta.url).href;
 type CommandOwner = Pick<Session, 'pid' | 'token'>;
+type GroupAction = 'stop' | 'remove' | 'keep';
 
 function groupPrefix({ pid, token }: CommandOwner): string {
   return `command-group-${pid}-${createHash('sha256').update(token).digest('hex')}-`;
 }
 
-/** Sweep only groups from this session, even if its session.json was removed during shutdown. */
-export function stopCommandGroups(dir: string, owner: CommandOwner): void {
-  const prefix = groupPrefix(owner);
-  let entries: string[];
+function sweepCommandGroups(
+  dir: string,
+  shouldStop: (prefix: string, pid: number) => boolean,
+  actionFor?: (marker: string, pgid: number) => GroupAction,
+): void {
+  let entries: Dirent[];
   try {
-    entries = readdirSync(dir);
+    entries = readdirSync(dir, { withFileTypes: true });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw error;
   }
   let failure: unknown;
-  for (const file of entries) {
-    if (!file.startsWith(prefix)) continue;
-    const match = /^(\d+)\.tmp$/.exec(file.slice(prefix.length));
-    const pgid = Number(match?.[1]);
-    if (!match || pgid <= 1 || pgid > 0x7fffffff) continue;
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const file = entry.name;
+    const match = /^(command-group-(\d+)-[a-f0-9]{64}-)(\d+)\.tmp$/.exec(file);
+    if (!match) continue;
+    const [, prefix = '', ownerPid, groupPid] = match;
+    const pid = Number(ownerPid);
+    const pgid = Number(groupPid);
+    if (pid < 1 || pid > 0x7fffffff || pgid <= 1 || pgid > 0x7fffffff) continue;
+    if (!shouldStop(prefix, pid)) continue;
+    const marker = join(dir, file);
     try {
-      try {
-        process.kill(-pgid, 'SIGKILL');
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+      const action = actionFor?.(marker, pgid) ?? 'stop';
+      if (action === 'keep') continue;
+      if (action === 'stop') {
+        try {
+          process.kill(-pgid, 'SIGKILL');
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+        }
       }
-      rmSync(join(dir, file), { force: true });
+      rmSync(marker, { force: true });
     } catch (error) {
-      failure ??= error;
+      failure ??= new Error(`${file}: ${(error as Error).message}`, { cause: error });
     }
   }
   if (failure) throw failure;
+}
+
+/** Sweep only groups from this session, even if its session.json was removed during shutdown. */
+export function stopCommandGroups(dir: string, owner: CommandOwner): void {
+  const prefix = groupPrefix(owner);
+  sweepCommandGroups(dir, (candidate) => candidate === prefix);
+}
+
+interface GroupLeader {
+  group: number;
+  startedAt: number;
+  args: string[];
+}
+
+function linuxGroupLeader(pgid: number): GroupLeader | undefined {
+  try {
+    const stat = readFileSync(`/proc/${pgid}/stat`, 'utf8');
+    // The parenthesized process name can itself contain spaces and parentheses.
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    if (fields[0] === 'Z') return;
+    const args = readFileSync(`/proc/${pgid}/cmdline`, 'utf8').split('\0');
+    const boot = /^btime (\d+)$/m.exec(readFileSync('/proc/stat', 'utf8'))?.[1];
+    // Linux exposes starttime in hundredths of a second on Node's supported architectures.
+    const startedAt = Number(boot) * 1000 + Number(fields[19]) * 10;
+    if (!Number.isFinite(startedAt)) throw new Error('cannot read process start time');
+    return { group: Number(fields[2]), startedAt, args };
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== 'ENOENT' && code !== 'ESRCH' && code !== 'EACCES' && code !== 'EPERM') throw error;
+  }
+}
+
+function groupLeader(pgid: number): GroupLeader | undefined {
+  if (process.platform === 'linux') return linuxGroupLeader(pgid);
+  const leader = spawnSync(
+    'ps',
+    ['-ww', '-p', String(pgid), '-o', 'stat=', '-o', 'pgid=', '-o', 'lstart=', '-o', 'args='],
+    { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }, timeout: 1000 },
+  );
+  if (leader.error) throw leader.error;
+  if (leader.status === 1 && !leader.stdout.trim() && !leader.stderr.trim()) return;
+  if (leader.status !== 0) throw new Error('cannot inspect process group');
+  const [state, group, weekday, month, day, time, year, ...args] = leader.stdout
+    .trim()
+    .split(/\s+/);
+  if (state?.startsWith('Z')) return;
+  return {
+    group: Number(group),
+    startedAt: Date.parse(`${weekday} ${month} ${day} ${time} ${year} UTC`),
+    args,
+  };
+}
+
+function orphanAction(marker: string, pgid: number): GroupAction {
+  const stat = lstatSync(marker, { throwIfNoEntry: false });
+  if (!stat) return 'remove';
+  if (!stat.isFile()) return 'keep';
+  const leader = groupLeader(pgid);
+  // A leaderless group may be a recycled group whose leader also exited. Preserve the marker
+  // while the group's identity is unknown so a surviving process is never signalled by PID alone.
+  if (!leader) return sessionAlive(-pgid) ? 'keep' : 'remove';
+  // A verified group predates the marker and still carries Studio's startup gate. The install
+  // path may have changed since then, so match the gate's filename.
+  const matches =
+    leader.group === pgid &&
+    leader.startedAt <= stat.mtimeMs &&
+    leader.args.some((arg) => /^--import=file:\/\/\S*\/command-start\.js$/.test(arg));
+  return matches ? 'stop' : 'remove';
+}
+
+/** Recover commands from any dead session, including ones no longer in session.json. */
+export function stopOrphanedCommandGroups(dir: string): void {
+  if (process.platform !== 'win32') {
+    sweepCommandGroups(dir, (_prefix, pid) => !sessionAlive(pid), orphanAction);
+  }
 }
 
 /** The live server owns these CLI processes, including checks started by agents. */
