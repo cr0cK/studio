@@ -61,7 +61,7 @@ test('open sends increasing progress, serializes export, and captures subcommand
     try {
       // Progress starts with the call, before open reaches the preflight: wait for both, with
       // room for a slow runner.
-      const slow = { timeout: 20_000 };
+      const slow = { timeout: 10_000 }; // both polls together stay under the 30 s call timeout
       await expect.poll(() => pluginList.mock.calls.length, slow).toBe(1);
       const held = progress.length;
       await expect.poll(() => progress.length, slow).toBeGreaterThanOrEqual(held + 2);
