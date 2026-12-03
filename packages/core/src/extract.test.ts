@@ -273,6 +273,44 @@ describe('Dart reading', () => {
   const scan = (src: string): Inventory => scanSources({ 'a.dart': src });
   const values = (src: string) => scan(src).items.map((i) => [i.raw, i.value]);
 
+  test.each([
+    ['top-level final number', 'final double gap = 12;'],
+    ['top-level const number', 'const double gap = 12;'],
+    ['top-level final font string', "final String fontFamily = 'Inter';"],
+    ['top-level const font string', "const String fontFamily = 'Inter';"],
+    ['static final number', 'class Theme { static final double gap = 12; }'],
+    ['static final font string', "class Theme { static final String fontFamily = 'Inter'; }"],
+    ['instance final fields', "class Theme { final gap = 12; final fontFamily = 'Inter'; }"],
+    ['instance const fields', "class Theme { const gap = 12; const fontFamily = 'Inter'; }"],
+  ])('does not list a declaration item for %s', (_label, src) => {
+    expect(scan(src)).toEqual({ items: [], skipped: [] });
+  });
+
+  test('lists public static const length and font declarations', () => {
+    expect(
+      scan(
+        "class Theme { static const double gap = 12; static const String fontFamily = 'Inter'; }",
+      ).items,
+    ).toMatchObject([
+      { kind: 'length', name: 'Theme.gap', value: 12, unit: 'px' },
+      { kind: 'text-style', name: 'Theme.fontFamily', fontFamily: 'Inter' },
+    ]);
+  });
+
+  test('resolves top-level constants and final declarations at their uses', () => {
+    const { items } = scan(`
+      const double gap = 12;
+      final double extra = 4;
+      class Theme { static final String fontFamily = 'Inter'; }
+      final box = SizedBox(width: gap + extra);
+      final label = TextStyle(fontFamily: Theme.fontFamily);
+    `);
+    expect(items.filter((i) => i.name === undefined)).toMatchObject([
+      { kind: 'length', raw: 'gap + extra', value: 16, unit: 'px' },
+      { kind: 'text-style', raw: 'TextStyle(fontFamily: Theme.fontFamily)', fontFamily: 'Inter' },
+    ]);
+  });
+
   test('does not read inside comments or strings', () => {
     const items = scan(
       // biome-ignore lint/suspicious/noTemplateCurlyInString: Dart source
