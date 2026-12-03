@@ -1,6 +1,6 @@
 import { type CNode, composeState } from '../compose.js';
 import { type Model, stageAtLeast } from '../model.js';
-import { nodeName } from '../names.js';
+import { nodeName, nodePathInView } from '../names.js';
 import { SIZE_CLASSES } from '../schema/common.js';
 import { isAction } from '../schema/node.js';
 
@@ -17,15 +17,6 @@ export interface Flows {
 }
 
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-
-/** The path of a node inside an entity view, below the view's own name (HOF §5). */
-function insideView(origin: { pointer: string }): string {
-  const [, , , ...rest] = origin.pointer
-    .split('/')
-    .slice(1)
-    .map((s) => s.replaceAll('~1', '/').replaceAll('~0', '~'));
-  return rest.filter((s) => s !== 'children' && s !== 'slots').join('.');
-}
 
 /** The navigation graph of a feature (HOF §5), built per state over the three size classes. */
 export function buildFlows(model: Model, feature: string): Flows {
@@ -52,17 +43,24 @@ export function buildFlows(model: Model, feature: string): Flows {
         const composed = composeState(model, entry, index, sizeClass, withLayout, {
           perRecord: true,
         });
-        const visit = (node: CNode, owner: CNode | undefined, record: string | undefined) => {
+        const visit = (
+          node: CNode,
+          owner: CNode | undefined,
+          record: { id: string; groupHeader: boolean } | undefined,
+          groupHeader = false,
+        ) => {
           let name: string;
           let nextOwner = owner;
           let nextRecord = record;
           if (node.type === '@record') {
-            nextRecord = node.record ? String(node.record.data.id) : undefined;
+            nextRecord = node.record ? { id: String(node.record.data.id), groupHeader } : undefined;
             name = '';
           } else if (node.type === '@group' || node.type === '@disclosure') {
             name = '';
           } else if (owner !== undefined && record !== undefined) {
-            name = `${nodeName(owner.origin)}#${record}.${insideView(node.origin)}`;
+            // Written control paths end in an index, so this suffix identifies the group header.
+            const suffix = record.groupHeader ? '.@header' : '';
+            name = `${nodeName(owner.origin)}#${record.id}.${nodePathInView(node.origin.pointer)}${suffix}`;
           } else name = nodeName(node.origin);
           if (node.type === 'Entity' || node.type === 'Collection') nextOwner = node;
           for (const value of Object.values(node.props)) {
@@ -70,8 +68,10 @@ export function buildFlows(model: Model, feature: string): Flows {
             add(value.to === undefined ? null : target(value.to), name, value.kind);
             if (value.confirm !== undefined) add(target(value.confirm), name, 'confirm');
           }
-          for (const list of Object.values(node.slots)) {
-            for (const child of list) visit(child, nextOwner, nextRecord);
+          for (const [slot, list] of Object.entries(node.slots)) {
+            for (const child of list) {
+              visit(child, nextOwner, nextRecord, node.type === '@group' && slot === 'header');
+            }
           }
           for (const child of node.children) visit(child, nextOwner, nextRecord);
         };
