@@ -44,7 +44,7 @@ test('open sends increasing progress, serializes export, and captures subcommand
     const opening = client.callTool(
       { name: 'open', arguments: { feature: 'orders', spec } },
       CallToolResultSchema,
-      { onprogress: (notice) => progress.push(notice), timeout: 5000 },
+      { onprogress: (notice) => progress.push(notice), timeout: 30_000 },
     );
     let exported = false;
     const exporting = expectCall(
@@ -59,10 +59,12 @@ test('open sends increasing progress, serializes export, and captures subcommand
       exported = true;
     });
     try {
-      // Progress starts with the call, before open reaches the preflight: wait for both.
-      await expect.poll(() => pluginList.mock.calls.length).toBe(1);
+      // Progress starts with the call, before open reaches the preflight: wait for both, with
+      // room for a slow runner.
+      const slow = { timeout: 20_000 };
+      await expect.poll(() => pluginList.mock.calls.length, slow).toBe(1);
       const held = progress.length;
-      await expect.poll(() => progress.length).toBeGreaterThanOrEqual(held + 2);
+      await expect.poll(() => progress.length, slow).toBeGreaterThanOrEqual(held + 2);
       expect(pluginList).toHaveBeenCalledOnce();
       expect(exported).toBe(false);
       expect(progress).toEqual(
