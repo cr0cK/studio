@@ -21,6 +21,8 @@ import type { Stage } from './schema/files.js';
 export interface CheckOptions {
   /** Only these pages (and the shared files). */
   pages?: string[] | undefined;
+  /** Base64 files by path under design/fonts/, for handoff validation at stage pages. */
+  fonts?: Record<string, string>;
 }
 
 export interface CheckResult {
@@ -102,7 +104,9 @@ export function checkModel(files: Record<string, string>, options: CheckOptions 
     ...spaceGrid(model),
     ...typeRoles(model),
   ]);
-  run(['asset'], ['tokens'], () => fontAssets(model));
+  run(['asset'], ['tokens'], () =>
+    fontAssets(model, model.studio?.stage === 'pages' ? options.fonts : undefined),
+  );
   run(['asset'], ['icons'], () => iconAssets(model));
 
   // References between pages, entities and navigation hold at every stage.

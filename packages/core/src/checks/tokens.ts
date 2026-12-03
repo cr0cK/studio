@@ -1,4 +1,5 @@
 import { type Finding, finding, pointerOf } from '../finding.js';
+import { selectHandoffFonts } from '../handoff/bundle.js';
 import { fontFileWeightOf } from '../handoff/tokens-out.js';
 import type { Model } from '../model.js';
 import { TYPE_ROLES } from '../schema/common.js';
@@ -127,8 +128,8 @@ export function typeRoles(model: Model): Finding[] {
   return out;
 }
 
-/** `asset` for font files (FND §2.3). */
-export function fontAssets(model: Model): Finding[] {
+/** `asset` for font declarations (FND §2.3) and handoff font selection (HOF §2). */
+export function fontAssets(model: Model, fonts?: Record<string, string>): Finding[] {
   const out: Finding[] = [];
   for (const entry of model.tokenEntries) {
     if (entry.type !== 'fontFamily') continue;
@@ -161,5 +162,6 @@ export function fontAssets(model: Model): Finding[] {
       }
     }
   }
+  if (fonts !== undefined) out.push(...selectHandoffFonts(model, fonts).findings);
   return out;
 }

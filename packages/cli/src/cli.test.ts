@@ -20,7 +20,7 @@ import { findingSchema } from '@studio/core';
 import { afterEach, describe, expect, test } from 'vitest';
 import { readSeedFiles } from './design-dir.js';
 import { type Critic, HELP, main } from './index.js';
-import { noBrowserReferences } from './test-support.js';
+import { addDemoFonts, noBrowserReferences } from './test-support.js';
 
 const FIXTURE = fileURLToPath(new URL('../../core/fixtures/notes/design', import.meta.url));
 const made: string[] = [];
@@ -30,6 +30,7 @@ function project(git = true): string {
   const dir = mkdtempSync(join(tmpdir(), 'studio-cli-'));
   made.push(dir);
   cpSync(FIXTURE, join(dir, 'design'), { recursive: true });
+  addDemoFonts(join(dir, 'design'));
   if (git) execFileSync('git', ['init', '-q'], { cwd: dir });
   return dir;
 }
