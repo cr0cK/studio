@@ -1,5 +1,9 @@
 #!/bin/bash
 # HOF-P3 unattended run on a disposable snapshot of herdr-anywhere.
+# Exit statuses: 0 success, 2 setup, 3 transcript stats, 4 bundle integrity,
+# 5 agent process, 6 snapshot git status, 7 restoring bundle permissions.
+# If multiple checks fail, report each and return the first in this order:
+# bundle integrity, agent process, snapshot git status, transcript stats, restore.
 set -u
 set -o pipefail
 
@@ -43,7 +47,8 @@ bundle_locked=0
 cleanup() {
   local status=$?
   if (( bundle_locked )) && ! chmod -R u+w -- "$bundle"; then
-    (( status != 0 )) || status=2
+    printf 'Bundle permission restore failed: %s\n' "$bundle" >&2
+    (( status != 0 )) || status=7
   fi
   [[ -z "$snapshot" ]] || rm -rf -- "$snapshot"
   [[ -z "$cfg" ]] || rm -rf -- "$cfg"
@@ -119,34 +124,70 @@ cp -- "$HOME/.claude/.credentials.json" "$cfg/.credentials.json" || exit 2
 chmod 600 "$cfg/.credentials.json" || exit 2
 export CLAUDE_CONFIG_DIR="$cfg"
 export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+# Keep the session scratchpad, which Claude Code treats as writable, under the config deny.
+export CLAUDE_CODE_TMPDIR="$cfg"
 
-deny=()
-for tool in Read Grep Glob Write Edit; do
-  for path in "$cfg" "$checkout" "$HOME/.claude" "$HOME/.claude-ol" "$HOME/.ssh"; do
-    deny+=("$tool(/$path/**)")
-  done
-done
+settings="$cfg/eval-settings.json"
+# Limit file tools to the working directories (repo and bundle). Edit rules also
+# cover Write, so the bundle can be a working directory and still be read-only.
+node --input-type=module - "$bundle" "$cfg" "$checkout" "$HOME" > "$settings" <<'JS' || exit 2
+const [bundle, config, checkout, home] = process.argv.slice(2);
+const absoluteTree = (path) => `/${path.replace(/[\\*?[\]]/g, '\\$&')}/**`;
+const privateTrees = [config, checkout, `${home}/.claude`, `${home}/.claude-ol`, `${home}/.ssh`];
+const deny = privateTrees.flatMap((path) => {
+  const tree = absoluteTree(path);
+  return [`Read(${tree})`, `Edit(${tree})`];
+});
+deny.push(`Edit(${absoluteTree(bundle)})`);
+console.log(JSON.stringify({
+  permissions: {
+    blockReadsOutsideWorkingDirectories: true,
+    blockWritesOutsideWorkingDirectories: true,
+    allow: ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash(flutter:*)', 'Bash(dart:*)', 'Bash(studio compare:*)'],
+    deny,
+  },
+}, null, 2));
+JS
 
-cd -- "$repo/app" || exit 2
+cd -P -- "$repo/app" || exit 2
+[[ "$PWD" == "$repo/"* ]] || fail 'snapshot app directory resolves outside the snapshot'
 (
   set -o noclobber
   printf 'started %s model=%s\n' "$(date -Is)" "$model" > "$log" && : > "$transcript"
 ) || exit 2
-claude --version >> "$log" 2>&1
+version=$(claude --version 2>> "$log") || fail 'could not determine Claude Code version'
+printf '%s\n' "$version" >> "$log"
+# Older releases can silently ignore the working-directory write block.
+if ! [[ "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)([[:space:]]|$) ]] ||
+  ! printf '%s\n' 2.1.314 "${BASH_REMATCH[1]}" | sort -VC; then
+  fail 'Claude Code 2.1.314 or later is required for the file permission settings'
+fi
 # The scope deadline also stops descendants that leave timeout's process group.
 timeout -k 30 5400 systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0 \
   -p RuntimeMaxSec=5400 -p TimeoutStopSec=30 -- \
   env -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK \
   claude -p --strict-mcp-config --mcp-config '{"mcpServers":{}}' --setting-sources '' \
   --tools 'Read,Write,Edit,Glob,Grep,Bash' --permission-mode dontAsk \
-  --allowedTools 'Read,Write,Edit,Glob,Grep,Bash(flutter:*),Bash(dart:*),Bash(studio compare:*)' \
-  --disallowedTools "${deny[@]}" \
-  --model "$model" --add-dir "$bundle" --output-format stream-json --verbose \
+  --settings "$settings" \
+  --model "$model" --add-dir "$repo" "$bundle" --output-format stream-json --verbose \
   -- "$instruction" < /dev/null >> "$transcript" 2> "$work/claude-$attempt.err"
 status=$?
 printf 'exit=%s finished %s\n' "$status" "$(date -Is)" >> "$log"
-changes=$(git -C "$repo" status --porcelain --untracked-files=all 2>> "$log")
-if [[ -n "$changes" ]]; then
+
+report_check_failure() {
+  printf '%s\n' "$1" >&2
+  printf '%s\n' "$1" >> "$log"
+}
+
+if (( status != 0 )); then
+  report_check_failure "Agent process failed (status $status)"
+fi
+
+git_status=0
+if ! changes=$(git -C "$repo" status --porcelain --untracked-files=all 2>> "$log"); then
+  report_check_failure 'Snapshot git status check failed'
+  git_status=6
+elif [[ -n "$changes" ]]; then
   printf '%s\n' "$changes" | wc -l >> "$log"
   printf '%s\n' "$changes" >> "$log"
 else
@@ -154,14 +195,21 @@ else
 fi
 
 bundle_status=0
-if after=$(hash_bundle) && [[ "$before" == "$after" ]]; then
-  printf 'bundle unchanged\n' >> "$log"
-else
-  printf 'BUNDLE CHANGED\n' >> "$log"
+if ! after=$(hash_bundle 2>> "$log"); then
+  report_check_failure 'Bundle integrity check failed: could not hash the bundle'
   bundle_status=4
+elif [[ "$before" != "$after" ]]; then
+  report_check_failure 'Bundle integrity check failed: bundle changed'
+  bundle_status=4
+else
+  printf 'bundle unchanged\n' >> "$log"
 fi
 node "$here/hof-stats.mjs" "$transcript" "$status" > "$work/stats-$attempt.json" 2>> "$log"
 stats_status=$?
+if (( stats_status != 0 )); then
+  report_check_failure "Transcript stats check failed (status $stats_status)"
+fi
 (( bundle_status == 0 )) || exit "$bundle_status"
-(( status == 0 )) || exit "$status"
-exit "$stats_status"
+(( status == 0 )) || exit 5
+(( git_status == 0 )) || exit "$git_status"
+(( stats_status == 0 )) || exit 3
