@@ -28,8 +28,8 @@ the changes listed in §9. It reads the design model and never changes it, excep
 - **Destination**: `<dir>`, resolved with `realpath` on its nearest existing ancestor, must not
   contain, nor be inside, `design/` (other than a directory under `design/.export/`), and must be
   missing, empty, or a previous bundle of the same feature, recognized by its `bundle.json`, that
-  holds no file the export would not write. A destination refusal exits 2 without publishing a
-  new bundle.
+  holds no file the export would not write. A refusal at this first check, made before the gate,
+  exits 2 and writes nothing; later refusals exit 2 without publishing a new bundle.
 - Export resolves the destination again and checks containment after the gate and reference renders,
   after creating any missing parent directories, and after taking the lock. A changed path exits
   2. Parent directories already created are left in place.
@@ -39,7 +39,8 @@ the changes listed in §9. It reads the design model and never changes it, excep
 - **Lock**: export creates `<dir>.lock` exclusively, holding its pid, and removes it at the end if
   it still names that pid. A lock with a dead pid is stale immediately. A lock that is empty
   after trimming whitespace is stale when it is older than 10 s. Any other content that cannot
-  be read as a pid counts as a held lock and never becomes stale.
+  be read as a pid counts as a held lock and never becomes stale. A lock that is not stale makes
+  export exit 2 at once, without waiting or retrying.
 - To take over a stale lock, export creates `<dir>.lock.takeover` exclusively. It rereads the lock
   and removes it only if it is still stale and either has the same pid or is still empty. It then
   tries to create the lock exclusively and removes the takeover file it created. If another export
@@ -48,9 +49,11 @@ the changes listed in §9. It reads the design model and never changes it, excep
   export that created it leaves it behind, it must be removed by hand.
 - A lock refusal exits 2, names `<dir>.lock` and says whether the lock is held, is being taken
   over, or changed hands. A refusal due to an existing takeover file also names that file.
+- A held lock and a lock that changed hands are a live export lock. An existing takeover file is
+  not: retrying does not clear it.
 - **Gate**: it runs the full `studio check` on the feature's pages and the shared files. With
   any error it exits 1 and prints the findings. It exits 2 when the check cannot run or the
-  feature is unknown. In each case export stops before preparing the destination. An extra
+  feature is unknown. In each case nothing is written. An extra
   viewport whose name does not match `[a-z0-9-]+`, or is `375`, `768` or `1280`, exits 2, since
   it names files.
 - **Atomic**: the bundle is built in a sibling directory `<dir>.tmp-<pid>`. To publish it, the
@@ -60,12 +63,13 @@ the changes listed in §9. It reads the design model and never changes it, excep
   `<dir>.tmp-<pid>` or `<dir>.old-<pid>` whose pid is not alive and which holds a `bundle.json`
   of the same feature is a leftover; among several `.old` leftovers the newest by modification
   time is renamed back; once `<dir>` exists, the leftovers are removed. Leftovers are touched only
-  while holding the lock. A kill between the two renames leaves `<dir>` missing until the next
-  export repairs it.
-- **Writes**: outside temporary files for checks and rendering, export writes only `<dir>`, its
-  missing parent directories, its temporary and backup siblings, its lock and takeover file, the
-  `/.export/` line of `design/.gitignore` (without `--commit`), and, with `--commit`, a temporary
-  directory under the system's temporary directory.
+  while holding the lock. A `<dir>.tmp-<pid>` or `<dir>.old-<pid>` named with export's own pid
+  that is not a bundle of the feature makes export exit 2. A kill between the two renames leaves
+  `<dir>` missing until the next export repairs it.
+- **Writes**: besides temporary files under the system's temporary directory for checks and
+  rendering, export writes only `<dir>`, its missing parent directories, its temporary and backup
+  siblings, its lock and takeover file, the `/.export/` line of `design/.gitignore` (without
+  `--commit`), and, with `--commit`, a temporary directory under the system's temporary directory.
 - **Inputs**: `bundle.json` is `{ format: 1, feature, studioVersion, head, dirty }`: `head` is
   `HEAD`, or `--commit` when given, or `null` in a repository with no commit; `dirty` is whether
   `design/` differed from `head` before export wrote anything, `false` with `--commit`.
@@ -124,7 +128,7 @@ the changes listed in §9. It reads the design model and never changes it, excep
   each family and weight, it chooses the first matching `fontFiles` entry whose file exists in
   `design/fonts/`, has a `.ttf` or `.otf` extension and starts with a TrueType, OpenType or font
   collection signature. A used family with no `fontFiles` or a used weight without a file meeting
-  those conditions fails export with an `asset` error.
+  those conditions fails export with an `asset` error, which exits 1 like a gate error.
 - `tokens/fonts/` includes the files next to the selected fonts whose names start with `LICENSE`
   or `OFL`.
 - `tokens/source/` keeps only `fontFiles` entries for selected files and rewrites their paths to
@@ -242,11 +246,12 @@ the changes listed in §9. It reads the design model and never changes it, excep
 - In references, links to states outside the feature override FND §3's inert
   `aria-disabled="true"` anchor. Their `href` is `<STATE>.<theme>.<viewport id>.html` beside the
   current reference, for the target state in the same theme. The filename keeps the current
-  viewport for `375`, `768` and `1280`, and uses `375` for an extra viewport. The bundle lacks it.
+  viewport for `375`, `768` and `1280`, and uses `375` for an extra viewport. The bundle does not
+  hold that target file.
   `flows.json` lists the target (§5).
 - **Checks**: the render checks of FND §4.2 also run on each reference, at its size and scale
   factor 1: geometry on the light references, `axe` on the light ones and the dark `1280`. An
-  error fails the export, with the findings in FND's format.
+  error fails the export with exit 1, with the findings in FND's format.
 - The truncation check exempts vertical clipping on `.studio-screen` when its height is within
   1 px of the viewport height. Horizontal clipping, ellipsis and line clamping are still checked.
 - A width, in the bundle, is in logical pixels: CSS px on the web, logical pixels in Flutter,
@@ -254,7 +259,7 @@ the changes listed in §9. It reads the design model and never changes it, excep
 - **Flutter capture**, which `HANDOFF.md` gives: a widget test wraps the page in a
   `RepaintBoundary`, sets `tester.view.physicalSize` to the logical size × 2 and
   `tester.view.devicePixelRatio` to 2 (reset with `addTearDown`), loads the bundled fonts before
-  pumping (§3), or the test font is drawn. Inside `tester.runAsync` the test then calls
+  pumping (§3), since otherwise the test font is drawn. Inside `tester.runAsync` the test then calls
   `toImage(pixelRatio: 2)` and `toByteData(format: ImageByteFormat.png)` and writes the shot.
   It asserts the image's physical size.
 
