@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -128,21 +130,24 @@ function alive(pid: number): boolean {
 const STALE_EMPTY_MS = 10_000;
 
 function tryCreate(lock: string): boolean {
+  const temp = join(dirname(lock), `.studio-lock-${randomUUID()}`);
+  const fd = openSync(temp, 'wx', 0o600);
   try {
-    const fd = openSync(lock, 'wx', 0o600);
     try {
       writeFileSync(fd, `${process.pid}\n`);
-    } catch (error) {
-      // A file we created and could not fill must not stay: nobody else would remove it.
-      rmSync(lock, { force: true });
-      throw error;
     } finally {
       closeSync(fd);
     }
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
-    throw error;
+    // Publish the filled file exclusively so a paused writer never leaves an empty lock.
+    try {
+      linkSync(temp, lock);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+      throw error;
+    }
+  } finally {
+    rmSync(temp, { force: true });
   }
 }
 

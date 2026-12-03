@@ -16,10 +16,16 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BrowserUnavailable } from '@studio/critic';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { acquireLock } from './bundle-dir.js';
 import { safeEntryPath } from './design-dir.js';
 import { type Critic, type Io, main } from './index.js';
 import { addDemoFonts, noBrowserReferences } from './test-support.js';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, writeFileSync: vi.fn(fs.writeFileSync) };
+});
 
 const FIXTURE = fileURLToPath(new URL('../../core/fixtures/notes/design', import.meta.url));
 const DIST = fileURLToPath(new URL('../dist/index.js', import.meta.url));
@@ -27,6 +33,7 @@ const SUPPORT = fileURLToPath(new URL('../dist/test-support.js', import.meta.url
 const made: string[] = [];
 
 afterEach(() => {
+  vi.mocked(writeFileSync).mockReset();
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -524,6 +531,49 @@ describe('studio export refuses', () => {
   });
 
   describe('the lock', () => {
+    test('an export paused before writing its pid cannot also acquire the lock', async () => {
+      const dir = project();
+      const lock = join(dir, 'out.lock');
+      let releaseContender: (() => void) | undefined;
+      vi.mocked(writeFileSync).mockImplementationOnce((file, data, options) => {
+        // Simulate a pause past the empty lock's stale threshold, then let a contender acquire it.
+        if (existsSync(lock)) {
+          const old = new Date(Date.now() - 11_000);
+          utimesSync(lock, old, old);
+        }
+        releaseContender = acquireLock(lock);
+        writeFileSync(file, data, options);
+      });
+
+      try {
+        const { code, err } = await run(dir, ['export', 'notes', '--out', 'out']);
+        expect(releaseContender).toBeTypeOf('function');
+        expect(code).toBe(2);
+        expect(err).toContain('held by another export');
+        expect(readFileSync(lock, 'utf8')).toBe(`${process.pid}\n`);
+        expect(existsSync(join(dir, 'out'))).toBe(false);
+      } finally {
+        releaseContender?.();
+      }
+      expect(leftovers(dir)).toEqual([]);
+    });
+
+    test('a failed pid write reports the error and removes the partial file', async () => {
+      const dir = project();
+      const before = await previous(dir);
+      const names = readdirSync(dir).sort();
+      vi.mocked(writeFileSync).mockImplementationOnce((file) => {
+        writeFileSync(file, String(process.pid).slice(0, 1));
+        throw new Error('injected pid write failure');
+      });
+
+      const { code, err } = await run(dir, ['export', 'notes', '--out', 'out']);
+      expect(code).toBe(2);
+      expect(err).toContain('injected pid write failure');
+      expect(readdirSync(dir).sort()).toEqual(names);
+      expect(tree(join(dir, 'out'))).toEqual(before);
+    });
+
     test('a live process holds it: exit 2, the previous bundle intact', async () => {
       const dir = project();
       const before = await previous(dir);
