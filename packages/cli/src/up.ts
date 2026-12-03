@@ -159,6 +159,7 @@ function writeAgentConfig(root: string, studioDir: string, paths: ClaudeConfigPa
         'Bash(studio render:*)',
         'Bash(studio impact:*)',
         'Bash(studio fixtures:*)',
+        'Bash(studio font-install:*)',
         'Bash(studio ia:*)',
         'Bash(studio extract:*)',
         'Bash(studio inbox:*)',

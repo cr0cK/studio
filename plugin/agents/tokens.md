@@ -32,13 +32,15 @@ git.
   each a `typography` token with `fontFamily`, `fontSize`, `fontWeight`, `lineHeight` (a number)
   and `letterSpacing` (a dimension). Font files named in `$extensions.studio.fontFiles` must exist
   under `design/fonts/`; use system font stacks when you have no file. When the brief names font
-  files (and their licenses), you own `design/fonts/`: create the folder with `mkdir design/fonts`, then copy each with
-  `cp <source> design/fonts/<same file name>` (one file per Bash call, no wildcard), the license files too, then map each weight to its file.
-- When preparing candidate n in a greenfield run with several directions, use
-  `design/fonts/direction-<n>/` as the copy destination. Create `design/fonts/` if needed, then create
-  the candidate folder with `mkdir design/fonts/direction-<n>` if needed. Copy each font and license
-  with `cp <source> design/fonts/direction-<n>/<same file name>` (one file per Bash call, no wildcard).
-  Map each weight in `fontFiles` to `direction-<n>/<file>`.
+  files (and their licenses), you own `design/fonts/`. Run `studio font-install <source>` for each
+  font and each `LICENSE` or `OFL` file with no extension, `.txt`, or `.md`. Run it from the
+  repository root with an absolute or root-relative source path, quoted if it contains spaces.
+  The command creates the directory, keeps the file name and prints its installed path. After it
+  succeeds, use just the file name in `fontFiles` for each weight. On exit code 2, return `FAILED`
+  with what studio printed.
+- When preparing candidate n in a greenfield run with several directions, run
+  `studio font-install <source> --direction <n>` for each font and license. The command installs
+  them under `design/fonts/direction-<n>/`. Map each weight in `fontFiles` to `direction-<n>/<file>`.
 - `radius.json`, `elevation.json` (`shadow`): free scales, at most 6 steps. Keep the paths the kit
   contracts and `layers.json` use.
 - Never delete or rename a path another file uses (`studio impact <path>` lists the pages that read
