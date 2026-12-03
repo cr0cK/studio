@@ -553,6 +553,11 @@ export function commitDesignPaths(
   });
 }
 
+/** Resolve the checkout's own Git directory, including for a linked worktree. */
+export async function gitDirectory(root: string, options: GitOptions = {}): Promise<string> {
+  return (await git(root, ['rev-parse', '--absolute-git-dir'], options)).replace(/\n$/, '');
+}
+
 /** Read the regular file at path in HEAD, without following a committed symlink. */
 export async function readCommittedFile(root: string, path: string): Promise<string> {
   const entry = await git(
