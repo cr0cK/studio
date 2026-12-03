@@ -10,10 +10,13 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { IncomingMessage, ServerResponse } from 'node:http';
+import { Socket } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import type { Snapshot } from './bridge.js';
+import { Bridge, type Snapshot } from './bridge.js';
 import type { downloadImage } from './reference-download.js';
+import { Store } from './store.js';
 import {
   agent,
   cleanup,
@@ -765,6 +768,39 @@ describe('the bridge (LIV §4)', () => {
     );
     agentStream.close();
     page.close();
+  });
+
+  test('a rejected page refresh warns on the last good snapshot and recovers', async () => {
+    const root = repo();
+    const product = vi.fn(() => 'Acme');
+    const bridge = new Bridge(new Store(join(root, 'design', '.studio')), {
+      root,
+      product,
+      mode: 'channel',
+      agent: true,
+    });
+    const response = new ServerResponse(new IncomingMessage(new Socket()));
+    const write = vi.spyOn(response, 'write').mockReturnValue(true);
+    const warning = 'Cannot refresh page snapshot: Error: refresh failed';
+    try {
+      await bridge.attachPage(response);
+      const snapshotAt = (index: number): Snapshot =>
+        JSON.parse(String(write.mock.calls[index]?.[0]).slice('event: snapshot\ndata: '.length));
+      const initial = snapshotAt(0);
+
+      product.mockImplementationOnce(() => {
+        bridge.findingsChanged();
+        throw new Error('refresh failed');
+      });
+      bridge.reply({ text: 'Hello' });
+      await expect.poll(() => write.mock.calls.length).toBe(3);
+
+      expect(snapshotAt(1)).toEqual({ ...initial, warnings: [...initial.warnings, warning] });
+      expect(snapshotAt(2).chat).toMatchObject([{ text: 'Hello' }]);
+      expect(snapshotAt(2).warnings).not.toContain(warning);
+    } finally {
+      await bridge.close();
+    }
   });
 
   test('with no art director, chat is refused and the page says so', async () => {

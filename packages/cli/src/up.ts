@@ -89,16 +89,21 @@ async function defaultPluginList(): Promise<string | undefined> {
 
 function defaultLaunch(args: string[], cwd: string) {
   const child: ChildProcess = spawn('claude', args, { cwd, stdio: 'inherit' });
+  let shutdownTimer: NodeJS.Timeout | undefined;
   const done = new Promise<number>((resolve) => {
-    child.once('error', () => resolve(1));
-    child.once('exit', (code, signal) => resolve(code ?? (signal ? 1 : 0)));
+    const finish = (code: number) => {
+      clearTimeout(shutdownTimer);
+      resolve(code);
+    };
+    child.once('error', () => finish(1));
+    child.once('exit', (code, signal) => finish(code ?? (signal ? 1 : 0)));
   });
   return {
     done,
     stop: () => {
-      child.kill('SIGTERM');
+      if (!child.kill('SIGTERM')) return;
       // A session that ignores SIGTERM must not keep studio up running after its server closed.
-      setTimeout(() => child.kill('SIGKILL'), 3000).unref();
+      shutdownTimer ??= setTimeout(() => child.kill('SIGKILL'), 3000).unref();
     },
   };
 }

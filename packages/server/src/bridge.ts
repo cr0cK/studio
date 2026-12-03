@@ -149,6 +149,7 @@ export class Bridge {
   private designWritePending = false;
   private publishing: Promise<void> | undefined;
   private snapshotPending = false;
+  private lastPageSnapshot: Snapshot | undefined;
   private closed = false;
   private lastActivity = Date.now();
 
@@ -1098,6 +1099,7 @@ export class Bridge {
     const snapshot = await this.snapshot();
     if (this.closed || res.destroyed) return;
     writeSse(res, 'snapshot', snapshot);
+    this.lastPageSnapshot = snapshot;
     const design = initialError?.();
     if (design) writeSse(res, 'design', design);
     this.pageStreams.add(res);
@@ -1135,7 +1137,18 @@ export class Bridge {
       try {
         while (!this.closed && this.snapshotPending && this.pageStreams.size > 0) {
           this.snapshotPending = false;
-          const snapshot = await this.pageSnapshot();
+          let snapshot: Snapshot;
+          try {
+            snapshot = await this.pageSnapshot();
+            this.lastPageSnapshot = snapshot;
+          } catch (error) {
+            const last = this.lastPageSnapshot;
+            if (!last) continue;
+            snapshot = {
+              ...last,
+              warnings: [...last.warnings, `Cannot refresh page snapshot: ${String(error)}`],
+            };
+          }
           if (!this.closed) {
             for (const res of this.pageStreams) writeSse(res, 'snapshot', snapshot);
           }
