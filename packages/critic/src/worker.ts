@@ -77,7 +77,7 @@ async function handle(message: WorkerRequest): Promise<void> {
     ...(message.outlineNodes ? { outlineNodes: message.outlineNodes } : {}),
     withLayout: message.withLayout,
     ...(message.frame ? { frame: true } : {}),
-    ...(message.reference ? { reference: true } : {}),
+    ...(message.reference ? { reference: message.reference } : {}),
     href: (stateId) => (Object.hasOwn(hrefs, stateId) ? hrefs[stateId] : undefined),
   });
   send({ type: 'rendered', id: message.id, ...out });

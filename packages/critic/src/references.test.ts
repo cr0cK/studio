@@ -1,4 +1,4 @@
-import { type PlannedReference, referencePlan } from '@studio/core';
+import { buildBundle, type PlannedReference, referencePlan } from '@studio/core';
 import { chromium } from 'playwright';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { renderReferences } from './references.js';
@@ -329,6 +329,68 @@ export default function Status({ props }: KitProps) {
 
 describe('what a reference draws with', () => {
   test(
+    'duplicate family tokens embed the file the bundle selects for that family and weight',
+    async () => {
+      const files = fontedFiles((f) => {
+        const path = 'design/tokens/type.json';
+        const type = JSON.parse(f[path] as string);
+        type.type.family = {
+          alternate: {
+            $type: 'fontFamily',
+            $value: 'Inter',
+            $extensions: { studio: { fontFiles: { book: 'Mono-400.ttf' } } },
+          },
+          ...type.type.family,
+          fallback: {
+            $type: 'fontFamily',
+            $value: 'Inter',
+            $extensions: { studio: { fontFiles: { 400: 'Mono-400.ttf' } } },
+          },
+        };
+        f[path] = JSON.stringify(type);
+      });
+      const fonts = demoFonts();
+      const { bundle, findings } = buildBundle({
+        model: load(files),
+        fonts,
+        feature: 'notes',
+        studioVersion: '0.1.0',
+        head: null,
+        dirty: true,
+        measures: [],
+      });
+      expect(findings).toEqual([]);
+      expect(bundle?.text['HANDOFF.md']).toContain('| Inter | 400 | `tokens/fonts/Sans-400.ttf` |');
+      expect(bundle?.text['HANDOFF.md']).toContain(
+        '| JetBrains Mono | 400 | `tokens/fonts/Mono-400.ttf` |',
+      );
+      const bundledFonts = Object.entries(fonts).filter(
+        ([path]) => bundle?.binary[`tokens/fonts/${path}`] !== undefined,
+      );
+      const { references: out } = await references(
+        files,
+        ['NOTES-LIST'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+        Object.fromEntries(bundledFonts),
+      );
+      const embedded = [
+        ...(out[0]?.html ?? '').matchAll(
+          /@font-face\s*\{[^}]*font-family: "Inter";\s*font-weight: 400;\s*src: url\(([^)]+)/g,
+        ),
+      ];
+      expect(
+        embedded.map(
+          ([, src]) => bundledFonts.find(([, bytes]) => src?.endsWith(`;base64,${bytes}`))?.[0],
+        ),
+      ).toEqual(['Sans-400.ttf']);
+      const source = JSON.parse(bundle?.text['tokens/source/type.json'] as string);
+      expect(source.type.family.alternate.$extensions.studio.fontFiles).toEqual({});
+      expect(source.type.family.fallback.$extensions.studio.fontFiles).toEqual({});
+    },
+    TIMEOUT,
+  );
+
+  test(
     'a font weight given by name still embeds its file',
     async () => {
       const files = fontedFiles((f) => {
@@ -425,9 +487,11 @@ describe('what a reference draws with', () => {
     'a font Chromium cannot load is an error, not a quiet fallback',
     async () => {
       const fonts = demoFonts();
-      // a real signature, then nothing: the file looks like a font to the bundle, and no state of
-      // the feature draws the code role it serves
-      fonts['Mono-400.ttf'] = (fonts['Mono-400.ttf'] as string).slice(0, 16);
+      // The empty SFNT directory fits in the file, but Chromium requires font tables.
+      // The feature never draws the code role this font serves.
+      const emptySfnt = Buffer.alloc(12);
+      emptySfnt.writeUInt32BE(0x00010000);
+      fonts['Mono-400.ttf'] = emptySfnt.toString('base64');
       const { findings } = await references(
         fontedFiles(),
         ['NOTES-LIST'],

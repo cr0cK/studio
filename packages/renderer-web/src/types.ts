@@ -39,9 +39,9 @@ export interface RenderInput {
   frame?: boolean;
   /**
    * A reference of a handoff bundle (HOF §6): the screen is the viewport, clipped and still, so the
-   * document is what the capture shows.
+   * document is what the capture shows. Its font assignments follow HOF §2.
    */
-  reference?: boolean;
+  reference?: { fonts: readonly import('@studio/core').HandoffFont[] };
   /** The file a state's action links to, at this viewport and theme; undefined for an inert link. */
   href?: (stateId: string) => string | undefined;
 }
