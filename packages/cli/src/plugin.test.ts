@@ -105,6 +105,10 @@ describe('the studio plugin (FND §8)', () => {
     for (const n of [...WORKERS, 'visual-critic']) expect(skill).toContain(`studio:${n}`);
   });
 
+  test('the art director skill description acknowledges its DESIGN.md edits', () => {
+    expect(frontMatter(skill).description).toMatch(/^(?!.*never edits design\/).*DESIGN\.md/);
+  });
+
   test('the art director skill describes detached event handling without using the inbox', () => {
     const section = skill.split(/^## A detached studio$/m)[1]?.split(/^## /m)[0] ?? '';
     expect(section).not.toBe('');
