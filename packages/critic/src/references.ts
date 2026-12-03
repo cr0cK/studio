@@ -1,18 +1,76 @@
 import type { Finding, Model, PlannedReference } from '@studio/core';
 import { referenceName, STANDARD_VIEWPORTS, selectHandoffFonts } from '@studio/core';
 import { describeThrown, sizeClassOf } from '@studio/renderer-web';
+import { transform } from 'esbuild';
 import { openBrowser } from './browser.js';
 import { type Context, type Job, measureArgsOf, mergeWidths, runAxe, toFinding } from './checks.js';
 import { type MeasureArgs, measure, type RawFinding } from './measure.js';
 import { KIT_LOAD_TIMEOUT_MS, KitWorker } from './worker-client.js';
 
-/**
- * An address that leaves the document, in its CSS: any `http(s)://` (but the namespace of an
- * inline SVG), or a `url(//…)` or `@import` of a scheme-relative one. Base64 has no `:`.
- */
-const EXTERNAL_URL =
-  /https?:\/\/(?!www\.w3\.org\/)[^\s"')]+|(?:url\(\s*|@import\s+)["']?\/\/[^\s"')]+/gi;
-const STYLE = /<style[^>]*>([\s\S]*?)<\/style>/gi;
+// Strings, unquoted URLs, escapes, function names and delimiters in esbuild's serialized CSS.
+const CSS_TOKEN =
+  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\((?:\\.|[^()"'\\])*\)|\\.|@?[-\w\u0080-\uFFFF]+\(?|[()[\]{};,]/gis;
+const CSS_ESCAPE = /\\(?:([\da-f]{1,6})[\t\n\f\r ]?|(.))/gis;
+
+/** Scheme-relative addresses select their own host regardless of the containing page's host. */
+function isSchemeRelative(address: string): boolean {
+  const first = URL.parse(address, 'https://reference.invalid');
+  const second = URL.parse(address, 'https://other.invalid');
+  return first !== null && first.host === second?.host;
+}
+
+/** A capture might never request these addresses, even if it exercises hover and focus (HOF §6). */
+async function cssNetworkAddresses(css: string): Promise<string[]> {
+  // Use esbuild's CSS parser to discard comments and normalize CSS escapes before reading
+  // URL values. Keep inactive rules and misplaced @imports, which Chromium can discard on load.
+  // An empty comment also closes a preceding comment that runs to EOF, as Chromium allows.
+  const { code } = await transform(`${css}\n/**/`, {
+    loader: 'css',
+    charset: 'utf8',
+    legalComments: 'none',
+    logLevel: 'silent',
+  });
+  const addresses: string[] = [];
+  const groups: string[] = [];
+  let atRule = '';
+  for (const [token] of code.matchAll(CSS_TOKEN)) {
+    if (token.startsWith('\\')) continue;
+    const lower = token.toLowerCase();
+    if (lower.startsWith('@')) atRule = lower;
+    else if (token.endsWith('(') || token === '[') groups.push(lower);
+    else if (token === ')' || token === ']') groups.pop();
+    else if (token === ';' || token === '{' || token === '}') atRule = '';
+    else {
+      const urlToken = lower.startsWith('url(');
+      if (!urlToken && !token.startsWith('"') && !token.startsWith("'")) continue;
+      const address = token
+        .slice(urlToken ? 4 : 1, -1)
+        .replaceAll(CSS_ESCAPE, (_, hex: string | undefined, escaped: string) =>
+          hex === undefined ? escaped : String.fromCodePoint(Number.parseInt(hex, 16)),
+        )
+        .trim();
+      const absolute = URL.parse(address);
+      const namespace = atRule === '@namespace';
+      if (absolute) {
+        if (namespace && absolute.hostname === 'www.w3.org') continue;
+        if (absolute.protocol === 'http:' || absolute.protocol === 'https:')
+          addresses.push(address);
+        continue;
+      }
+      // var() fallbacks can supply an image-set option. Other nested functions can take strings
+      // that are not URLs, such as image-set's type() descriptor.
+      const parent = groups.findLast((group) => group !== 'var(');
+      const urlValue =
+        urlToken ||
+        parent === 'url(' ||
+        parent === 'image-set(' ||
+        parent === '-webkit-image-set(' ||
+        (parent === undefined && (namespace || atRule === '@import'));
+      if (urlValue && isSchemeRelative(address)) addresses.push(address);
+    }
+  }
+  return addresses;
+}
 
 export interface ReferenceOptions {
   model: Model;
@@ -212,16 +270,6 @@ export async function renderReferences(options: ReferenceOptions): Promise<Refer
       const flag = (ref: PlannedReference, message: string) =>
         unfit.set(`${referenceName(ref)} ${message}`, { ref, message });
       await runLanes(drawn, async ({ ref, html }) => {
-        // A reference is self-contained: an address in its CSS, even one the capture never
-        // requests (a hover rule), fails the export.
-        for (const [, css] of html.matchAll(STYLE)) {
-          for (const [address] of (css ?? '').matchAll(EXTERNAL_URL)) {
-            flag(
-              ref,
-              `the reference refers to the network (${address.trim()}): it must be self-contained`,
-            );
-          }
-        }
         const png = await session.withPage(async (page) => {
           await page.route(/^https?:/i, (route) => {
             flag(ref, `the reference asks the network for ${route.request().url()}`);
@@ -231,12 +279,32 @@ export async function renderReferences(options: ReferenceOptions): Promise<Refer
           await page.setContent(html, { waitUntil: 'load' });
           // A font Chromium cannot load (empty, truncated, not a font) would be drawn in a fallback.
           // Every face is loaded, drawn or not: a role no state draws still ships its file.
-          const broken = await page.evaluate(async () => {
+          const { broken, styles } = await page.evaluate(async () => {
             await Promise.all([...document.fonts].map((f) => f.load().catch(() => undefined)));
-            return [...document.fonts].filter((f) => f.status === 'error').map((f) => f.family);
+            return {
+              broken: [...document.fonts].filter((f) => f.status === 'error').map((f) => f.family),
+              styles: [
+                ...Array.from(
+                  document.querySelectorAll('style'),
+                  (style) => style.textContent ?? '',
+                ),
+                ...Array.from(
+                  document.querySelectorAll('[style]'),
+                  (element) => `:root { ${element.getAttribute('style')} }`,
+                ),
+              ],
+            };
           });
           for (const family of broken) {
             flag(ref, `the font ${family} could not be loaded: the reference would use a fallback`);
+          }
+          for (const css of new Set(styles)) {
+            for (const address of await cssNetworkAddresses(css)) {
+              flag(
+                ref,
+                `the reference refers to the network (${address}): it must be self-contained`,
+              );
+            }
           }
           return page.screenshot({ animations: 'disabled', caret: 'hide', scale: 'device' });
         });
