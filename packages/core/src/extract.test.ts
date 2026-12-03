@@ -623,7 +623,7 @@ describe('files that are cut short or odd', () => {
     ]);
     expect(items.filter((i) => i.kind === 'length').map((i) => [i.raw, i.value, i.unit])).toEqual([
       ['6vw', 6, 'vw'],
-      ['23px', 23, 'px'],
+      ['width: 23px', 23, 'px'],
     ]);
     expect(items.find((i) => i.kind === 'text-style')).toMatchObject({
       value: 14,
@@ -676,6 +676,42 @@ describe('the debt report', () => {
     expect(debt.spacing.find((s) => s.value === 6 && s.unit === 'px')?.uses).toBe(3);
     // Declarations are not uses: Space.xs is declared as 4 and only used as a radius.
     expect(debt.spacing.some((s) => s.value === 4 && s.unit === 'px')).toBe(false);
+  });
+
+  test('keeps non-spacing CSS lengths in the inventory without counting them as spacing', () => {
+    const scanned = scanSources({
+      'a.css': `.box {
+        width: 8px;
+        height: 23px;
+        min-width: 24px;
+        max-width: 45px;
+        min-height: 26px;
+        max-height: 47px;
+        top: 4px;
+        inset-inline-start: 5px;
+        border-top-width: 1px;
+        outline-width: var(--outline-size);
+        padding-inline: 8px;
+        margin-top: 6px;
+        row-gap: 12px;
+      }`,
+    });
+    const saved = inventorySchema.parse(JSON.parse(JSON.stringify(scanned)));
+    expect(saved.items.filter((item) => item.kind === 'length').map((item) => item.value)).toEqual(
+      expect.arrayContaining([8, 23, 24, 45, 26, 47]),
+    );
+    const report = computeDebt(saved);
+    expect(report.spacing).toEqual([
+      { value: 6, unit: 'px', uses: 1, onGrid: false },
+      { value: 8, unit: 'px', uses: 1, onGrid: true },
+      { value: 12, unit: 'px', uses: 1, onGrid: true },
+    ]);
+    expect(saved.items.filter((item) => item.kind === 'length').map((item) => item.raw)).toEqual(
+      expect.arrayContaining(['top: 4px', 'inset-inline-start: 5px', 'border-top-width: 1px']),
+    );
+    expect(report.unresolved).toMatchObject([
+      { kind: 'length', raw: 'outline-width: var(--outline-size)' },
+    ]);
   });
 
   test('groups the near-duplicate colors, and keeps a color with another alpha apart', () => {

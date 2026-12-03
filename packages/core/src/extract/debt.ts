@@ -1,4 +1,5 @@
 import { colorDistance, fromHex, type Rgba } from './color.js';
+import { CSS_NON_SPACING_LENGTH_DECLARATION } from './css.js';
 import type { Inventory, InventoryItem } from './inventory.js';
 
 export interface TextStyleUse {
@@ -90,7 +91,12 @@ function textStyles(items: InventoryItem[]): TextStyleUse[] {
 function spacing(items: InventoryItem[]): SpacingUse[] {
   const byKey = new Map<string, SpacingUse>();
   for (const item of items) {
-    if (item.kind !== 'length' || item.name !== undefined || typeof item.value !== 'number')
+    if (
+      item.kind !== 'length' ||
+      item.name !== undefined ||
+      typeof item.value !== 'number' ||
+      CSS_NON_SPACING_LENGTH_DECLARATION.test(item.raw)
+    )
       continue;
     const unit = item.unit ?? 'px';
     const key = `${item.value}${unit}`;
