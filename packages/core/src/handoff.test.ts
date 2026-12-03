@@ -13,6 +13,9 @@ import {
 } from './index.js';
 import { demoFonts, editJson, type Json, notesModel, withDemoFontFiles } from './test-support.js';
 
+declare function atob(data: string): string;
+declare function btoa(data: string): string;
+
 const load = (files: Record<string, string>) => loadModel(files).model;
 
 const MEASURES = [
@@ -23,7 +26,7 @@ function bundleOf(
   files: Record<string, string>,
   options: { feature?: string; fonts?: Record<string, string> } = {},
 ) {
-  // A bundle needs its font files (HOF §6): the demo's, unless the test says otherwise.
+  // A bundle needs its font files (HOF §2): the demo's, unless the test says otherwise.
   const fonts = options.fonts;
   return buildBundle({
     model: load(fonts === undefined ? withDemoFontFiles(files) : files),
@@ -438,11 +441,12 @@ describe('the bundle', () => {
       };
       j.type.family.mono.$extensions = { studio: { fontFiles: { '400': 'Inter/Mono.otf' } } };
     });
+    const demo = demoFonts();
     const fonts = {
-      'Inter/Inter-Regular.ttf': 'dHJ1ZVJFRw==',
-      'Inter/Inter-Bold.ttf': 'dHJ1ZUJPTA==',
-      'Inter/Inter-Black.ttf': 'dHJ1ZUJMSw==',
-      'Inter/Mono.otf': 'dHJ1ZU1PTg==',
+      'Inter/Inter-Regular.ttf': demo['Sans-400.ttf'] as string,
+      'Inter/Inter-Bold.ttf': demo['Sans-700.ttf'] as string,
+      'Inter/Inter-Black.ttf': demo['Sans-700.ttf'] as string,
+      'Inter/Mono.otf': demo['Mono-400.ttf'] as string,
       'Inter/OFL.txt': 'T0ZM',
       'Inter/LICENSE-extra.md': 'TElD',
       'Inter/notes.txt': 'Tk9U',
@@ -466,7 +470,7 @@ describe('the bundle', () => {
     expect(out.text['HANDOFF.md']).toContain('`tokens/fonts/Inter/Inter-Bold.ttf`');
   });
 
-  describe('a font the type roles need and the model lacks is an asset error (HOF §6)', () => {
+  describe('font asset validation (HOF §2)', () => {
     const asset = (files: Record<string, string>, fonts = demoFonts()) => {
       const { bundle, findings } = bundleOf(files, { fonts });
       expect(bundle).toBeUndefined();
@@ -520,6 +524,47 @@ describe('the bundle', () => {
       expect(
         asset(files, { ...demoFonts(), 'Sans-700.ttf': 'PGh0bWw+bm90IGEgZm9udDwvaHRtbD4=' }),
       ).toEqual(['Sans-700.ttf is not a TrueType or OpenType font']);
+    });
+
+    test.each(['directory', 'final table'])('a .ttf truncated inside its %s', (part) => {
+      const files = withDemoFontFiles(notesModel());
+      const fonts = demoFonts();
+      const font = atob(fonts['Sans-700.ttf'] as string);
+      const numTables = (font.charCodeAt(4) << 8) | font.charCodeAt(5);
+      const length = part === 'directory' ? 12 + 16 * numTables : font.length;
+      fonts['Sans-700.ttf'] = btoa(font.slice(0, length - 1));
+      const { bundle, findings } = bundleOf(files, { fonts });
+      expect(findings).toMatchObject([
+        {
+          check: 'asset',
+          severity: 'error',
+          message: 'Sans-700.ttf is not a TrueType or OpenType font',
+        },
+      ]);
+      expect(bundle).toBeUndefined();
+    });
+
+    test('a font collection checks the tables of every member', () => {
+      const files = withDemoFontFiles(notesModel());
+      const fonts = demoFonts();
+      // Two member directories, one table each. Their table offsets are relative to the file.
+      const collection = new DataView(new ArrayBuffer(84));
+      collection.setUint32(0, 0x74746366); // 'ttcf'
+      collection.setUint32(4, 0x00010000);
+      collection.setUint32(8, 2);
+      for (const [i, start] of [20, 48].entries()) {
+        collection.setUint32(12 + i * 4, start);
+        collection.setUint32(start, 0x00010000);
+        collection.setUint16(start + 4, 1);
+        collection.setUint32(start + 12, 0x6e616d65); // 'name'
+        collection.setUint32(start + 20, 76 + i * 4);
+        collection.setUint32(start + 24, 4);
+      }
+      const data = String.fromCharCode(...new Uint8Array(collection.buffer));
+      fonts['Sans-700.ttf'] = btoa(data);
+      expect(bundleOf(files, { fonts }).findings).toEqual([]);
+      fonts['Sans-700.ttf'] = btoa(data.slice(0, -1));
+      expect(asset(files, fonts)).toEqual(['Sans-700.ttf is not a TrueType or OpenType font']);
     });
   });
 });

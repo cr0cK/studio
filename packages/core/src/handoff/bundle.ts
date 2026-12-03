@@ -42,19 +42,49 @@ interface FontPlan {
 
 const FONT_EXT = /\.(ttf|otf)$/i;
 
-const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+// Node and browsers provide this global. Core uses only the ECMAScript type library.
+declare function atob(data: string): string;
 
-/** Whether base64 `data` starts like a TrueType, OpenType or collection font (its sfnt tag). */
-function isFontData(data: string): boolean {
-  const bits = [...data.slice(0, 8)].map((c) => B64.indexOf(c));
-  if (bits.length < 6 || bits.includes(-1)) return false;
-  const bytes: number[] = [];
-  for (let i = 0; i + 1 < bits.length; i += 4) {
-    const [a = 0, b = 0, c = 0, d = 0] = bits.slice(i, i + 4);
-    bytes.push((a << 2) | (b >> 4), ((b & 15) << 4) | (c >> 2), ((c & 3) << 6) | d);
+const SFNT_TAGS = [0x00010000, 0x74727565, 0x4f54544f]; // TrueType, 'true', 'OTTO'
+const TTC_TAG = 0x74746366; // 'ttcf'
+const FONT_HEADER_SIZE = 12;
+const TABLE_RECORD_SIZE = 16;
+
+function hasCompleteTableDirectory(font: DataView, start: number): boolean {
+  if (start + FONT_HEADER_SIZE > font.byteLength || !SFNT_TAGS.includes(font.getUint32(start))) {
+    return false;
   }
-  const tag = String.fromCharCode(...bytes.slice(0, 4));
-  return ['\0\x01\0\0', 'true', 'OTTO', 'ttcf'].includes(tag);
+  const firstRecord = start + FONT_HEADER_SIZE;
+  const end = firstRecord + font.getUint16(start + 4) * TABLE_RECORD_SIZE;
+  if (end > font.byteLength) return false;
+  for (let record = firstRecord; record < end; record += TABLE_RECORD_SIZE) {
+    // Both standalone fonts and collections store table offsets from the start of the file.
+    const offset = font.getUint32(record + 8);
+    const length = font.getUint32(record + 12);
+    if (offset + length > font.byteLength) return false;
+  }
+  return true;
+}
+
+/** Whether the font's directories and the tables they reference fit within the file. */
+function isFontData(data: string): boolean {
+  let decoded: string;
+  try {
+    decoded = atob(data);
+  } catch {
+    return false;
+  }
+  if (decoded.length < FONT_HEADER_SIZE) return false;
+  const font = new DataView(Uint8Array.from(decoded, (byte) => byte.charCodeAt(0)).buffer);
+  if (font.getUint32(0) !== TTC_TAG) return hasCompleteTableDirectory(font, 0);
+
+  const numFonts = font.getUint32(8);
+  const end = FONT_HEADER_SIZE + numFonts * 4;
+  if (numFonts === 0 || end > font.byteLength) return false;
+  for (let entry = FONT_HEADER_SIZE; entry < end; entry += 4) {
+    if (!hasCompleteTableDirectory(font, font.getUint32(entry))) return false;
+  }
+  return true;
 }
 
 /** The font files of the weights the type roles use, with the license files next to them. */
