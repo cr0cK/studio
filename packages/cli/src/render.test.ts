@@ -6,6 +6,7 @@ import fs, {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -16,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { BrowserUnavailable, type RenderChecksOptions } from '@studio/critic';
 import { readDesignFiles } from '@studio/server';
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { changedFiles } from './design-dir.js';
 import { type Critic, main } from './index.js';
 import { noBrowserReferences } from './test-support.js';
 
@@ -241,6 +243,63 @@ describe('studio check --changed', () => {
     expect(result.code).toBe(1);
     expect(result.out).toContain('design/pages/settings/settings.json');
     expect(calls).toHaveLength(0);
+  });
+
+  test.each(['--assume-unchanged', '--skip-worktree'])(
+    'reports a schema error in a page whose edit is hidden by %s',
+    async (flag) => {
+      const dir = project(commit);
+      const page = 'design/pages/settings/settings.json';
+      execFileSync('git', ['update-index', flag, '--', page], { cwd: dir });
+      expect(changedFiles(dir)).toEqual({ present: [], removed: [] });
+      writeFileSync(join(dir, page), '{');
+
+      const { result } = await pagesOf(dir);
+      expect(result.code).toBe(1);
+      expect(result.out).toContain(page);
+    },
+  );
+
+  test.each(['--assume-unchanged', '--skip-worktree'])(
+    'reads a deletion hidden by %s on HEAD',
+    async (flag) => {
+      const dir = project(commit);
+      const css = 'design/kit/web/Switch.css';
+      execFileSync('git', ['update-index', flag, '--', css], { cwd: dir });
+      rmSync(join(dir, css));
+
+      expect(changedFiles(dir)).toEqual({ present: [], removed: [css] });
+      expect((await pagesOf(dir)).calls[0]?.pages).toEqual(['settings']);
+    },
+  );
+
+  test('a sparse checkout excludes missing files and finds hidden deletions in a nested design', () => {
+    const repo = project();
+    const dir = join(repo, 'nested');
+    mkdirSync(dir);
+    renameSync(join(repo, 'design'), join(dir, 'design'));
+    commit(repo);
+    const css = 'design/kit/web/Switch.css';
+    execFileSync('git', ['sparse-checkout', 'set', '--no-cone', '/*', `!/nested/${css}`], {
+      cwd: repo,
+    });
+    expect(existsSync(join(dir, css))).toBe(false);
+    expect(changedFiles(dir)).toEqual({ present: [], removed: [] });
+
+    const includedCss = 'design/kit/web/Dialog.css';
+    execFileSync('git', ['update-index', '--skip-worktree', '--', includedCss], { cwd: dir });
+    rmSync(join(dir, includedCss));
+    expect(changedFiles(dir)).toEqual({ present: [], removed: [includedCss] });
+  });
+
+  test('a staged design with no design files on HEAD is checked even with index flags', async () => {
+    const dir = project();
+    execFileSync('git', ['commit', '-qm', 'base', '--allow-empty'], { cwd: dir });
+    execFileSync('git', ['add', '--', 'design'], { cwd: dir });
+    execFileSync('git', ['update-index', '--assume-unchanged', '--', 'design/studio.json'], {
+      cwd: dir,
+    });
+    expect((await pagesOf(dir)).calls[0]?.pages).toHaveLength(5);
   });
 
   test('a change staged and undone in the work tree is no change, a new file removed again is none', async () => {

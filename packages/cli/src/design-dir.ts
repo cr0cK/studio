@@ -192,8 +192,8 @@ export function mainCheckoutRoot(dir: string): string | undefined {
 
 /**
  * The files under `design/` whose work-tree content differs from `HEAD`, the untracked ones
- * included; undefined when there is no `HEAD`. The index is not consulted: a change staged and then
- * undone in the work tree is not a change.
+ * included; undefined when there is no `HEAD`. The comparison is against the work tree, including
+ * changes hidden by index flags.
  */
 export function changedFiles(
   root: string,
@@ -227,6 +227,41 @@ export function changedFiles(
     '\0',
   );
   for (const path of untracked) if (path !== '') present.add(path);
+  let hiddenRemoved: string[] = [];
+  possiblyHiddenChanges(root, head, (path, status) => {
+    if (status === 'D') hiddenRemoved.push(path);
+    else present.add(path);
+  });
+  if (
+    hiddenRemoved.length > 0 &&
+    git(root, [
+      'config',
+      '--type=bool',
+      '--default=false',
+      '--get',
+      'core.sparseCheckout',
+    ]).trim() === 'true'
+  ) {
+    // The temporary index sees sparse exclusions as deletions. Only count paths in the checkout.
+    const prefix = git(root, ['rev-parse', '--show-prefix']).replace(/\n$/, '');
+    try {
+      const included = execFileSync('git', ['sparse-checkout', 'check-rules', '-z'], {
+        cwd: root,
+        encoding: 'utf8',
+        input: hiddenRemoved.map((path) => `${prefix}${path}\0`).join(''),
+        stdio: ['pipe', 'pipe', 'ignore'],
+      });
+      hiddenRemoved = included
+        .split('\0')
+        .filter(Boolean)
+        .map((path) => path.slice(prefix.length));
+    } catch (error) {
+      // Older Git has no check-rules subcommand. Keep only the deletions the ordinary diff found.
+      if ((error as { status?: number }).status !== 129) throw error;
+      hiddenRemoved = [];
+    }
+  }
+  for (const path of hiddenRemoved) removed.add(path);
   // A file deleted and then recreated is present, not removed.
   for (const path of present) removed.delete(path);
   return { present: [...present].sort(), removed: [...removed].sort() };
@@ -314,12 +349,18 @@ export function extractDesignAt(root: string, commit: string, dest: string): num
 }
 
 /** Tracked differences that ordinary Git status checks can miss. */
-export function possiblyHiddenChanges(root: string, head: string): string[] {
+export function possiblyHiddenChanges(
+  root: string,
+  head: string,
+  recordStatus?: (path: string, status: string) => void,
+): string[] {
   const entries = git(root, ['ls-files', '-v', '-z', '--', 'design'], { maxBuffer: 1 << 28 }).split(
     '\0',
   );
   // S marks skip-worktree, and lowercase tags mark assume-unchanged.
   if (!entries.some((entry) => /^[Sa-z] /.test(entry))) return [];
+  // `add --refresh` needs a path that exists in the index built from the commit.
+  if (git(root, ['ls-tree', '-z', head, '--', 'design']) === '') return [];
 
   const dir = mkdtempSync(join(tmpdir(), 'studio-export-index-'));
   try {
@@ -343,19 +384,24 @@ export function possiblyHiddenChanges(root: string, head: string): string[] {
     gitWithTempIndex(['read-tree', '--no-sparse-checkout', head]);
     // Refresh stat data only for design/ in the temporary index, without staging any content.
     gitWithTempIndex(['add', '--refresh', '--', 'design']);
-    return gitWithTempIndex([
+    const diff = gitWithTempIndex([
       'diff-index',
       '--no-ext-diff',
       '--no-renames',
-      '--name-only',
+      '--name-status',
       '-z',
       '--relative',
       head,
       '--',
       'design',
-    ])
-      .split('\0')
-      .filter(Boolean);
+    ]).split('\0');
+    const paths: string[] = [];
+    for (let i = 0; i < diff.length - 1; i += 2) {
+      const path = diff[i + 1] as string;
+      paths.push(path);
+      recordStatus?.(path, diff[i] as string);
+    }
+    return paths;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
