@@ -193,25 +193,23 @@ describe('the studio plugin (FND §8)', () => {
     expect(skill).toMatch(/Run `studio check` again after each edit of `DESIGN.md`/);
   });
 
-  // The help lists each usage form at two spaces of indent, its wrapped flags and description on
-  // the lines below: `render <page>` and `render --all` are two forms with their own flags.
-  const forms: { name: string; text: string }[] = [];
+  // The help lists each usage form at two spaces of indent, then its wrapped flags and its
+  // description below: `render <page>` and `render --all` are two forms with their own flags.
+  // A form's flags are its synopsis: its first column and the bracketed lines that wrap it.
+  const flagsOf = (text: string) => text.match(/(?<![^\s[])--[a-z0-9-]+/g) ?? [];
+  const forms: { name: string; flags: string[] }[] = [];
   for (const line of HELP.split('\n')) {
-    const m = /^ {2}([a-z]+)\b/.exec(line);
-    if (m?.[1]) forms.push({ name: m[1], text: `${line}\n` });
-    else if (forms.length > 0) (forms.at(-1) as { text: string }).text += `${line}\n`;
+    const m = /^ {2}([a-z]+)(?![a-z-])/.exec(line);
+    if (m?.[1]) forms.push({ name: m[1], flags: flagsOf(line.split(/ {3,}/)[0] ?? '') });
+    else if (/^ +\[/.test(line)) forms.at(-1)?.flags.push(...flagsOf(line));
   }
   // A `studio …` mention runs if one form of its command has every flag it passes.
   const runs = (mention: string) => {
-    const m = /^studio (--?[a-z]+|[a-z]+)([\s\S]*)$/.exec(mention);
+    const m = /^studio (--?[a-z]+|[a-z]+)(?![a-z0-9-])([\s\S]*)$/.exec(mention);
     if (!m?.[1]) return false;
     if (m[1] === '--help' || m[1] === 'help') return m[2]?.trim() === '';
-    const flags = m[2]?.match(/--[a-z-]+/g) ?? [];
-    return forms.some(
-      (form) =>
-        form.name === m[1] &&
-        flags.every((flag) => new RegExp(`${flag}(?![a-z-])`).test(form.text)),
-    );
+    const flags = flagsOf(m[2] ?? '');
+    return forms.some((form) => form.name === m[1] && flags.every((f) => form.flags.includes(f)));
   };
 
   test('tells the usage forms of a command apart', () => {
@@ -219,6 +217,12 @@ describe('the studio plugin (FND §8)', () => {
     expect(runs('studio render home --viewport 768')).toBe(true);
     expect(runs('studio render --all --out design/.render/x')).toBe(true);
     expect(runs('studio render --all --viewport 768')).toBe(false);
+    expect(runs('studio render home --out design/.render/a--b')).toBe(true);
+    expect(runs('studio compare b s --max-diff 1')).toBe(true);
+    expect(runs('studio check --json2')).toBe(false);
+    expect(runs('studio check-typo --json')).toBe(false);
+    // `init` names `--extract` in its description too: only its synopsis counts.
+    expect(forms.find((form) => form.name === 'init')?.flags).toEqual(['--extract']);
     expect(runs('studio --help')).toBe(true);
     expect(runs('studio --version')).toBe(false);
     expect(runs('studio deploy')).toBe(false);
