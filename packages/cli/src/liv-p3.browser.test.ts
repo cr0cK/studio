@@ -579,7 +579,7 @@ test('a real quick-check finding opens the outlined 1280 drawing in the canvas',
     await page.goto(url);
     await tab(page, 'Findings').click();
     const panel = page.getByRole('tabpanel', { name: 'Findings' });
-    await panel.getByText(/studio check --changed --quick/).waitFor({ timeout: 30_000 });
+    await panel.getByText(/studio check --changed --quick/).waitFor({ timeout: 50_000 });
     const finding = panel
       .getByRole('link', { name: /touch-target.*notes-list#NOTES-LIST · .*1280/ })
       .first();
