@@ -61,6 +61,7 @@ export function tokenContrast(model: Model): Finding[] {
     }
     test('on-surface', 'background', background.rgba, 4.5);
     for (const role of baseRoles) {
+      if (role === 'scrim') continue;
       if (!colors.has(`on-${role}`)) test(role, 'surface', effective('surface'), 3);
     }
   }

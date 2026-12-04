@@ -390,6 +390,29 @@ describe('token checks', () => {
     });
     at(only(files, 'token-contrast'), light, { pointer: '/color/on-surface-raised' });
   });
+  test('token-contrast: the scrim exemption applies only to scrim over surface', () => {
+    let files = base;
+    for (const file of [light, dark]) {
+      files = editJson(files, file, (j) => {
+        j.color.scrim = { $type: 'color' };
+        setColor(j, 'scrim', '#000000', 0.5);
+      });
+    }
+    expect(run(files)).toEqual([]);
+
+    for (const file of [light, dark]) {
+      files = editJson(files, file, (j) => {
+        j.color['scrim-border'] = { $type: 'color', $value: '{color.scrim}' };
+        j.color['on-scrim'] = { $type: 'color' };
+        setColor(j, 'on-scrim', file === dark ? '#666666' : '#000000');
+      });
+    }
+    const found = only(files, 'token-contrast', 2);
+    const border = at(found, dark, { pointer: '/color/scrim-border' });
+    const text = at(found, dark, { pointer: '/color/on-scrim' });
+    expect(border.message).toMatch(/^scrim-border over surface is .* 3:1 needed$/);
+    expect(text.message).toMatch(/^on-scrim over scrim is .* 4\.5:1 needed$/);
+  });
   test('space-grid: off the grid, name differs from value, too many steps', () => {
     const space = 'design/tokens/space.json';
     const dim = (n: number) => ({ $type: 'dimension', $value: { value: n, unit: 'px' } });
