@@ -253,10 +253,14 @@ export class DartScanner {
       f.members.push(member);
       return member;
     };
-    const untilSemicolon = (from: number): number => {
-      let j = from;
+    const untilSemicolon = (marker: number): number => {
+      let j = marker + 1;
       while (j < limit && (t[j] as Token).text !== ';') {
         j = ['(', '[', '{'].includes((t[j] as Token).text) ? (pair[j] as number) + 1 : j + 1;
+      }
+      if (j >= limit) {
+        const { line } = t[marker] as Token;
+        throw new DartSyntaxError(`ends in the middle of a declaration, at line ${line}`);
       }
       return j;
     };
@@ -280,7 +284,7 @@ export class DartScanner {
         while (k < limit) {
           const x = t[k] as Token;
           if (x.text === '=>') {
-            end = untilSemicolon(k + 1) + 1;
+            end = untilSemicolon(k) + 1;
             bodyStart = k + 1;
             break;
           }
@@ -307,10 +311,7 @@ export class DartScanner {
         return end;
       }
       if (tok.text === '=') {
-        const end = untilSemicolon(j + 1);
-        if ((t[end] as Token | undefined)?.text !== ';') {
-          throw new DartSyntaxError(`ends in the middle of a declaration, at line ${tok.line}`);
-        }
+        const end = untilSemicolon(j);
         make({
           name: (prev as Token).text,
           kind: 'field',
@@ -321,7 +322,7 @@ export class DartScanner {
         return end + 1;
       }
       if (tok.text === '=>') {
-        const end = untilSemicolon(j + 1) + 1;
+        const end = untilSemicolon(j) + 1;
         make({ name: (prev as Token).text, kind: 'func', mods: mods(j - 1), end });
         return end;
       }
@@ -1007,10 +1008,7 @@ export class DartScanner {
     let i = start;
     let groupEnd = -1;
     let chunk: number[] = [];
-    // The commas inside the `<...>` of a parameter's type do not end it.
-    let angle = 0;
     const flush = () => {
-      angle = 0;
       const eq = chunk.findIndex((x) => (t[x] as Token).text === '=');
       const part = eq < 0 ? chunk : chunk.slice(0, eq);
       let name: string | undefined;
@@ -1045,14 +1043,18 @@ export class DartScanner {
         i++;
         continue;
       }
-      if (tok.text === ',' && angle === 0) {
+      if (tok.text === ',') {
         flush();
         i++;
         continue;
       }
-      // `<` opens a type's arguments after a name (or `const`), not in `1 < 2`.
-      if (tok.text === '<' && prev?.type === 'ident') angle++;
-      else if (tok.text === '>' && angle > 0) angle--;
+      if (tok.text === '<') {
+        const close = endOfTypeArguments(f, i, end);
+        if (close !== undefined) {
+          i = close;
+          continue;
+        }
+      }
       if (['(', '[', '{'].includes(tok.text)) {
         // A nested bracket: its content is not a parameter name; keep the opener's neighbors only.
         i = (pair[i] as number) + 1;
@@ -1064,6 +1066,22 @@ export class DartScanner {
     flush();
     return names;
   }
+}
+
+/** Skips a balanced type argument list. A comparison in a default can also start with `<`. */
+function endOfTypeArguments(f: SourceFile, start: number, end: number): number | undefined {
+  const { tokens, pair } = f;
+  let depth = 1;
+  for (let i = start + 1; i < end; i++) {
+    const tok = tokens[i] as Token;
+    if (tok.text === '<') depth++;
+    else if (tok.text === '>') {
+      if (--depth === 0) return i + 1;
+    } else if (tok.text === '(') i = pair[i] as number;
+    else if (tok.type !== 'ident' && tok.text !== ',' && tok.text !== '?' && tok.text !== '.')
+      break;
+  }
+  return undefined;
 }
 
 function pairBrackets(tokens: Token[]): Int32Array {
