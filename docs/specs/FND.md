@@ -4,6 +4,7 @@ status: done
 version: v0.1
 created: 2026-12-02
 tracking: "#3"
+amended: [v0.2]
 ---
 
 # studio — FND specification
@@ -118,9 +119,9 @@ where the code goes.
   - Both theme files hold exactly the same paths.
 - **Contrast**: each `on-<role>` and `on-<role>-<variant>` over its `<role>`, and `on-surface`
   over `background`, is at least 4.5:1 in each theme; each non-text role over `surface` is at
-  least 3:1. A color with alpha is composited over the role it is checked against, itself
-  composited over `background` first. A pair
-  below is a `token-contrast` finding.
+  least 3:1, except `scrim`, which is neither text nor a boundary: the text drawn over a scrim is
+  checked by `axe` (§4.2). A color with alpha is composited over the role it is checked against,
+  itself composited over `background` first. A pair below is a `token-contrast` finding.
 - **Space**: `space.<n>` dimensions, where `<n>` is the value in px; each a multiple of 4, plus
   `space.0`. At most 10 steps. A value off the grid, or a name that differs from the value, is a
   `space-grid` finding.
@@ -136,6 +137,9 @@ where the code goes.
   - `type-roles` counts only `typography` tokens as roles.
   - A `fontFamily` token may carry `$extensions.studio.fontFiles`, mapping a weight to a file
     under `design/fonts/`. A missing file is an `asset` finding.
+  - The first family of a type role, resolved in the light theme, with no `fontFiles` entry is an
+    `asset` warning, since HOF's export fails on it. So is a `.ttf`, `.otf`, `.woff` or `.woff2`
+    file under `design/fonts/` that no `fontFiles` entry maps.
 - **Radius** and **elevation**: free scales, each at most 6 steps. Elevation is `shadow`. A scale
   with more than 6 steps is a `schema` finding.
 - **Size classes**: `size-class.json` holds exactly `size-class.compact`, `size-class.medium`
