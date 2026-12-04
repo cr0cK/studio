@@ -2,7 +2,7 @@ import { buildBundle, type PlannedReference, referencePlan } from '@studio/core'
 import { chromium } from 'playwright';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { renderReferences } from './references.js';
-import { demoFonts, errorIds, fontedFiles, load, renderChecks, replaceIn } from './test-support.js';
+import { demoFonts, fontedFiles, load, replaceIn } from './test-support.js';
 import { isolateTempDir } from './test-temp.js';
 import { KitWorker } from './worker-client.js';
 
@@ -188,25 +188,6 @@ describe('references (HOF §6)', () => {
       const a = await references(fontedFiles(), ['NOTES-LIST'], filter);
       const b = await references(fontedFiles(), ['NOTES-LIST'], filter);
       expect(a.references.map((r) => r.html)).toEqual(b.references.map((r) => r.html));
-    },
-    TIMEOUT,
-  );
-
-  test(
-    'a state whose render check fails only at 768 fails, though `studio check` passes it',
-    async () => {
-      // 768 is no width of FND's checks (600 and 839 are): a rule that bites at exactly 768 hides from them.
-      const files = fontedFiles((f) => {
-        f['design/kit/web/IconButton.css'] +=
-          `\n@media (width: 768px) { .icon-button { width: 12px; height: 12px; min-width: 0; min-height: 0; padding: 0; } }\n`;
-      });
-      const checked = await renderChecks(files, { pages: ['notes-list'], fonts: demoFonts() });
-      expect(errorIds(checked)).toEqual([]);
-      const { findings } = await references(files, ['NOTES-LIST']);
-      const errors = findings.filter((f) => f.severity === 'error');
-      expect(errors.length).toBeGreaterThan(0);
-      expect(errors.every((f) => f.viewport === '768' || f.message.includes('768'))).toBe(true);
-      expect(errors.map((f) => f.check)).toContain('touch-target');
     },
     TIMEOUT,
   );

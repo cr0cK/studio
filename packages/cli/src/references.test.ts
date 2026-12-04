@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { loadModel, referencePlan } from '@studio/core';
 import { renderReferences } from '@studio/critic';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import type { ExportRefusal } from './export.js';
 import { type Io, main } from './index.js';
 import { addDemoFonts, protoPage } from './test-support.js';
 
@@ -27,9 +28,19 @@ afterAll(() => {
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 
+function project() {
+  const dir = mkdtempSync(join(tmpdir(), 'studio-ref-'));
+  made.push(dir);
+  cpSync(FIXTURE, join(dir, 'design'), { recursive: true });
+  addDemoFonts(join(dir, 'design'));
+  git(dir, 'init', '-q');
+  return dir;
+}
+
 async function run(cwd: string, argv: string[]) {
   let out = '';
   let err = '';
+  let refusal: ExportRefusal | undefined;
   const io: Io = {
     cwd,
     stdout: (t) => {
@@ -38,9 +49,12 @@ async function run(cwd: string, argv: string[]) {
     stderr: (t) => {
       err += t;
     },
+    exportRefusal: (value) => {
+      refusal = value;
+    },
   };
   const code = await main(argv, io);
-  return { code, out, err };
+  return { code, out, err, refusal };
 }
 
 describe('references of the demo model, with a real browser (HOF-P2 acceptance)', () => {
@@ -49,11 +63,7 @@ describe('references of the demo model, with a real browser (HOF-P2 acceptance)'
   let exported: { code: number; out: string; err: string };
 
   beforeAll(async () => {
-    dir = mkdtempSync(join(tmpdir(), 'studio-ref-'));
-    made.push(dir);
-    cpSync(FIXTURE, join(dir, 'design'), { recursive: true });
-    addDemoFonts(join(dir, 'design'));
-    git(dir, 'init', '-q');
+    dir = project();
     bundle = join(dir, 'out');
     exported = await run(dir, ['export', 'notes', '--out', 'out']);
   }, TIMEOUT);
@@ -144,6 +154,49 @@ describe('references of the demo model, with a real browser (HOF-P2 acceptance)'
     TIMEOUT,
   );
 });
+
+test(
+  'export rejects unnamed controls at the 768 reference even when studio check passes',
+  async () => {
+    const dir = project();
+    const contractPath = join(dir, 'design/kit/IconButton.json');
+    const contract = JSON.parse(readFileSync(contractPath, 'utf8'));
+    // The gate measures medium widths but only the 768 reference runs axe at this size class.
+    contract.variants = { name: ['named', 'unnamed'] };
+    contract.adapt = { medium: { variant: { name: 'unnamed' } } };
+    writeFileSync(contractPath, JSON.stringify(contract));
+
+    const implPath = join(dir, 'design/kit/web/IconButton.tsx');
+    const impl = readFileSync(implPath, 'utf8')
+      .replace('{ state, props }', '{ variant, state, props }')
+      .replace(
+        'aria-label={String(props.label)}',
+        'aria-label={variant.name === "unnamed" ? undefined : String(props.label)}',
+      );
+    writeFileSync(implPath, impl);
+
+    const checked = await run(dir, ['check']);
+    expect(checked.code, checked.err + checked.out).toBe(0);
+
+    const exported = await run(dir, ['export', 'notes', '--out', 'out']);
+    expect(exported.code, exported.err + exported.out).toBe(1);
+    expect(exported.err).toContain('the references of notes do not check');
+    const errors = (exported.refusal?.findings ?? []).filter(
+      (finding) => finding.severity === 'error',
+    );
+    expect(errors.length).toBeGreaterThan(0);
+    for (const error of errors) {
+      expect(error).toMatchObject({
+        check: 'axe',
+        component: 'IconButton',
+        viewport: '768',
+        theme: 'light',
+        message: expect.stringMatching(/^(button-name|link-name): .* \(at 768\)$/),
+      });
+    }
+  },
+  TIMEOUT,
+);
 
 function* walk(root: string, rel = ''): Generator<{ rel: string; full: string }> {
   for (const entry of readdirSync(join(root, rel), { withFileTypes: true })) {
