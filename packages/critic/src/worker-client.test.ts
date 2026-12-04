@@ -86,3 +86,29 @@ test('reload is serialized, retains the built kit, clears stress data, and survi
     worker.close();
   }
 });
+
+test('bundles plain JS helpers (.js, .mjs, .cjs) imported by a kit component', async () => {
+  const files = demoFiles();
+  files['design/kit/web/leaf.cjs'] =
+    "const React = require('react'); exports.suffix = 'cjs'; exports.el = () => React.createElement('i', null, 'react-cjs');\n";
+  files['design/kit/web/mid.mjs'] = 'export const tag = "mjs";\n';
+  files['design/kit/web/fmt.js'] =
+    "import { tag } from './mid.mjs'; import leaf from './leaf.cjs'; export const fmt = () => tag + '-' + leaf.suffix; export const el = leaf.el;\n";
+  files['design/kit/web/Button.tsx'] =
+    "import { el, fmt } from './fmt.js'; export default function Button() { return <span>{fmt()}-{el()}</span>; }\n";
+  const worker = new KitWorker(files, {}, 10_000);
+  try {
+    const { html } = await worker.render({
+      pageId: '@kit:Button',
+      stateIndex: 0,
+      viewport: { id: '1280', width: 1280, height: 800 },
+      theme: 'light',
+      withLayout: false,
+      hrefs: {},
+    });
+    expect(html).toContain('mjs-cjs');
+    expect(html).toContain('react-cjs');
+  } finally {
+    worker.close();
+  }
+});

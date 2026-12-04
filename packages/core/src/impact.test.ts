@@ -332,6 +332,25 @@ describe('import forms in helpers', () => {
     expect(impactOf(load(files), 'design/kit/web/shared.css').pages).toContain('settings');
   });
 
+  test('plain JS helpers (.js, .jsx, .mjs, .cjs) are followed in kitImportGraph and impactOf', () => {
+    const files = notesModel();
+    files['design/kit/web/leaf.cjs'] = 'module.exports = { label: "ok" };\n';
+    files['design/kit/web/mid.mjs'] = "export * from './leaf.cjs';\n";
+    files['design/kit/web/fmt.js'] = "export { label } from './mid.mjs';\n";
+    files['design/kit/web/badge.jsx'] = 'export const Badge = () => null;\n';
+    files['design/kit/web/Switch.tsx'] =
+      `import './fmt.js';\nimport './badge.jsx';\n${files['design/kit/web/Switch.tsx']}`;
+    const model = load(files);
+    for (const helper of [
+      'design/kit/web/fmt.js',
+      'design/kit/web/badge.jsx',
+      'design/kit/web/mid.mjs',
+      'design/kit/web/leaf.cjs',
+    ]) {
+      expect(impactOf(model, helper).pages, helper).toContain('settings');
+    }
+  });
+
   test('a record the substituted collections never held stays closed under stress', () => {
     const files = notesModel();
     const file = 'design/pages/notes/notes-list.json';

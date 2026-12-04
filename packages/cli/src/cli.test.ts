@@ -17,8 +17,9 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findingSchema } from '@studio/core';
+import { readDesignFiles } from '@studio/server';
 import { afterEach, describe, expect, test } from 'vitest';
-import { readSeedFiles } from './design-dir.js';
+import { readHeadFiles, readSeedFiles } from './design-dir.js';
 import { type Critic, HELP, main } from './index.js';
 import { addDemoFonts, noBrowserReferences } from './test-support.js';
 
@@ -816,4 +817,28 @@ test('help lists the commands; an unknown command exits 2', async () => {
   expect(HELP).toContain('ia');
   expect((await run(tmpdir(), 'nope')).code).toBe(2);
   expect((await run(tmpdir())).code).toBe(0);
+});
+
+test('readHeadFiles reads the same text extensions (.js, .jsx, .mjs, .cjs) as readDesignFiles', () => {
+  const dir = project();
+  for (const [file, content] of [
+    ['design/kit/web/a.js', 'export const a = 1;\n'],
+    ['design/kit/web/b.jsx', 'export const B = () => <span />;\n'],
+    ['design/kit/web/c.mjs', 'export const c = 3;\n'],
+    ['design/kit/web/d.cjs', 'module.exports = { d: 4 };\n'],
+  ] as const) {
+    writeFileSync(join(dir, file), content);
+  }
+  execFileSync('git', ['add', 'design'], { cwd: dir });
+  execFileSync('git', ['commit', '-q', '-m', 'design: add js helpers'], {
+    cwd: dir,
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    },
+  });
+  expect(readHeadFiles(dir)).toEqual(readDesignFiles(dir));
 });

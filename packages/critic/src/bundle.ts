@@ -16,6 +16,8 @@ const LOADERS: Partial<Record<string, Loader>> = {
   '.tsx': 'tsx',
   '.jsx': 'jsx',
   '.js': 'js',
+  '.mjs': 'js',
+  '.cjs': 'js',
   '.json': 'json',
 };
 
@@ -27,11 +29,22 @@ function plugin(files: Record<string, string>): Plugin {
         path: args.path.slice('studio:'.length),
         namespace: 'studio',
       }));
-      b.onResolve({ filter: /^react$/ }, () => ({ path: REACT, external: true }));
-      b.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({
-        path: JSX_RUNTIME,
+      b.onResolve({ filter: /^studio-external:/ }, (args) => ({
+        path: args.path === 'studio-external:react' ? REACT : JSX_RUNTIME,
         external: true,
       }));
+      b.onResolve({ filter: /^(react|react\/jsx-runtime)$/ }, (args) => ({
+        path: args.path,
+        namespace: 'studio-react',
+      }));
+      b.onLoad({ filter: /.*/, namespace: 'studio-react' }, (args) => {
+        // Shim React through ESM re-exports so CommonJS kit helpers (`require('react')`) work in ESM output.
+        const ext = `studio-external:${args.path}`;
+        return {
+          contents: `import m from ${JSON.stringify(ext)}; export * from ${JSON.stringify(ext)}; export default m;`,
+          loader: 'js',
+        };
+      });
       b.onResolve({ filter: /^\.{1,2}\// }, (args) => {
         // The worker can preview shared files in this snapshot. Source checks enforce FND §2.5.
         const { path } = resolveKitImport(files, args.importer, args.path, 'design');

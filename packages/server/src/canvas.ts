@@ -387,6 +387,11 @@ export class Canvas {
         () => {
           this.generation = this.findings?.changed() ?? 0;
         },
+        {
+          onRecover: () => {
+            this.findings?.render('watch', []);
+          },
+        },
       );
     } catch (error) {
       this.unreadable('watch', error);

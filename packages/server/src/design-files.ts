@@ -4,6 +4,9 @@ import { join, relative, sep } from 'node:path';
 const TEXT = /\.(?:json|md|tsx?|jsx?|mjs|cjs|css|svg)$/;
 const SKIPPED_DIRS = new Set(['.studio', '.render', '.export', 'extract', 'node_modules']);
 
+/** Whether `path` under `design/` is read as UTF-8 text rather than treated as binary. */
+export const isDesignTextFile = (path: string): boolean => TEXT.test(path);
+
 /**
  * Every file of `design/` as a map of `design/…` paths to contents. Non-text files such as fonts
  * are listed with empty content.
@@ -17,7 +20,7 @@ export function readDesignFiles(root: string): Record<string, string> {
         if (!SKIPPED_DIRS.has(entry.name) || dir !== join(root, 'design')) walk(full);
       } else if (entry.isFile()) {
         const path = relative(root, full).split(sep).join('/');
-        files[path] = TEXT.test(entry.name) ? readFileSync(full, 'utf8') : '';
+        files[path] = isDesignTextFile(entry.name) ? readFileSync(full, 'utf8') : '';
       }
     }
   };
