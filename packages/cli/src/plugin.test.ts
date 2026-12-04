@@ -271,7 +271,7 @@ describe('the studio plugin (FND §8)', () => {
     );
     expect(skill).toMatch(/apply the settings the brief states to `design\/studio.json`/);
     expect(agent('tokens')).toMatch(
-      /you own `design\/fonts\/`[\s\S]*mkdir design\/fonts[\s\S]*cp <source>/,
+      /you own `design\/fonts\/`[\s\S]*`studio font-install <source>`/,
     );
   });
 
@@ -292,8 +292,8 @@ describe('the studio plugin (FND §8)', () => {
     expect(step).toMatch(/only token files need to be restored/);
     expect(step).not.toMatch(/`(?:cp|mkdir)\s/);
     const tokens = agent('tokens');
-    expect(tokens).toContain('`mkdir design/fonts/direction-<n>`');
-    expect(tokens).toContain('`cp <source> design/fonts/direction-<n>/<same file name>`');
+    expect(tokens).toContain('`studio font-install <source> --direction <n>`');
+    expect(tokens).not.toMatch(/`(?:cp|mkdir)\s/);
     expect(tokens).toMatch(/Map each weight in `fontFiles` to `direction-<n>\/<file>`/);
     for (const text of [step, tokens]) {
       expect(text).not.toMatch(/\brm\b|\bcp\s+design\/\.render\b/);
@@ -326,14 +326,14 @@ describe('the studio plugin (FND §8)', () => {
   const flagsOf = (text: string) => text.match(/(?<![^\s['"])--[\w-]+/g) ?? [];
   const forms: { name: string; flags: string[] }[] = [];
   for (const line of HELP.split('\n')) {
-    const m = /^ {2}([a-z]+)(?![a-z-])/.exec(line);
+    const m = /^ {2}([a-z]+(?:-[a-z]+)*)(?![a-z-])/.exec(line);
     if (m?.[1]) forms.push({ name: m[1], flags: flagsOf(line.split(/ {3,}/)[0] ?? '') });
     else if (/^ +\[/.test(line))
       forms.at(-1)?.flags.push(...flagsOf(line.trimStart().split(/ {3,}/)[0] ?? ''));
   }
   // A `studio …` mention runs if one form of its command has every flag it passes.
   const runs = (mention: string) => {
-    const m = /^studio (--?[a-z]+|[a-z]+)(?![\w-])([\s\S]*)$/.exec(mention);
+    const m = /^studio (--?[a-z]+|[a-z]+(?:-[a-z]+)*)(?![\w-])([\s\S]*)$/.exec(mention);
     if (!m?.[1]) return false;
     if (m[1] === '--help' || m[1] === 'help') return m[2]?.trim() === '';
     const flags = flagsOf(m[2] ?? '');

@@ -112,6 +112,7 @@ const STUDIO_PERMISSIONS = {
     'Bash(studio render:*)',
     'Bash(studio impact:*)',
     'Bash(studio fixtures:*)',
+    'Bash(studio font-install:*)',
     'Bash(studio ia:*)',
     'Bash(studio extract:*)',
     'Bash(studio inbox:*)',
@@ -449,6 +450,12 @@ describe('studio up: the art director session (LIV §1)', () => {
             if (command !== 'studio init')
               expect(matchesAllowRule(command), `${file}: ${command}`).toBe(true);
           }
+        }
+        if (file === join(agents, 'tokens.md')) {
+          const blocked = [...text.matchAll(/`((?:mkdir|cp) [^`]+)`/g)]
+            .map(([, command]) => command as string)
+            .filter((command) => !matchesAllowRule(command));
+          expect(blocked, 'font installation commands refused by studio up').toEqual([]);
         }
       }
     } finally {

@@ -1,6 +1,7 @@
 import { type ExecFileSyncOptions, execFileSync } from 'node:child_process';
 import {
   closeSync,
+  constants,
   fchmodSync,
   fstatSync,
   lstatSync,
@@ -9,13 +10,14 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  readSync,
   realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IGNORED_DIRS, isScanned } from '@studio/core';
 
@@ -172,6 +174,83 @@ function requireWriteDirectory(path: string, name: string): void {
   const stat = lstatSync(path);
   if (stat.isSymbolicLink()) throw new Error(`${name} is a symbolic link`);
   if (!stat.isDirectory()) throw new Error(`${name} is not a directory`);
+}
+
+function makeWriteDirectory(path: string): void {
+  try {
+    mkdirSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
+  requireWriteDirectory(path, path);
+}
+
+const SFNT_SIGNATURES = ['\0\x01\0\0', 'true', 'OTTO', 'ttcf'];
+const FONT_SIGNATURES: ReadonlyMap<string, string[]> = new Map([
+  ['.ttf', SFNT_SIGNATURES],
+  ['.otf', SFNT_SIGNATURES],
+  ['.woff', ['wOFF']],
+  ['.woff2', ['wOF2']],
+]);
+
+function readFontAsset(path: string): Buffer {
+  const name = basename(path);
+  const ext = extname(name).toLowerCase();
+  const signatures = FONT_SIGNATURES.get(ext);
+  // HOF §2 collects LICENSE and OFL files next to the fonts.
+  const license = /^(?:LICENSE|OFL)/.test(name) && ['', '.txt', '.md'].includes(ext);
+  if (!signatures && !license)
+    throw new Error(`unsupported font extension or license name: ${name}`);
+
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(`${name} is not a regular file`);
+    if (signatures) {
+      const signature = Buffer.alloc(4);
+      if (
+        readSync(fd, signature, 0, signature.length, 0) !== signature.length ||
+        !signatures.includes(signature.toString('latin1'))
+      ) {
+        throw new Error(`${name} has an invalid font signature`);
+      }
+    }
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Installs a brief asset under design/fonts without accepting a destination path. */
+export function installFontAsset(design: string, source: string, direction?: string): string {
+  if (direction !== undefined && !/^[1-9][0-9]*$/.test(direction)) {
+    throw new Error('--direction must be a positive integer without leading zeros');
+  }
+  const fonts = join(design, 'fonts');
+  const parent = direction === undefined ? fonts : join(fonts, `direction-${direction}`);
+  const target = safeEntryPath(parent, basename(source));
+  const content = readFontAsset(source);
+  const checkDesign = () => requireWriteDirectory(design, 'design');
+  const checkFonts = () => {
+    checkDesign();
+    requireWriteDirectory(fonts, 'design/fonts');
+  };
+  // As with extraction, recheck ancestry before mutations made through Node's path APIs.
+  const checkParent = () => {
+    checkFonts();
+    if (parent !== fonts) requireWriteDirectory(parent, parent);
+  };
+  checkDesign();
+  makeWriteDirectory(fonts);
+  if (parent !== fonts) {
+    checkFonts();
+    makeWriteDirectory(parent);
+  }
+  checkParent();
+  const stat = lstatSync(target, { throwIfNoEntry: false });
+  if (stat?.isSymbolicLink()) throw new Error(`${target} is a symbolic link`);
+  if (stat && !stat.isFile()) throw new Error(`${target} is not a regular file`);
+  writeFilesReplacing([[target, content]], checkParent);
+  return `design/${relative(design, target).split(sep).join('/')}`;
 }
 
 function releaseExtractionLock(lock: string, fd: number, checkParent: () => void): void {

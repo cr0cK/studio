@@ -35,6 +35,10 @@ The `studio` command.
   cannot run (an unknown state, theme or viewport, an empty selection, a reference missing from the bundle, a
   shot that is not a PNG).
 - `studio fixtures` (rewrites the derived fixture sets), `studio ia` (rewrites `design/IA.md`).
+- `studio font-install <source> [--direction <n>]` installs a `.ttf`, `.otf`, `.woff`, or `.woff2`
+  font, or a `LICENSE` or `OFL` file with no extension, `.txt`, or `.md`. It keeps the source file
+  name and prints its installed path under `design/fonts/` or `design/fonts/direction-<n>/`.
+  Relative source paths are resolved from the working directory.
 - `studio up [--no-agent] [--inbox] [--open]` (LIV): the live studio. It takes `design/.studio/lock` (one studio per
   checkout), serves the page on `127.0.0.1`, port 4600 or the next free one up to 4619, prints
   `http://127.0.0.1:<port>/?t=<token>` and runs the art director's `claude` session in the same terminal:

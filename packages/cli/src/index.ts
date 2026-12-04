@@ -3,6 +3,7 @@ import {
   runCheck,
   runExtract,
   runFixtures,
+  runFontInstall,
   runIa,
   runImpact,
   runInit,
@@ -22,6 +23,8 @@ Commands:
                                --extract, also scan the paths (Dart, CSS) into design/extract/
   extract <path>...            Scan the paths again; writes only design/extract/
   fixtures                     Rewrite the derived fixture sets of every entity
+  font-install <source> [--direction <n>]
+                               Install a font or its LICENSE/OFL file under design/fonts/
   check [<page>...] [--changed] [--quick] [--json]
                                Run the model checks and the render checks of design/
   render <page>[#<STATE>] [--viewport <id or width>] [--theme light|dark] [--out <dir>] [--json]
@@ -52,6 +55,8 @@ export async function main(argv: string[], io: Io): Promise<number> {
       return runExtract(args, io);
     case 'fixtures':
       return runFixtures(args, io);
+    case 'font-install':
+      return runFontInstall(args, io);
     case 'check':
       return runCheck(args, io);
     case 'render':

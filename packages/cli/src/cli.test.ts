@@ -95,6 +95,105 @@ const edit = (dir: string, path: string, fn: (json: Json) => void) => {
   writeFileSync(file, `${JSON.stringify(json, null, 2)}\n`);
 };
 
+describe('studio font-install', () => {
+  const sources = fileURLToPath(new URL('../../core/fixtures/fonts', import.meta.url));
+  const font = join(sources, 'Sans-400.ttf');
+
+  test.each([
+    { destination: 'Brief Font.ttf', args: [] },
+    { destination: 'direction-2/Brief Font.ttf', args: ['--direction', '2'] },
+  ])('installs the font for type.json at $destination', async ({ destination, args }) => {
+    const root = project();
+    const brief = join(root, 'brief');
+    mkdirSync(brief);
+    rmSync(join(root, 'design/fonts'), { recursive: true });
+    cpSync(font, join(brief, 'Brief Font.ttf'));
+    const installed = await run(brief, 'font-install', 'Brief Font.ttf', ...args);
+    expect(installed).toEqual({ code: 0, out: `design/fonts/${destination}\n`, err: '' });
+    const installedFont = join(root, 'design/fonts', destination);
+    expect(readFileSync(installedFont)).toEqual(readFileSync(font));
+    writeFileSync(installedFont, 'previous font');
+    expect(await run(brief, 'font-install', 'Brief Font.ttf', ...args)).toEqual(installed);
+    expect(readFileSync(installedFont)).toEqual(readFileSync(font));
+
+    const license = join(root, 'OFL.txt');
+    const licenseBytes = Buffer.from('Copyright © Studio\r\n', 'latin1');
+    writeFileSync(license, licenseBytes);
+    expect((await run(root, 'font-install', license, ...args)).code).toBe(0);
+    expect(
+      readFileSync(join(root, 'design/fonts', destination.replace('Brief Font.ttf', 'OFL.txt'))),
+    ).toEqual(licenseBytes);
+    for (const file of ['Sans-700.ttf', 'Mono-400.ttf']) {
+      expect((await run(root, 'font-install', join(sources, file), ...args)).code).toBe(0);
+    }
+    edit(root, 'design/tokens/type.json', (j) => {
+      j.type.family.sans.$extensions.studio.fontFiles = {
+        400: destination,
+        700: destination.replace('Brief Font.ttf', 'Sans-700.ttf'),
+      };
+      j.type.family.mono.$extensions.studio.fontFiles = {
+        400: destination.replace('Brief Font.ttf', 'Mono-400.ttf'),
+      };
+    });
+    expect(await run(root, 'check', '--quick')).toMatchObject({ code: 0, out: 'no findings\n' });
+  });
+
+  test('refuses traversal, unsupported file types, and a symlink source', async () => {
+    const root = project();
+    rmSync(join(root, 'design/fonts'), { recursive: true });
+    cpSync(font, join(root, 'unsupported.bin'));
+    writeFileSync(join(root, 'fake.ttf'), 'not a font');
+    symlinkSync(font, join(root, 'linked.ttf'));
+    for (const [args, error] of [
+      [[font, '--direction', '../escape'], /positive integer/],
+      [[font, '--direction', '01'], /positive integer/],
+      [['unsupported.bin'], /font extension/],
+      [['fake.ttf'], /font signature/],
+      [['linked.ttf'], /symbolic link|ELOOP/],
+    ] as const) {
+      expect(await run(root, 'font-install', ...args)).toMatchObject({ code: 2, err: error });
+    }
+    expect(existsSync(join(root, 'design/fonts'))).toBe(false);
+  });
+
+  test('preserves a directory at the destination filename', async () => {
+    const root = project();
+    const target = join(root, 'design/fonts/direction-2/Sans-400.ttf');
+    mkdirSync(target, { recursive: true });
+    const contents = join(target, 'untouched');
+    writeFileSync(contents, 'keep');
+
+    expect(await run(root, 'font-install', font, '--direction', '2')).toMatchObject({
+      code: 2,
+      err: /not a regular file/,
+    });
+    expect(readFileSync(contents, 'utf8')).toBe('keep');
+  });
+
+  test.each(['fonts', 'fonts/direction-2', 'fonts/direction-2/Sans-400.ttf'])(
+    'refuses a symbolic link at design/%s',
+    async (link) => {
+      const root = project();
+      const outside = emptyRepo('outside', false);
+      const target = join(root, 'design', link);
+      const isFile = link.endsWith('.ttf');
+      const external = join(outside, 'untouched');
+      writeFileSync(external, 'keep');
+      if (isFile) mkdirSync(join(root, 'design/fonts/direction-2'));
+      rmSync(target, { recursive: true, force: true });
+      symlinkSync(isFile ? external : outside, target);
+
+      expect(await run(root, 'font-install', font, '--direction', '2')).toMatchObject({
+        code: 2,
+        err: /symbolic link/,
+      });
+      expect(lstatSync(target).isSymbolicLink()).toBe(true);
+      expect(readdirSync(outside)).toEqual(['untouched']);
+      expect(readFileSync(external, 'utf8')).toBe('keep');
+    },
+  );
+});
+
 describe('studio check', () => {
   test('exits 0 on a clean model', async () => {
     const { code, out } = await run(project(), 'check');

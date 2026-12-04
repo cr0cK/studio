@@ -24,6 +24,7 @@ import {
   changedFiles,
   findDesignRoot,
   inGitRepository,
+  installFontAsset,
   mainCheckoutRoot,
   readHeadFiles,
   readSeedFiles,
@@ -471,6 +472,26 @@ export function runExtract(args: string[], io: Io): number {
     return cannotRun(io, (error as Error).message);
   }
   return publishExtraction(design, scan, io);
+}
+
+export function runFontInstall(args: string[], io: Io): number {
+  const [source, flag, direction] = args;
+  if (!source || (args.length !== 1 && (args.length !== 3 || flag !== '--direction'))) {
+    return cannotRun(io, 'usage: studio font-install <source> [--direction <n>]');
+  }
+  const where = locate(io);
+  if ('error' in where) return cannotRun(io, where.error);
+  try {
+    const installed = installFontAsset(
+      join(where.root, 'design'),
+      resolve(io.cwd, source),
+      direction,
+    );
+    io.stdout(`${installed}\n`);
+    return EXIT.ok;
+  } catch (error) {
+    return cannotRun(io, (error as Error).message);
+  }
 }
 
 /** `studio fixtures`: rewrites the derived fixture sets of every entity (FND §2.4). */
