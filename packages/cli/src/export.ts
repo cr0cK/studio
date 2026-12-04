@@ -30,7 +30,6 @@ import {
   changedFiles,
   extractDesignAt,
   findDesignRoot,
-  ignoredFiles,
   inGitRepository,
   possiblyHiddenChanges,
   resolveCommit,
@@ -78,13 +77,10 @@ function isDirty(root: string, head: string | null): boolean {
     f.startsWith('design/.render/') ||
     f.startsWith('design/.studio/'); // a running studio's files (LIV)
   try {
-    const changes = changedFiles(root, head);
+    const changes = changedFiles(root, head, { includeIgnored: true });
     if (!changes) return true;
-    // An ignored file (a font under an ignored `design/fonts/`) goes into the bundle but not the commit.
-    const ignored = ignoredFiles(root);
-    if (!ignored) return true;
     return (
-      [...changes.present, ...changes.removed, ...ignored].some((f) => !own(f)) ||
+      [...changes.present, ...changes.removed].some((f) => !own(f)) ||
       possiblyHiddenChanges(root, head).some((f) => !own(f))
     );
   } catch {

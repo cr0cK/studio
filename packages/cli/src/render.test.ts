@@ -212,6 +212,30 @@ describe('studio check --changed', () => {
     expect((await pagesOf(dir)).calls).toHaveLength(0);
   });
 
+  test.each([false, true])(
+    'compares a file removed from the index to HEAD (ignored: %s)',
+    async (ignored) => {
+      const dir = project();
+      const css = 'design/kit/web/Switch.css';
+      const file = join(dir, css);
+      const original = readFileSync(file, 'utf8');
+      commit(dir);
+      if (ignored) {
+        writeFileSync(join(dir, '.gitignore'), `/${css}\n`);
+        commit(dir);
+      }
+      execFileSync('git', ['rm', '-q', '--cached', '--', css], { cwd: dir });
+      expect(readFileSync(file, 'utf8')).toBe(original);
+      expect((await pagesOf(dir)).calls.map((call) => call.pages)).toEqual([]);
+
+      writeFileSync(file, `${original}\n`);
+      expect((await pagesOf(dir)).calls[0]?.pages).toEqual(['settings']);
+
+      rmSync(file);
+      expect((await pagesOf(dir)).calls[0]?.pages).toEqual(['settings']);
+    },
+  );
+
   test('a deleted file is read on HEAD, a renamed one on both sides', async () => {
     const dir = project(commit);
     rmSync(join(dir, 'design/kit/web/Switch.css'));

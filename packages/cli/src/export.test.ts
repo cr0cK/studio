@@ -184,6 +184,28 @@ describe('studio export', () => {
     );
   });
 
+  test.each([false, true])(
+    'compares a file removed from the index to HEAD for export (ignored: %s)',
+    async (ignored) => {
+      const dir = project();
+      const file = 'design/pages/notes/notes-list.json';
+      const original = readFileSync(join(dir, file), 'utf8');
+      if (ignored) {
+        writeFileSync(join(dir, '.gitignore'), `/${file}\n`);
+        commit(dir);
+      }
+      git(dir, 'rm', '--cached', '--', file);
+      expect(readFileSync(join(dir, file), 'utf8')).toBe(original);
+      const dirty = () => JSON.parse(readFileSync(join(dir, 'out', 'bundle.json'), 'utf8')).dirty;
+      expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+      expect(dirty()).toBe(false);
+
+      writeFileSync(join(dir, file), `${original}\n`);
+      expect((await run(dir, ['export', 'notes', '--out', 'out'])).code).toBe(0);
+      expect(dirty()).toBe(true);
+    },
+  );
+
   test.each(['--assume-unchanged', '--skip-worktree'])(
     'detects tracked edits hidden by %s',
     async (flag) => {
