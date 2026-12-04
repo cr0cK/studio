@@ -77,6 +77,41 @@ test('keeps grouped color fields from the imported theme declaration', () => {
   ]);
 });
 
+test('keeps unresolved colors from a re-exported theme declaration', () => {
+  const { items, skipped } = scanSources({
+    'other.dart': `
+      class PaletteTokens {
+        const PaletteTokens({required this.bg});
+        final double bg;
+      }
+    `,
+    'tokens.dart': `
+      class PaletteTokens {
+        const PaletteTokens({required this.bg});
+        final Color bg;
+      }
+    `,
+    'palette.dart': "export 'tokens.dart';",
+    'use.dart': `
+      import 'palette.dart';
+      void configure(Color? bg, PaletteTokens original) {
+        final palette = PaletteTokens(bg: bg ?? original.bg);
+      }
+    `,
+  });
+
+  expect(skipped).toEqual([]);
+  expect(items).toEqual([
+    {
+      kind: 'color',
+      name: 'configure.palette.bg',
+      raw: 'bg ?? original.bg',
+      value: null,
+      locations: ['use.dart:4'],
+    },
+  ]);
+});
+
 test('keeps the names of parenthesized theme instances in the same function', () => {
   const { items, skipped } = scanSources({
     'theme.dart': `
