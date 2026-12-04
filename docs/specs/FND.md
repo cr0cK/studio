@@ -119,9 +119,10 @@ where the code goes.
   - Both theme files hold exactly the same paths.
 - **Contrast**: each `on-<role>` and `on-<role>-<variant>` over its `<role>`, and `on-surface`
   over `background`, is at least 4.5:1 in each theme; each non-text role over `surface` is at
-  least 3:1, except `scrim`, which is neither text nor a boundary: the text drawn over a scrim is
-  checked by `axe` (§4.2). A color with alpha is composited over the role it is checked against,
-  itself composited over `background` first. A pair below is a `token-contrast` finding.
+  least 3:1, except `scrim` itself, which is neither text nor a boundary: the text drawn over an
+  open overlay is left to the rendered `axe` check (§4.2). A color with alpha is composited over
+  the role it is checked against, itself composited over `background` first. A pair below is a
+  `token-contrast` finding.
 - **Space**: `space.<n>` dimensions, where `<n>` is the value in px; each a multiple of 4, plus
   `space.0`. At most 10 steps. A value off the grid, or a name that differs from the value, is a
   `space-grid` finding.
@@ -137,9 +138,16 @@ where the code goes.
   - `type-roles` counts only `typography` tokens as roles.
   - A `fontFamily` token may carry `$extensions.studio.fontFiles`, mapping a weight to a file
     under `design/fonts/`. A missing file is an `asset` finding.
-  - The first family of a type role, resolved in the light theme, with no `fontFiles` entry is an
-    `asset` warning, since HOF's export fails on it. So is a `.ttf`, `.otf`, `.woff` or `.woff2`
-    file under `design/fonts/` that no `fontFiles` entry maps.
+  - Fonts HOF's export would refuse are reported early. Before `stage: pages`, each is an `asset`
+    warning; from `stage: pages`, `studio check` applies the export's own font selection (HOF
+    §2), whose findings are errors. Two cases:
+    - a family that is the first family of a type role, resolved in the light theme as the export
+      resolves it, with no `fontFiles` entry for that family: one warning per family, at the
+      `fontFamily` value of the first role that uses it in `type.json`;
+    - a font file (`.ttf`, `.otf`, `.woff`, `.woff2`, in any case) under `design/fonts/` that no
+      `fontFiles` entry maps, with the font file as `file`. A `direction-<n>/` folder none of
+      whose files is mapped is an unchosen direction the owner may remove, and is not reported.
+    A system font stack with no file therefore keeps a warning until font files are provided.
 - **Radius** and **elevation**: free scales, each at most 6 steps. Elevation is `shadow`. A scale
   with more than 6 steps is a `schema` finding.
 - **Size classes**: `size-class.json` holds exactly `size-class.compact`, `size-class.medium`
@@ -438,7 +446,7 @@ of the elements at fault.
 |---|---|
 | `schema` | A file is not valid JSON (with its line), fails its schema (one finding per issue, with each unknown key reported at its own pointer), or violates a `schema` rule in §2 |
 | `fixture`, `design-md`, `pattern` | §2.4, §2.2, §2.6 |
-| `asset` | §2.3 and §2.5 |
+| `asset` | §2.3 and §2.5, except §2.3's early font findings, which are warnings |
 | `token-contrast`, `space-grid`, `type-roles` | §2.3 |
 | `kit-import`, `kit-suspense`, `kit-inline-style`, `kit-literal`, `kit-position`, `kit-tokens`, `status-role-scope`, `status-cue` | §2.5 |
 | `sample` | §2.7 |
