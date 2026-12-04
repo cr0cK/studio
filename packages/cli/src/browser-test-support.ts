@@ -4,10 +4,8 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,11 +15,15 @@ import { openBrowser } from '@studio/critic';
 import { afterAll, afterEach, beforeAll, expect } from 'vitest';
 
 const WORKSPACE = fileURLToPath(new URL('../../../', import.meta.url));
-const WEB = join(WORKSPACE, 'apps/web');
 const FIXTURE = new URL('../../core/fixtures/notes/design', import.meta.url);
-export const WEB_DIST = join(WEB, 'dist');
+// Build into a per-worker temp directory so browser tests never race `pnpm build` or each other.
+export const WEB_DIST = mkdtempSync(join(tmpdir(), 'studio-web-dist-'));
 export const OVERVIEW = 'design/pages/home/overview.json';
 export const FRAME = 'iframe[sandbox]';
+
+process.once('exit', () => {
+  rmSync(WEB_DIST, { recursive: true, force: true });
+});
 
 type Browser = Awaited<ReturnType<typeof openBrowser>>;
 export type Page = Parameters<Parameters<Browser['withPage']>[0]>[0];
@@ -32,29 +34,28 @@ export async function screenshot(page: Page, name: string, fallback = 'mcp-p1-sh
   await page.screenshot({ path: join(dir, name), fullPage: true });
 }
 
-function newestSource(path: string): number {
-  return Math.max(
-    statSync(path).mtimeMs,
-    ...readdirSync(path, { withFileTypes: true }).map((entry) => {
-      const file = join(path, entry.name);
-      return entry.isDirectory() ? newestSource(file) : statSync(file).mtimeMs;
-    }),
-  );
-}
-
 export function browserSuite() {
   let browser: Browser | undefined;
   const repos: string[] = [];
   const studios: (() => Promise<void>)[] = [];
 
   beforeAll(async () => {
-    const built = join(WEB_DIST, 'index.html');
-    if (
-      !existsSync(built) ||
-      statSync(built).mtimeMs <
-        Math.max(newestSource(join(WEB, 'src')), statSync(join(WEB, 'index.html')).mtimeMs)
-    ) {
-      execFileSync('pnpm', ['--filter', '@studio/web', 'build'], { cwd: WORKSPACE, stdio: 'pipe' });
+    if (!existsSync(join(WEB_DIST, 'index.html'))) {
+      execFileSync(
+        'pnpm',
+        [
+          '--filter',
+          '@studio/web',
+          'exec',
+          'vite',
+          'build',
+          '--outDir',
+          WEB_DIST,
+          '--emptyOutDir',
+          '--bypass-lock',
+        ],
+        { cwd: WORKSPACE, stdio: 'pipe' },
+      );
     }
     browser = await openBrowser();
   }, 60_000);
@@ -74,7 +75,10 @@ export function browserSuite() {
     if (failures.length) throw new AggregateError(failures, 'failed to clean up browser test');
   });
 
-  afterAll(async () => browser?.close());
+  afterAll(async () => {
+    await browser?.close();
+    rmSync(WEB_DIST, { recursive: true, force: true });
+  });
 
   function demo(): string {
     const root = mkdtempSync(join(tmpdir(), 'studio-canvas-browser-'));

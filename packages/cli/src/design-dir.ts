@@ -23,8 +23,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IGNORED_DIRS, isScanned } from '@studio/core';
-
-const TEXT = /\.(json|md|[jt]sx?|css|svg)$/;
+import { isDesignTextFile } from '@studio/server';
 
 function isRealDirectory(path: string): boolean {
   try {
@@ -548,7 +547,7 @@ export function readHeadFiles(root: string): Record<string, string> {
     // `ls-tree` names are relative to `root`, the directory that holds `design/`.
     const path = name;
     if (!path.startsWith('design/')) throw new Error(`unexpected path ${JSON.stringify(name)}`);
-    files[path] = TEXT.test(path)
+    files[path] = isDesignTextFile(path)
       ? git(root, ['show', `HEAD:${prefix}${path}`], { maxBuffer: 1 << 28 })
       : '';
   }

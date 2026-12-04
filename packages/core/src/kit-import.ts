@@ -3,7 +3,7 @@ const KIT_WEB = 'design/kit/web/';
 const EXTENSIONS = ['.tsx', '.ts', '.jsx', '.js', '.css', '.json'];
 
 export const isKitScript = (file: string): boolean =>
-  file.startsWith(KIT_WEB) && /\.[jt]sx?$/.test(file);
+  file.startsWith(KIT_WEB) && /\.(?:[jt]sx?|mjs|cjs)$/.test(file);
 
 /** Resolve a relative kit import within the requested part of the in-memory design snapshot. */
 export function resolveKitImport(

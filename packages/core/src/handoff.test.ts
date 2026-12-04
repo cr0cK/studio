@@ -225,6 +225,21 @@ describe('the closure of a feature (HOF §2)', () => {
     expect(c.kitFiles).not.toContain('design/kit/web/Switch.tsx');
   });
 
+  test('closure includes plain JS helpers (.js, .mjs, .cjs) imported by a component', () => {
+    const files: Record<string, string> = {
+      ...notesModel(),
+      'design/kit/web/leaf.cjs': 'module.exports = { v: 1 };\n',
+      'design/kit/web/mid.mjs': "export * from './leaf.cjs';\n",
+      'design/kit/web/fmt.js': "export { v } from './mid.mjs';\n",
+    };
+    files['design/kit/web/Button.tsx'] =
+      `import './fmt.js';\n${files['design/kit/web/Button.tsx']}`;
+    const c = closureOf(load(files), 'notes');
+    expect(c.kitFiles).toContain('design/kit/web/fmt.js');
+    expect(c.kitFiles).toContain('design/kit/web/mid.mjs');
+    expect(c.kitFiles).toContain('design/kit/web/leaf.cjs');
+  });
+
   test('a component used only in an overlay', () => {
     const files = editJson(notesModel(), 'design/pages/notes/note-edit.json', (j: Json) => {
       j.states[0].overlay = { type: 'Toast', props: { label: 'Saved', icon: 'check' } };
