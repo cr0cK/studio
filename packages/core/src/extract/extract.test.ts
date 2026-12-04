@@ -211,6 +211,74 @@ test('a plain style alias and its copyWith keep the original style properties', 
 });
 
 test.each([
+  ['getter', 'Color get a => Colors.white', 'Color get b => Colors.black'],
+  ['arrow method', 'Color a() => Colors.white', 'final Color b = Colors.black'],
+  ['field initializer', 'final a = <Color>[Colors.white]', 'b() => Colors.black'],
+])(
+  'skips a file with a missing semicolon after its %s before the next member',
+  (_kind, first, second) => {
+    const source = (terminator: string) => `class T {
+  ${first}${terminator}
+  ${second};
+}`;
+
+    expect(scanSources({ 'theme.dart': source(';') }).skipped).toEqual([]);
+    expect(scanSources({ 'theme.dart': source('') })).toEqual({
+      items: [],
+      skipped: [
+        {
+          file: 'theme.dart',
+          reason: "not parsable as Dart: missing ';' before declaration, at line 3",
+        },
+      ],
+    });
+  },
+);
+
+test('reads semicolon-terminated Dart members with multi-line expressions', () => {
+  const { items, skipped } = scanSources({
+    'theme.dart': `
+      final identity = <@deprecated T extends Object, @deprecated U, @deprecated V>(T value) => value;
+      class T {
+        final fallback = const Color(0xff223344);
+        final fresh = new Object();
+        final task = () async {};
+        final generator = () sync* { yield Colors.white; };
+        final colors = <String, Color>{}
+          ..addAll({'a': Colors.white, 'b': Colors.black})
+          ..remove('b');
+        final Color Function(Color) read = (color) => color;
+        Color get color => colors['a'] is Color
+          ? colors['a'] as Color
+          : Colors.black;
+        Color get missing => throw StateError('missing color');
+        Color Function(Color) cast(Object callback) => callback as Color Function(Color);
+        V Function<V>(V) castGeneric(Object callback) => callback as V Function<V>(V);
+        Future<Color> Function() get load => () async => await Future.value(color);
+      }
+    `,
+  });
+
+  expect(skipped).toEqual([]);
+  expect(items.map(({ value }) => value)).toEqual(['#223344ff', '#ffffffff', '#000000ff']);
+});
+
+test('reads Dart members after an index assignment operator', () => {
+  const { items, skipped } = scanSources({
+    'theme.dart': `
+      class T {
+        final colors = <int, Color>{};
+        void operator []=(int i, Color value) { colors[i] = value; }
+        Color get color => Colors.white;
+      }
+    `,
+  });
+
+  expect(skipped).toEqual([]);
+  expect(items.map(({ value }) => value)).toEqual(['#ffffffff']);
+});
+
+test.each([
   ['top-level getter', 'Map<String, Color> get palette => <String, Color>{"bg": Colors.white}', ''],
   ['class getter', 'class Theme { Color get background => Colors.white', '}'],
   ['class arrow method', 'class Theme { Color background() => Colors.white', '}'],
