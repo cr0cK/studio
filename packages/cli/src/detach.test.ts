@@ -518,11 +518,14 @@ test.each(['forced down', 'graceful down', 'up after a crash'])(
     const { root, dir, env } = project();
     const entry = join(root, 'check-server.mjs');
     const browserTmp = join(root, 'browser');
+    const finishBackgroundCheck = join(root, 'finish-background-check');
     mkdirSync(browserTmp);
     // Use the real server and browser launcher, with a check that stays running until stopped.
     writeFileSync(
       entry,
       `
+      import { existsSync } from 'node:fs';
+      import { setTimeout as delay } from 'node:timers/promises';
       import { main } from ${JSON.stringify(CLI)};
       import { openBrowser } from ${JSON.stringify(CRITIC)};
       if (process.argv[2] === 'check' && process.argv.length === 4) {
@@ -530,6 +533,11 @@ test.each(['forced down', 'graceful down', 'up after a crash'])(
         await openBrowser();
         setInterval(() => {}, 1000);
       } else if (process.argv[2] === 'check') {
+        const deadline = Date.now() + 30_000;
+        while (!existsSync(${JSON.stringify(finishBackgroundCheck)})) {
+          if (Date.now() >= deadline) throw new Error('test did not release the Findings check');
+          await delay(10);
+        }
         console.log('[]');
       } else {
         process.exitCode = await main(process.argv.slice(2), {
@@ -560,7 +568,19 @@ test.each(['forced down', 'graceful down', 'up after a crash'])(
             expect.stringContaining(browserTmp),
           ]),
         );
-      expect(markers()).toHaveLength(1);
+      const checkPid = checkAndBrowser().find(isCheck)?.trim().split(/\s+/, 1)[0];
+      expect(checkPid).toBeDefined();
+      // The initial Findings check can overlap the requested check. Release it on the next
+      // event-loop turn so the first marker read still sees both registered command groups.
+      await expect.poll(markers, { timeout: 3000 }).toHaveLength(2);
+      const release = setImmediate(writeFileSync, finishBackgroundCheck, '');
+      try {
+        await expect
+          .poll(markers, { timeout: 3000 })
+          .toEqual([expect.stringMatching(new RegExp(`-${checkPid}\\.tmp$`))]);
+      } finally {
+        clearImmediate(release);
+      }
       if (mode === 'up after a crash') {
         const liveGroup = launch(root, ['-e', 'setInterval(() => {}, 1000)'], env, true);
         const liveMarker = `command-group-${process.pid}-${'a'.repeat(64)}-${liveGroup.child.pid}.tmp`;
