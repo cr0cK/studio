@@ -7,10 +7,19 @@ import { type Context, type Job, measureArgsOf, mergeWidths, runAxe, toFinding }
 import { type MeasureArgs, measure, type RawFinding } from './measure.js';
 import { KIT_LOAD_TIMEOUT_MS, KitWorker } from './worker-client.js';
 
-// Strings, unquoted URLs, escapes, function names and delimiters in esbuild's serialized CSS.
+// Keep escapes inside identifiers so var() names can be compared to CSSOM declaration names.
 const CSS_TOKEN =
-  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\((?:\\.|[^()"'\\])*\)|\\.|@?[-\w\u0080-\uFFFF]+\(?|[()[\]{};,]/gis;
+  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\((?:\\.|[^()"'\\])*\)|\/\*[\s\S]*?\*\/|(@?(?:[-\w\u0080-\uFFFF]|\\(?:[\da-f]{1,6}[\t\n\f\r ]?|.))+)(\()?|[()[\]{};,]/gis;
 const CSS_ESCAPE = /\\(?:([\da-f]{1,6})[\t\n\f\r ]?|(.))/gis;
+
+function unescapeCss(value: string): string {
+  return value.replaceAll(CSS_ESCAPE, (_, hex: string | undefined, escaped: string) => {
+    if (hex === undefined) return escaped;
+    const point = Number.parseInt(hex, 16);
+    if (point === 0 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) return '\uFFFD';
+    return String.fromCodePoint(point);
+  });
+}
 
 /** Scheme-relative addresses select their own host regardless of the containing page's host. */
 function isSchemeRelative(address: string): boolean {
@@ -19,55 +28,79 @@ function isSchemeRelative(address: string): boolean {
   return first !== null && first.host === second?.host;
 }
 
-/** A capture might never request these addresses, even if it exercises hover and focus (HOF §6). */
-async function cssNetworkAddresses(css: string): Promise<string[]> {
-  // Use esbuild's CSS parser to discard comments and normalize CSS escapes before reading
-  // URL values. Keep inactive rules and misplaced @imports, which Chromium can discard on load.
-  // An empty comment also closes a preceding comment that runs to EOF, as Chromium allows.
-  const { code } = await transform(`${css}\n/**/`, {
-    loader: 'css',
-    charset: 'utf8',
-    legalComments: 'none',
-    logLevel: 'silent',
-  });
-  const addresses: string[] = [];
+function scanCss(
+  css: string,
+  addresses: Set<string>,
+  urlVariables: Set<string>,
+  variableValue = false,
+): void {
   const groups: string[] = [];
   let atRule = '';
-  for (const [token] of code.matchAll(CSS_TOKEN)) {
-    if (token.startsWith('\\')) continue;
-    const lower = token.toLowerCase();
+  let firstVarArgument = false;
+  for (const [token, rawName, open] of css.matchAll(CSS_TOKEN)) {
+    if (token.startsWith('/*')) continue;
+    const name = rawName === undefined ? undefined : unescapeCss(rawName);
+    const lower = (name ?? token).toLowerCase();
+    // var() fallbacks can supply an image-set option. Other nested functions can take strings
+    // that are not URLs, such as image-set's type() descriptor.
+    const parent = groups.findLast((group) => group !== 'var');
+    const namespace = atRule === '@namespace';
+    const urlContext =
+      parent === 'url' ||
+      parent === 'image-set' ||
+      parent === '-webkit-image-set' ||
+      (parent === undefined && (variableValue || namespace || atRule === '@import'));
+    if (firstVarArgument && urlContext && !open && name?.startsWith('--')) urlVariables.add(name);
+    firstVarArgument = open !== undefined && lower === 'var';
+
     if (lower.startsWith('@')) atRule = lower;
-    else if (token.endsWith('(') || token === '[') groups.push(lower);
-    else if (token === ')' || token === ']') groups.pop();
+    else if (open || token === '(' || token === '[' || (variableValue && token === '{')) {
+      groups.push(lower);
+    } else if (token === ')' || token === ']' || (variableValue && token === '}')) groups.pop();
     else if (token === ';' || token === '{' || token === '}') atRule = '';
     else {
       const urlToken = lower.startsWith('url(');
       if (!urlToken && !token.startsWith('"') && !token.startsWith("'")) continue;
-      const address = token
-        .slice(urlToken ? 4 : 1, -1)
-        .replaceAll(CSS_ESCAPE, (_, hex: string | undefined, escaped: string) =>
-          hex === undefined ? escaped : String.fromCodePoint(Number.parseInt(hex, 16)),
-        )
-        .trim();
+      const address = unescapeCss(token.slice(urlToken ? 4 : 1, -1)).trim();
       const absolute = URL.parse(address);
-      const namespace = atRule === '@namespace';
       if (absolute) {
         if (namespace && absolute.hostname === 'www.w3.org') continue;
-        if (absolute.protocol === 'http:' || absolute.protocol === 'https:')
-          addresses.push(address);
-        continue;
-      }
-      // var() fallbacks can supply an image-set option. Other nested functions can take strings
-      // that are not URLs, such as image-set's type() descriptor.
-      const parent = groups.findLast((group) => group !== 'var(');
-      const urlValue =
-        urlToken ||
-        parent === 'url(' ||
-        parent === 'image-set(' ||
-        parent === '-webkit-image-set(' ||
-        (parent === undefined && (namespace || atRule === '@import'));
-      if (urlValue && isSchemeRelative(address)) addresses.push(address);
+        if (absolute.protocol === 'http:' || absolute.protocol === 'https:') addresses.add(address);
+      } else if ((urlToken || urlContext) && isSchemeRelative(address)) addresses.add(address);
     }
+  }
+}
+
+/** A capture might never request these addresses, even if it exercises hover and focus (HOF §6). */
+async function cssNetworkAddresses(
+  styles: readonly string[],
+  customProperties: readonly [name: string, value: string][],
+): Promise<Set<string>> {
+  const addresses = new Set<string>();
+  const urlVariables = new Set<string>();
+  for (const css of new Set(styles)) {
+    // esbuild retains inactive rules and misplaced @imports. Parse blocks separately so an
+    // unterminated comment or block cannot swallow another stylesheet or style attribute.
+    const { code } = await transform(`${css}\n/**/`, {
+      loader: 'css',
+      charset: 'utf8',
+      legalComments: 'none',
+      logLevel: 'silent',
+    });
+    scanCss(code, addresses, urlVariables);
+  }
+  if (urlVariables.size === 0) return addresses;
+
+  const valuesByName = new Map<string, Set<string>>();
+  for (const [name, value] of customProperties) {
+    const values = valuesByName.get(name) ?? new Set<string>();
+    values.add(value);
+    valuesByName.set(name, values);
+  }
+  // Consider declarations from inactive rules too. The set visits each name once, including
+  // aliases added during iteration, so a cycle cannot stall the scan.
+  for (const name of urlVariables) {
+    for (const value of valuesByName.get(name) ?? []) scanCss(value, addresses, urlVariables, true);
   }
   return addresses;
 }
@@ -321,32 +354,52 @@ export async function renderReferences(options: ReferenceOptions): Promise<Refer
           }
           // A font Chromium cannot load (empty, truncated, not a font) would be drawn in a fallback.
           // Every face is loaded, drawn or not: a role no state draws still ships its file.
-          const { broken, styles } = await page.evaluate(async () => {
+          const { broken, styles, customProperties } = await page.evaluate(async () => {
             await Promise.all([...document.fonts].map((f) => f.load().catch(() => undefined)));
+            const styleBlocks = [...document.querySelectorAll('style')];
+            const styledElements = [...document.querySelectorAll('[style]')];
+            const customProperties: [string, string][] = [];
+            const collect = (style: CSSStyleDeclaration) => {
+              for (const name of style) {
+                if (name.startsWith('--'))
+                  customProperties.push([name, style.getPropertyValue(name)]);
+              }
+            };
+            // Read declarations without applying the cascade or matching the current viewport.
+            const collectRules = (rules: CSSRuleList) => {
+              for (const rule of rules) {
+                if ('style' in rule && rule.style instanceof CSSStyleDeclaration)
+                  collect(rule.style);
+                if (rule instanceof CSSPropertyRule && rule.initialValue)
+                  customProperties.push([rule.name, rule.initialValue]);
+                if ('cssRules' in rule && rule.cssRules instanceof CSSRuleList)
+                  collectRules(rule.cssRules);
+              }
+            };
+            for (const block of styleBlocks) {
+              if (block.sheet) collectRules(block.sheet.cssRules);
+            }
+            for (const element of styledElements) {
+              if ('style' in element && element.style instanceof CSSStyleDeclaration)
+                collect(element.style);
+            }
             return {
               broken: [...document.fonts].filter((f) => f.status === 'error').map((f) => f.family),
               styles: [
-                ...Array.from(
-                  document.querySelectorAll('style'),
-                  (style) => style.textContent ?? '',
-                ),
-                ...Array.from(
-                  document.querySelectorAll('[style]'),
-                  (element) => `:root { ${element.getAttribute('style')} }`,
-                ),
+                ...styleBlocks.map((style) => style.textContent ?? ''),
+                ...styledElements.map((element) => `:root { ${element.getAttribute('style')} }`),
               ],
+              customProperties,
             };
           });
           for (const family of broken) {
             flag(ref, `the font ${family} could not be loaded: the reference would use a fallback`);
           }
-          for (const css of new Set(styles)) {
-            for (const address of await cssNetworkAddresses(css)) {
-              flag(
-                ref,
-                `the reference refers to the network (${address}): it must be self-contained`,
-              );
-            }
+          for (const address of await cssNetworkAddresses(styles, customProperties)) {
+            flag(
+              ref,
+              `the reference refers to the network (${address}): it must be self-contained`,
+            );
           }
           return page.screenshot({ animations: 'disabled', caret: 'hide', scale: 'device' });
         });
