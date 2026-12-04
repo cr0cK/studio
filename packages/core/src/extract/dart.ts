@@ -537,7 +537,19 @@ export class DartScanner {
     while (i < end) {
       const from = i;
       while (i < end && (t[i] as Token).text !== ',') {
-        i = ['(', '[', '{'].includes((t[i] as Token).text) ? (pair[i] as number) + 1 : i + 1;
+        const token = (t[i] as Token).text;
+        if (token === '<') {
+          const close = endOfTypeArguments(f, i, end);
+          // Dart uses the token after `>` to distinguish type arguments from `a < b, c > d`.
+          if (
+            close !== undefined &&
+            ['(', '.', '==', '!=', ')', ']', '}', ';', ':', ','].includes(t[close]?.text ?? '')
+          ) {
+            i = close;
+            continue;
+          }
+        }
+        i = ['(', '[', '{'].includes(token) ? (pair[i] as number) + 1 : i + 1;
       }
       if (i > from) {
         const named = (t[from] as Token).type === 'ident' && (t[from + 1] as Token)?.text === ':';

@@ -98,6 +98,21 @@ test('keeps the names of parenthesized theme instances in the same function', ()
   ]);
 });
 
+test.each([
+  ['choose<String, int>()', 'choose<String, int>()'],
+  ['a < b, c > d', 'a < b'],
+])('keeps the unresolved fontFamily expression in %s', (args, fontFamily) => {
+  const { items, skipped } = scanSources({
+    'styles.dart': `final style = TextStyle(fontFamily: ${args}, fontSize: 13);`,
+  });
+
+  expect(skipped).toEqual([]);
+  expect(items.find(({ kind }) => kind === 'text-style')).toMatchObject({
+    value: 13,
+    unresolved: { fontFamily },
+  });
+});
+
 test('a plain style alias and its copyWith keep the original style properties', () => {
   const { items, skipped } = scanSources({
     'styles.dart': `
