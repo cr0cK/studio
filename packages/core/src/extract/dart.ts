@@ -80,6 +80,11 @@ interface ConstEntry {
   value: Value;
 }
 
+interface ThemeClass {
+  file: SourceFile;
+  colorFields: Set<string>;
+}
+
 const MODIFIERS = new Set(['abstract', 'base', 'final', 'sealed', 'interface']);
 const CONTAINERS = new Set(['class', 'mixin', 'extension', 'enum']);
 const WIDGETS = new Set(['StatelessWidget', 'StatefulWidget']);
@@ -103,7 +108,7 @@ const WEIGHTS: Record<string, number> = {
 export class DartScanner {
   private readonly files: SourceFile[] = [];
   private readonly consts = new Map<string, ConstEntry[]>();
-  private readonly themeClasses = new Set<string>();
+  private readonly themeClasses = new Map<string, ThemeClass[]>();
   readonly skipped: { file: string; reason: string }[] = [];
 
   /** Reads a file's structure; a file that does not parse is skipped. */
@@ -144,7 +149,12 @@ export class DartScanner {
     for (const file of this.files) {
       for (const cls of file.classes) {
         if (cls.superName === 'ThemeExtension' || cls.name.endsWith('Tokens')) {
-          this.themeClasses.add(cls.name);
+          const colorFields = new Set(
+            cls.members.flatMap((member) => colorFieldNames(file, member)),
+          );
+          const classes = this.themeClasses.get(cls.name) ?? [];
+          classes.push({ file, colorFields });
+          this.themeClasses.set(cls.name, classes);
         }
       }
     }
@@ -332,7 +342,12 @@ export class DartScanner {
         collectLocals(f, member, j + 1, end);
         return end;
       }
-      if (tok.text === ';') return j + 1;
+      if (tok.text === ';') {
+        if (className && prev?.type === 'ident') {
+          make({ name: prev.text, kind: 'field', mods: mods(j - 1), end: j + 1 });
+        }
+        return j + 1;
+      }
       j = tok.text === '[' ? (pair[j] as number) + 1 : j + 1;
     }
     return limit;
@@ -746,6 +761,9 @@ export class DartScanner {
       if (v?.k === 'color' || isColor) {
         out.add({ kind: 'color', raw, value: v?.k === 'color' ? toHex(v.c) : null, name }, at(s));
         markSkip(s, e);
+      } else if (v === null && chain?.end === e && chain.segs.every((seg) => !seg.args)) {
+        const args = this.fontArgs(f, chain.segs, m, 0);
+        if (args.length > 0) this.textStyle(f, chain, s, args, out, name);
       } else if (
         m.className !== undefined &&
         m.mods.includes('static') &&
@@ -831,7 +849,12 @@ export class DartScanner {
       );
     };
     const themeArgs = segs.length === 1 ? root.args : segs.length === 2 ? second?.args : undefined;
-    if (themeArgs && this.themeClasses.has(root.name)) {
+    const themes = themeArgs && this.themeClasses.get(root.name);
+    if (themeArgs && themes) {
+      const theme =
+        themes.find(({ file }) => file === f) ??
+        themes.find(({ file }) => f.imports.some((uri) => importMatches(f.path, uri, file.path))) ??
+        (themes.length === 1 ? themes[0] : undefined);
       const m = scope;
       let base = m
         ? m.className && !m.qname.startsWith(`${m.className}.`)
@@ -841,6 +864,11 @@ export class DartScanner {
       // `final light = Tokens(...)` inside a function: the variable tells the instances apart.
       let before = i - 1;
       while (['const', 'new'].includes(f.tokens[before]?.text as string)) before--;
+      let after = chain.end;
+      while (f.tokens[before]?.text === '(' && f.pair[before] === after) {
+        before--;
+        after++;
+      }
       if (
         m?.kind === 'func' &&
         f.tokens[before]?.text === '=' &&
@@ -854,7 +882,8 @@ export class DartScanner {
         const isColor =
           exprChain !== undefined && exprChain.end === arg.end && this.isColorChain(exprChain.segs);
         const v = this.evalRange(f, arg.start, arg.end, scope);
-        if (v?.k !== 'color' && !isColor) continue;
+        const unresolvedColor = v === null && theme?.colorFields.has(arg.name);
+        if (v?.k !== 'color' && !isColor && !unresolvedColor) continue;
         out.add(
           {
             kind: 'color',
@@ -892,14 +921,15 @@ export class DartScanner {
       if (arg) length(arg, 'radius');
       return;
     }
-    // A text style: `TextStyle(...)`, or any `.copyWith(...)` that sets a font property.
+    // Bare style references are followed in declarations and copyWith receivers only.
+    if (segs.every((seg) => !seg.args)) return;
     const fontArgs = this.fontArgs(f, segs, scope, 0);
     if (fontArgs.length > 0) this.textStyle(f, chain, i, fontArgs, out);
   }
 
   /**
-   * The font properties a style chain sets, in order: those of the `TextStyle(...)` or local style
-   * a `copyWith` starts from, then each call's own. A later one overrides; `null` keeps the earlier.
+   * The font properties of a style, its aliases, then each `copyWith` in order.
+   * A later call overrides; `null` keeps the earlier property.
    */
   private fontArgs(
     f: SourceFile,
@@ -908,9 +938,9 @@ export class DartScanner {
     depth: number,
   ): FontArg[] {
     const out: FontArg[] = [];
-    // The style the chain starts from: a name (`label`, `Type.compact`) before `.copyWith(`.
+    // A bare name can be the whole initializer or the receiver before `.copyWith(`.
     const k = segs.findIndex((s, idx) => idx > 0 && s.name === 'copyWith' && s.args);
-    const receiver = k > 0 ? segs.slice(0, k) : [];
+    const receiver = k > 0 ? segs.slice(0, k) : segs;
     if (
       depth < 4 &&
       receiver.length > 0 &&
@@ -922,9 +952,15 @@ export class DartScanner {
         receiver.map((s) => s.name),
         scope,
       );
-      const chain = init && this.parseChain(init.f, init.range[0]);
-      if (init && chain && chain.end === init.range[1]) {
-        out.push(...this.fontArgs(init.f, chain.segs, init.scope, depth + 1));
+      if (init) {
+        const [start, end] = init.range;
+        const prefix = init.f.tokens[start]?.text;
+        const chain = this.parseChain(
+          init.f,
+          prefix === 'const' || prefix === 'new' ? start + 1 : start,
+        );
+        if (chain?.end === end)
+          out.push(...this.fontArgs(init.f, chain.segs, init.scope, depth + 1));
       }
     }
     segs.forEach((seg, idx) => {
@@ -977,8 +1013,10 @@ export class DartScanner {
     i: number,
     args: FontArg[],
     out: ItemCollector,
+    name?: string,
   ): void {
     const draft: ItemDraft = { kind: 'text-style', raw: this.text(f, i, chain.end), value: null };
+    if (name) draft.name = name;
     const unresolved: Record<string, string> = {};
     // A later `copyWith` overrides an earlier property.
     const last = new Map<string, FontArg>();
@@ -1066,6 +1104,27 @@ export class DartScanner {
     flush();
     return names;
   }
+}
+
+/** A theme constructor can take non-colors too. Keep unknown values only for known color fields. */
+function colorFieldNames(f: SourceFile, member: Member): string[] {
+  if (member.kind !== 'field' || member.mods.includes('static')) return [];
+  const { tokens } = f;
+  const last = (member.init?.[0] ?? member.end) - 2;
+  let first = last;
+  // The structure reader records the name before `=` or `;`. Walk back over grouped declarations.
+  while (
+    first - 2 >= member.start &&
+    tokens[first - 1]?.text === ',' &&
+    tokens[first - 2]?.type === 'ident'
+  ) {
+    first -= 2;
+  }
+  const typeAt = tokens[first - 1]?.text === '?' ? first - 2 : first - 1;
+  if (typeAt < member.start || tokens[typeAt]?.text !== 'Color') return [];
+  const names: string[] = [];
+  for (let i = first; i <= last; i += 2) names.push((tokens[i] as Token).text);
+  return names;
 }
 
 /** Skips a balanced type argument list. A comparison in a default can also start with `<`. */
