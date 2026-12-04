@@ -328,8 +328,13 @@ test('export checks iteration, dirty files, and HOF stage in order', async () =>
   const root = project({ design: true });
   const studio = join(root, 'design', 'studio.json');
   writeFileSync(studio, readFileSync(studio, 'utf8').replace('"pages"', '"ia"'));
+  const ignore = join(root, 'design', '.gitignore');
+  writeFileSync(ignore, `${readFileSync(ignore, 'utf8')}/ignored.md\n`);
   commit(root, 'ia');
+  writeFileSync(join(root, 'design', 'ignored.md'), 'ignored draft');
   const client = await connectSdp(root);
+  const status = await client.callTool({ name: 'status', arguments: notes });
+  expect(status.structuredContent).toMatchObject({ dirty: false });
   await expectCall(
     client,
     'export',
@@ -346,6 +351,47 @@ test('export checks iteration, dirty files, and HOF stage in order', async () =>
   mkdirSync(studioDirOf(root));
   writeFileSync(join(studioDirOf(root), 'iterations.jsonl'), '{"id":7,"outcome":"working"}\n');
   await expectCall(client, 'export', notes, error('busy', 'iteration 7 is open'));
+});
+
+test('status and export compare an index-only removal against the work tree', async () => {
+  const root = project({ design: true });
+  const studio = join(root, 'design', 'studio.json');
+  writeFileSync(studio, readFileSync(studio, 'utf8').replace('"pages"', '"ia"'));
+  commit(root, 'ia');
+  const path = 'design/kit/web/Switch.css';
+  const original = readFileSync(join(root, path), 'utf8');
+  const client = await connectSdp(root);
+  const status = () => client.callTool({ name: 'status', arguments: notes });
+
+  expect(git(root, 'status', '--porcelain')).toBe('');
+  git(root, 'rm', '--cached', '--', path);
+  expect(readFileSync(join(root, path), 'utf8')).toBe(original);
+  expect((await status()).structuredContent).toMatchObject({ dirty: false });
+  await expectCall(
+    client,
+    'export',
+    notes,
+    error('stage', 'the model is at stage ia; export needs stage pages'),
+  );
+
+  writeFileSync(join(root, path), `${original}\n`);
+  expect((await status()).structuredContent).toMatchObject({ dirty: true });
+  await expectCall(
+    client,
+    'export',
+    notes,
+    error('check-failed', `uncommitted design files:\n${path}`),
+  );
+});
+
+test('status ignores design files outside the sparse checkout', async () => {
+  const root = project({ design: true });
+  const path = 'design/kit/web/Switch.css';
+  git(root, 'sparse-checkout', 'set', '--no-cone', '/*', `!/${path}`);
+  expect(existsSync(join(root, path))).toBe(false);
+  const client = await connectSdp(root);
+  const status = await client.callTool({ name: 'status', arguments: notes });
+  expect(status.structuredContent).toMatchObject({ dirty: false });
 });
 
 test.each([
