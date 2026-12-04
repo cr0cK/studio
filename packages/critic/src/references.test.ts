@@ -586,6 +586,33 @@ export default function Status({ props }: KitProps) {
   );
 
   test(
+    'the self-contained CSS scan follows an image-set() variable to a registered default',
+    async () => {
+      const files = fontedFiles((f) => {
+        f['design/kit/web/Status.css'] += `
+@layer defaults {
+  @property --bg { syntax: "<string>"; inherits: true; initial-value: "//x/a.png"; }
+}
+.status:hover { background: image-set(var(--bg) 1x); }
+`;
+      });
+      const { findings } = await references(
+        files,
+        ['NOTES-ERROR'],
+        (r) => r.theme === 'light' && r.viewport === '375',
+      );
+      expect(findings).toContainEqual(
+        expect.objectContaining({
+          check: 'render',
+          severity: 'error',
+          message: 'the reference refers to the network (//x/a.png): it must be self-contained',
+        }),
+      );
+    },
+    TIMEOUT,
+  );
+
+  test(
     'a font Chromium cannot load is an error, not a quiet fallback',
     async () => {
       const fonts = demoFonts();

@@ -370,6 +370,8 @@ export async function renderReferences(options: ReferenceOptions): Promise<Refer
               for (const rule of rules) {
                 if ('style' in rule && rule.style instanceof CSSStyleDeclaration)
                   collect(rule.style);
+                if (rule instanceof CSSPropertyRule && rule.initialValue)
+                  customProperties.push([rule.name, rule.initialValue]);
                 if ('cssRules' in rule && rule.cssRules instanceof CSSRuleList)
                   collectRules(rule.cssRules);
               }
