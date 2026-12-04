@@ -264,17 +264,11 @@ export class DartScanner {
       return member;
     };
     const untilSemicolon = (marker: number): number => {
-      // The '=' in an index assignment operator belongs to its signature.
-      const indexOperator =
-        t[marker]?.text === '=' &&
-        t[marker - 1]?.text === ']' &&
-        t[marker - 2]?.text === '[' &&
-        t[marker - 3]?.text === 'operator';
       let j = marker + 1;
       while (j < limit && (t[j] as Token).text !== ';') {
         const token = t[j] as Token;
         const previous = t[j - 1] as Token;
-        if (!indexOperator && token.type === 'ident') {
+        if (token.type === 'ident') {
           const next = t[j + 1]?.text;
           // A new name after an operand needs a separator. Dart also tokenizes word
           // operators and parts of function types and closures as identifiers.
@@ -310,11 +304,20 @@ export class DartScanner {
     while (j < limit) {
       const tok = t[j] as Token;
       const prev = t[j - 1] as Token | undefined;
-      if (tok.text === '(' && j > i) {
-        const name = (prev as Token).text;
-        const dotted = (t[j - 2] as Token)?.text === '.' && j - 3 >= i;
-        const qname = dotted ? `${(t[j - 3] as Token).text}.${name}` : name;
-        const close = pair[j] as number;
+      // Recognize the signature before skipping `[...]` exposes `=` as a field initializer.
+      const indexAssignment =
+        tok.text === '[' &&
+        prev?.text === 'operator' &&
+        t[j + 1]?.text === ']' &&
+        t[j + 2]?.text === '=' &&
+        t[j + 3]?.text === '(';
+      if ((tok.text === '(' && j > i) || indexAssignment) {
+        const nameIdx = indexAssignment ? j : j - 1;
+        const name = indexAssignment ? '[]=' : (prev as Token).text;
+        const dotted = t[nameIdx - 1]?.text === '.' && nameIdx - 2 >= i;
+        const qname = dotted ? `${(t[nameIdx - 2] as Token).text}.${name}` : name;
+        const open = indexAssignment ? j + 3 : j;
+        const close = pair[open] as number;
         let k = close + 1;
         let end = limit;
         let bodyStart = k;
@@ -340,8 +343,8 @@ export class DartScanner {
           name,
           qname,
           kind: 'func',
-          mods: mods(dotted ? j - 3 : j - 1),
-          params: [j + 1, close],
+          mods: mods(dotted ? nameIdx - 2 : nameIdx),
+          params: [open + 1, close],
           end,
         });
         collectLocals(f, member, bodyStart, end);

@@ -263,19 +263,59 @@ test('reads semicolon-terminated Dart members with multi-line expressions', () =
   expect(items.map(({ value }) => value)).toEqual(['#223344ff', '#ffffffff', '#000000ff']);
 });
 
-test('reads Dart members after an index assignment operator', () => {
+test.each([
+  'void operator []=(int i, Color value) { colors[i] = value; }',
+  'void operator []=(int i, Color value) => throw UnimplementedError();',
+  'void operator []=(int i, Color value);',
+  'Color? operator [](int i) => colors[i];',
+  'bool operator ==(Object other) { return identical(this, other); }',
+  'T operator >>(int i) { return this; }',
+])('reads Dart members after %s', (operator) => {
   const { items, skipped } = scanSources({
     'theme.dart': `
-      class T {
+      abstract class T {
         final colors = <int, Color>{};
-        void operator []=(int i, Color value) { colors[i] = value; }
-        Color get color => Colors.white;
+        ${operator}
+        static const color = Colors.white;
       }
     `,
   });
 
   expect(skipped).toEqual([]);
-  expect(items.map(({ value }) => value)).toEqual(['#ffffffff']);
+  expect(items.map(({ name, value }) => [name, value])).toEqual([['T.color', '#ffffffff']]);
+});
+
+test('reads a block-bodied Dart index assignment operator as the last member', () => {
+  const { skipped } = scanSources({
+    'theme.dart': `
+      class T {
+        final colors = <int, Color>{};
+        void operator []=(int i, Color value) { colors[i] = value; }
+      }
+    `,
+  });
+
+  expect(skipped).toEqual([]);
+});
+
+test('detects a missing semicolon after a getter following a Dart index assignment operator', () => {
+  expect(
+    scanSources({
+      'theme.dart': `class T {
+  void operator []=(int i, Color value) {}
+  Color get a => Colors.white
+  Color get b => Colors.black;
+}`,
+    }),
+  ).toEqual({
+    items: [],
+    skipped: [
+      {
+        file: 'theme.dart',
+        reason: "not parsable as Dart: missing ';' before declaration, at line 4",
+      },
+    ],
+  });
 });
 
 test.each([
