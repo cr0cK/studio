@@ -135,7 +135,14 @@ test('keeps the names of parenthesized theme instances in the same function', ()
 
 test.each([
   ['choose<String, int>()', 'choose<String, int>()'],
+  ['<String, int>{}.toString()', '<String, int>{}.toString()'],
+  ['<Map<String, int>>[].toString()', '<Map<String, int>>[].toString()'],
+  ['!<String, int>{}.isEmpty', '!<String, int>{}.isEmpty'],
   ['a < b, c > d', 'a < b'],
+  ['a < b, c > [d]', 'a < b'],
+  ['a! < b, c > [d]', 'a! < b'],
+  ['a++ < b, c > [d]', 'a++ < b'],
+  ['await < b, c > [d]', 'await < b'],
 ])('keeps the unresolved fontFamily expression in %s', (args, fontFamily) => {
   const { items, skipped } = scanSources({
     'styles.dart': `final style = TextStyle(fontFamily: ${args}, fontSize: 13);`,
