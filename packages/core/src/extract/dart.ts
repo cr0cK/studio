@@ -264,9 +264,36 @@ export class DartScanner {
       return member;
     };
     const untilSemicolon = (marker: number): number => {
+      // The '=' in an index assignment operator belongs to its signature.
+      const indexOperator =
+        t[marker]?.text === '=' &&
+        t[marker - 1]?.text === ']' &&
+        t[marker - 2]?.text === '[' &&
+        t[marker - 3]?.text === 'operator';
       let j = marker + 1;
       while (j < limit && (t[j] as Token).text !== ';') {
-        j = ['(', '[', '{'].includes((t[j] as Token).text) ? (pair[j] as number) + 1 : j + 1;
+        const token = t[j] as Token;
+        const previous = t[j - 1] as Token;
+        if (!indexOperator && token.type === 'ident') {
+          const next = t[j + 1]?.text;
+          // A new name after an operand needs a separator. Dart also tokenizes word
+          // operators and parts of function types and closures as identifiers.
+          const afterOperand =
+            previous.type === 'punct'
+              ? [')', ']', '}'].includes(previous.text)
+              : !['as', 'await', 'const', 'extends', 'is', 'new', 'throw'].includes(previous.text);
+          const continuesExpression =
+            ['as', 'extends', 'is'].includes(token.text) ||
+            (token.text === 'Function' && (next === '(' || next === '<')) ||
+            ((token.text === 'async' || token.text === 'sync') &&
+              (next === '=>' || next === '{' || next === '*'));
+          // A type parameter can follow an annotation, then a bound or the end of the parameter.
+          const typeParameter = next === 'extends' || next === ',' || next === '>';
+          if (afterOperand && !continuesExpression && !typeParameter) {
+            throw new DartSyntaxError(`missing ';' before declaration, at line ${token.line}`);
+          }
+        }
+        j = ['(', '[', '{'].includes(token.text) ? (pair[j] as number) + 1 : j + 1;
       }
       if (j >= limit) {
         const { line } = t[marker] as Token;
