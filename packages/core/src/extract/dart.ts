@@ -368,8 +368,14 @@ export class DartScanner {
 
   private prefixedConstEntry(f: SourceFile, uris: string[], key: string): ConstEntry | undefined {
     const entries = this.consts.get(key);
-    if (!entries) return undefined;
+    return entries && this.importedEntry(f, uris, entries);
+  }
 
+  private importedEntry<T extends { file: SourceFile }>(
+    f: SourceFile,
+    uris: string[],
+    entries: T[],
+  ): T | undefined {
     const directlyImported = (file: SourceFile) =>
       uris.some((uri) => importMatches(f.path, uri, file.path));
     const direct = entries.find((e) => directlyImported(e.file));
@@ -865,7 +871,7 @@ export class DartScanner {
     if (themeArgs && themes) {
       const theme =
         themes.find(({ file }) => file === f) ??
-        themes.find(({ file }) => f.imports.some((uri) => importMatches(f.path, uri, file.path))) ??
+        this.importedEntry(f, f.imports, themes) ??
         (themes.length === 1 ? themes[0] : undefined);
       const m = scope;
       let base = m
