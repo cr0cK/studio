@@ -9,6 +9,7 @@ import {
   studioDirOf,
 } from '@studio/server';
 import type { Io } from './commands.js';
+import { changedFiles } from './design-dir.js';
 import { SdpError } from './sdp-error.js';
 import { liveStatus } from './sdp-schemas.js';
 import { entryOf, isDirectory, liveSession } from './studio-session.js';
@@ -47,6 +48,9 @@ export function requireFeature(root: string, feature: string): string {
 }
 
 export async function changedDesign(root: string): Promise<string[]> {
+  const changes = changedFiles(root);
+  if (changes) return [...changes.present, ...changes.removed].sort();
+  // An unborn repository has no commit to compare against.
   const result = await designChanges(root, { includeStudio: true });
   if (!result.ok) throw new SdpError('studio-failed', result.error.message);
   return result.value;
