@@ -23,8 +23,10 @@ git.
   theme files hold exactly the same paths; `background` is opaque.
 - Contrast, in each theme: each `on-<role>` and each variant `on-<role>-<variant>` (such as
   `on-surface-muted`) over the longest role `R` such that the name after `on-` is `R` or starts with
-  `R-`, and `on-surface` over `background`, at least 4.5:1; a color with alpha is composited over
-  the role it is checked against, itself composited over `background` first; each non-text role over `surface` at least 3:1.
+  `R-`, and `on-surface` over `background` must reach 4.5:1. Composite a color with alpha over
+  the role it is checked against, after compositing that role over `background`. Each non-text
+  role over `surface` must reach 3:1, with an exception for `scrim` itself. The rendered `axe`
+  check covers text over an open overlay.
 - `space.<n>`: `n` is the value in px, a multiple of 4, plus `space.0`; at most 10 steps.
 - `size.json`: `size.border.<name>`, `size.focus-ring`, `size.icon.<name>`, `size.control.<name>`,
   `size.column.<name>`, all dimensions. Keep every `size.*` path a kit contract lists.
