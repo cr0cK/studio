@@ -2,7 +2,7 @@ import { type Finding, finding } from '../finding.js';
 import type { Model } from '../model.js';
 import { own } from '../own.js';
 import { PRIMITIVES } from '../schema/common.js';
-import { TOKEN_DIR, TOKEN_FILES, type TokenFileName } from '../tokens.js';
+import { TOKEN_DIR, TOKEN_FILES, type TokenEntry, type TokenFileName } from '../tokens.js';
 import { closureOf } from './closure.js';
 import { buildFlows } from './flows.js';
 import { handoffMarkdown, type MeasureRow, pageMarkdown } from './markdown.js';
@@ -86,31 +86,47 @@ function isFontData(data: string): boolean {
   return true;
 }
 
-/** The first qualifying file for each family and weight used by the type roles (HOF §2). */
-export function selectHandoffFonts(
-  model: Model,
-  fonts: Record<string, string>,
-): { selected: HandoffFont[]; findings: Finding[] } {
-  const used = new Map<string, { weights: Set<number>; file: string }>();
+interface FontFamilyUse {
+  weights: Set<number>;
+  firstRole: TokenEntry;
+}
+
+/** Families used by the light-theme type roles, with their weights and file declarations. */
+export function* handoffFontFamilies(model: Model) {
+  const used = new Map<string, FontFamilyUse>();
   for (const token of model.tokens?.light.values() ?? []) {
     if (token.entry.type !== 'typography') continue;
     const value = token.value as Record<string, unknown>;
     const family = firstFamily(value.fontFamily);
-    const entry = used.get(family) ?? { weights: new Set<number>(), file: token.entry.file };
+    const entry = used.get(family) ?? { weights: new Set<number>(), firstRole: token.entry };
     entry.weights.add(fontWeightOf(value.fontWeight) ?? 400);
     used.set(family, entry);
   }
-  const selected: HandoffFont[] = [];
-  const findings: Finding[] = [];
   for (const family of [...used.keys()].sort()) {
-    const { weights, file: roleFile } = used.get(family) as { weights: Set<number>; file: string };
+    const use = used.get(family) as FontFamilyUse;
     // Every `fontFamily` token that names this family: where its files are declared.
     const declared = model.tokenEntries.filter(
       (entry) =>
         entry.type === 'fontFamily' &&
         firstFamily(model.tokens?.light.get(entry.path)?.value) === family,
     );
-    if (declared.every((entry) => Object.keys(fontFilesOf(entry.extensions)).length === 0)) {
+    const hasFontFiles = declared.some(
+      (entry) => Object.keys(fontFilesOf(entry.extensions)).length > 0,
+    );
+    yield { family, ...use, declared, hasFontFiles };
+  }
+}
+
+/** The first qualifying file for each family and weight used by the type roles (HOF §2). */
+export function selectHandoffFonts(
+  model: Model,
+  fonts: Record<string, string>,
+): { selected: HandoffFont[]; findings: Finding[] } {
+  const selected: HandoffFont[] = [];
+  const findings: Finding[] = [];
+  for (const { family, weights, firstRole, declared, hasFontFiles } of handoffFontFamilies(model)) {
+    const roleFile = firstRole.file;
+    if (!hasFontFiles) {
       findings.push(
         finding(
           'asset',

@@ -30,11 +30,13 @@ git.
   `size.column.<name>`, all dimensions. Keep every `size.*` path a kit contract lists.
 - `type.json`: exactly the roles `display`, `title`, `heading`, `body`, `label`, `caption`, `code`,
   each a `typography` token with `fontFamily`, `fontSize`, `fontWeight`, `lineHeight` (a number)
-  and `letterSpacing` (a dimension). Font files named in `$extensions.studio.fontFiles` must exist
-  under `design/fonts/`; use system font stacks when you have no file. When the brief names font
-  files (and their licenses), you own `design/fonts/`. Run `studio font-install <source>` for each
-  font and each `LICENSE` or `OFL` file with no extension, `.txt`, or `.md`. Run it from the
-  repository root with an absolute or root-relative source path, quoted if it contains spaces.
+  and `letterSpacing` (a dimension). Map every font file you copy or install under `design/fonts/`
+  in its family's `$extensions.studio.fontFiles`. Each mapped file must exist. Use a system font
+  stack when you have no file. It keeps an `asset` warning until you provide font files. When the
+  brief names font files (and their licenses), you own `design/fonts/`. Run
+  `studio font-install <source>` for each font and each `LICENSE` or `OFL` file with no extension,
+  `.txt`, or `.md`. Run it from the repository root with an absolute or root-relative source path,
+  quoted if it contains spaces.
   The command creates the directory, keeps the file name and prints its installed path. After it
   succeeds, use just the file name in `fontFiles` for each weight. On exit code 2, return `FAILED`
   with what studio printed.

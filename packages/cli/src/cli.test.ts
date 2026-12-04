@@ -425,6 +425,15 @@ describe('a symbolic link named design', () => {
 });
 
 describe('studio init', () => {
+  const seedFontWarnings = ['display', 'code'].map((role) =>
+    expect.objectContaining({
+      check: 'asset',
+      severity: 'warning',
+      file: 'design/tokens/type.json',
+      pointer: `/type/${role}/$value/fontFamily`,
+    }),
+  );
+
   test('names the product after the main checkout from a linked worktree', async () => {
     const dir = emptyRepo();
     const worktree = join(dir, '.claude', 'worktrees', 'feature');
@@ -460,9 +469,9 @@ describe('studio init', () => {
       '# acme design\n\n## Intent\n\n## Decisions\n',
     );
     const check = await run(dir, 'check');
-    expect(check.out).toBe('no findings\n');
+    expect(check.out).toMatch(/^warning\s+asset\s+/);
     expect(check.code).toBe(0);
-    expect(JSON.parse((await run(dir, 'check', '--json')).out)).toEqual([]);
+    expect(JSON.parse((await run(dir, 'check', '--json')).out)).toEqual(seedFontWarnings);
   });
 
   test('writes the seed catalog as it is, and nothing outside design/', async () => {
@@ -484,9 +493,12 @@ describe('studio init', () => {
     edit(dir, 'design/studio.json', (j) => {
       j.stage = 'kit';
     });
-    const found = JSON.parse((await run(dir, 'check', '--json')).out) as { check: string }[];
-    // No page, so no sample page: the only finding of a seed model at that stage.
-    expect(found.map((f) => f.check)).toEqual(['sample']);
+    const found = JSON.parse((await run(dir, 'check', '--json')).out);
+    // The sample page is still needed at this stage.
+    expect(found).toEqual([
+      ...seedFontWarnings,
+      expect.objectContaining({ check: 'sample', severity: 'error' }),
+    ]);
   });
 
   test('is the same bytes twice, and in two repositories of the same name', async () => {
@@ -597,7 +609,9 @@ describe('studio init', () => {
       const dir = emptyRepo(name);
       expect((await run(dir, 'init')).code).toBe(0);
       expect(JSON.parse(readFileSync(join(dir, 'design/studio.json'), 'utf8')).product).toBe(name);
-      expect((await run(dir, 'check')).out).toBe('no findings\n');
+      const check = await run(dir, 'check', '--json');
+      expect(check.code).toBe(0);
+      expect(JSON.parse(check.out)).toEqual(seedFontWarnings);
     }
   });
 });

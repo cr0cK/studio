@@ -169,7 +169,10 @@ describe('schema', () => {
     const ia = editJson(empty, 'design/studio.json', (j) => {
       j.stage = 'ia';
     });
-    expect(checkModel(ia).findings).toEqual([]);
+    expect(checkModel(ia).findings).toMatchObject([
+      { check: 'asset', severity: 'warning', pointer: '/type/display/$value/fontFamily' },
+      { check: 'asset', severity: 'warning', pointer: '/type/code/$value/fontFamily' },
+    ]);
   });
 
   test('size classes keep their bounds', () => {
@@ -291,6 +294,68 @@ describe('asset', () => {
     const hit = at(found, file, { pointer: '/type/family/sans/$extensions/studio/fontFiles/book' });
     expect(hit.message).toContain('"book"');
     expect(hit.message).toContain('type.family.sans');
+  });
+  test('before pages, warn once per unmapped first family and for each unmapped font file', () => {
+    const file = 'design/tokens/type.json';
+    const files = editJson(
+      { ...base, 'design/fonts/Sans-400.ttf': '' },
+      'design/studio.json',
+      (j) => {
+        j.stage = 'ia';
+      },
+    );
+    const found = checkModel(files).findings;
+    expect(found).toHaveLength(3);
+    expect(found.every((f) => f.check === 'asset' && f.severity === 'warning')).toBe(true);
+    expect(at(found, file, { pointer: '/type/display/$value/fontFamily' }).message).toContain(
+      'Inter',
+    );
+    expect(at(found, file, { pointer: '/type/code/$value/fontFamily' }).message).toContain(
+      'JetBrains Mono',
+    );
+    at(found, 'design/fonts/Sans-400.ttf', {});
+  });
+  test('early font file warnings skip mapped files, licenses, and unchosen directions', () => {
+    const fonts = 'design/fonts/';
+    const early = editJson(base, 'design/studio.json', (j) => {
+      j.stage = 'direction';
+    });
+    const files = editJson(
+      {
+        ...early,
+        [`${fonts}direction-2/Inter.ttf`]: '',
+        [`${fonts}direction-2/nested/Extra.WOFF2`]: '',
+        [`${fonts}direction-1/Other.otf`]: '',
+        [`${fonts}direction-2/OFL.txt`]: '',
+        [`${fonts}Mono.otf`]: '',
+        [`${fonts}Extra.WoFf`]: '',
+      },
+      'design/tokens/type.json',
+      (j) => {
+        j.type.family.inter = {
+          $type: 'fontFamily',
+          $value: '{type.family.sans}',
+          $extensions: { studio: { fontFiles: { 400: 'direction-2/Inter.ttf' } } },
+        };
+        j.type.family.mono.$extensions = { studio: { fontFiles: { 400: 'Mono.otf' } } };
+      },
+    );
+    const found = checkModel(files).findings.filter((f) => f.check === 'asset');
+    expect(found.map((f) => f.file).sort()).toEqual([
+      `${fonts}Extra.WoFf`,
+      `${fonts}direction-2/nested/Extra.WOFF2`,
+    ]);
+    expect(found.every((f) => f.severity === 'warning')).toBe(true);
+  });
+  test('at pages, handoff validation supplies one error per unmapped family', () => {
+    const files = { ...base, 'design/fonts/Sans-400.ttf': '' };
+    const found = checkModel(files, { fonts: { 'Sans-400.ttf': '' } }).findings;
+    expect(found).toHaveLength(2);
+    expect(found.every((f) => f.check === 'asset' && f.severity === 'error')).toBe(true);
+    expect(found.map((f) => f.pointer).sort()).toEqual([
+      '/type/family/mono/$extensions/studio',
+      '/type/family/sans/$extensions/studio',
+    ]);
   });
   test('an icon without its drawing, and a drawing without its entry', () => {
     const gone = { ...base };
