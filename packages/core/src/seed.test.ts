@@ -2,10 +2,19 @@ import { expect, test } from 'vitest';
 import { checkModel, initFiles } from './index.js';
 import { editJson, seedCatalog } from './test-support.js';
 
-test('init gives a model that checks clean at stage ia', () => {
+const seedFontWarnings = ['display', 'code'].map((role) =>
+  expect.objectContaining({
+    check: 'asset',
+    severity: 'warning',
+    file: 'design/tokens/type.json',
+    pointer: `/type/${role}/$value/fontFamily`,
+  }),
+);
+
+test('init gives an ia model whose only findings are font warnings', () => {
   const result = checkModel(initFiles(seedCatalog(), 'Acme'));
   expect(result.fatal).toBeUndefined();
-  expect(result.findings).toEqual([]);
+  expect(result.findings).toEqual(seedFontWarnings);
 });
 
 test('the seed catalog passes the kit checks', () => {
@@ -14,9 +23,9 @@ test('the seed catalog passes the kit checks', () => {
     const staged = editJson(files, 'design/studio.json', (j) => {
       j.stage = stage;
     });
-    // A seed has no page, so no sample page: the one finding left is `sample`.
+    // The sample check needs a page. The seed includes no pages.
     const findings = checkModel(staged).findings.filter((f) => f.check !== 'sample');
-    expect(findings, stage).toEqual([]);
+    expect(findings, stage).toEqual(seedFontWarnings);
   }
 });
 

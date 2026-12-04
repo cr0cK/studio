@@ -1,5 +1,5 @@
 import { type Finding, finding, pointerOf } from '../finding.js';
-import { selectHandoffFonts } from '../handoff/bundle.js';
+import { handoffFontFamilies, selectHandoffFonts } from '../handoff/bundle.js';
 import { fontFileWeightOf } from '../handoff/tokens-out.js';
 import type { Model } from '../model.js';
 import { TYPE_ROLES } from '../schema/common.js';
@@ -128,9 +128,20 @@ export function typeRoles(model: Model): Finding[] {
   return out;
 }
 
+const FONT_DIR = 'design/fonts/';
+const FONT_EXT = /\.(ttf|otf|woff2?)$/i;
+
+/** Paths of candidate direction folders containing this path relative to `design/fonts/`. */
+function directionFolders(path: string): string[] {
+  return Array.from(path.matchAll(/(?:^|\/)direction-\d+(?=\/)/g), (match) =>
+    path.slice(0, match.index + match[0].length),
+  );
+}
+
 /** `asset` for font declarations (FND §2.3) and handoff font selection (HOF §2). */
 export function fontAssets(model: Model, fonts?: Record<string, string>): Finding[] {
   const out: Finding[] = [];
+  const mapped = new Set<string>();
   for (const entry of model.tokenEntries) {
     if (entry.type !== 'fontFamily') continue;
     const studio = (entry.extensions?.studio ?? {}) as { fontFiles?: unknown };
@@ -157,11 +168,40 @@ export function fontAssets(model: Model, fonts?: Record<string, string>): Findin
       }
       if (typeof path !== 'string' || path.split('/').includes('..')) {
         out.push(finding('asset', entry.file, 'a font file is a path under design/fonts/', at));
-      } else if (!(`design/fonts/${path}` in model.files)) {
-        out.push(finding('asset', entry.file, `font file design/fonts/${path} is missing`, at));
-      }
+      } else if (!(`${FONT_DIR}${path}` in model.files)) {
+        out.push(finding('asset', entry.file, `font file ${FONT_DIR}${path} is missing`, at));
+      } else mapped.add(path);
     }
   }
-  if (fonts !== undefined) out.push(...selectHandoffFonts(model, fonts).findings);
+  if (!model.studio || model.studio.stage === 'pages') {
+    if (fonts !== undefined) out.push(...selectHandoffFonts(model, fonts).findings);
+    return out;
+  }
+
+  for (const { family, firstRole, hasFontFiles } of handoffFontFamilies(model)) {
+    if (hasFontFiles) continue;
+    out.push(
+      finding(
+        'asset',
+        firstRole.file,
+        `the family ${family} is used by a type role and has no fontFiles`,
+        {
+          pointer: `${firstRole.pointer}/$value/fontFamily`,
+          severity: 'warning',
+        },
+      ),
+    );
+  }
+  const chosenDirections = new Set([...mapped].flatMap(directionFolders));
+  for (const file of Object.keys(model.files).sort()) {
+    if (!file.startsWith(FONT_DIR) || !FONT_EXT.test(file)) continue;
+    const path = file.slice(FONT_DIR.length);
+    if (mapped.has(path) || directionFolders(path).some((dir) => !chosenDirections.has(dir))) {
+      continue;
+    }
+    out.push(
+      finding('asset', file, 'no fontFiles entry maps this font file', { severity: 'warning' }),
+    );
+  }
   return out;
 }
