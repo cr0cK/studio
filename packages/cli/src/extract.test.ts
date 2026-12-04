@@ -1,12 +1,15 @@
 import { execFileSync, type SpawnSyncReturns, spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   cpSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -23,6 +26,7 @@ import {
   tokenizeDart,
 } from '@studio/core';
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { writeFilesReplacing } from './design-dir.js';
 import { type Critic, main } from './index.js';
 import { noBrowserReferences } from './test-support.js';
 
@@ -35,10 +39,16 @@ const made: string[] = [];
 
 vi.mock('node:fs', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs')>();
-  return { ...fs, lstatSync: vi.fn(fs.lstatSync), renameSync: vi.fn(fs.renameSync) };
+  return {
+    ...fs,
+    linkSync: vi.fn(fs.linkSync),
+    lstatSync: vi.fn(fs.lstatSync),
+    renameSync: vi.fn(fs.renameSync),
+  };
 });
 
 afterEach(() => {
+  vi.mocked(linkSync).mockReset();
   vi.mocked(lstatSync).mockReset();
   vi.mocked(renameSync).mockReset();
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -565,6 +575,98 @@ describe('the sources it is given', () => {
       [`debt.md.${process.pid}.tmp`]: 'mine',
     });
     expect(existsSync(join(dir, 'design/extract/.lock'))).toBe(false);
+  });
+
+  test.each(['existing reports', 'no reports', 'unsupported hard links'])(
+    'rolls back a failed debt.md publish with %s',
+    async (initial) => {
+      const dir = await modelled();
+      const output = join(dir, 'design/extract');
+      const inventory = join(output, 'inventory.json');
+      const source = 'app/lib/theme.dart';
+      const existing = initial !== 'no reports';
+      let before: Record<string, string> = {};
+      if (existing) {
+        writeFileSync(join(dir, source), 'const label = TextStyle(fontSize: 12);\n');
+        expect((await run(dir, 'extract', source)).code).toBe(0);
+        chmodSync(inventory, 0o640);
+        before = tree(output);
+      }
+      if (initial === 'unsupported hard links') {
+        vi.mocked(linkSync).mockImplementationOnce(() => {
+          throw Object.assign(new Error('hard links unsupported'), { code: 'ENOTSUP' });
+        });
+      }
+      writeFileSync(join(dir, source), 'const label = TextStyle(fontSize: 24);\n');
+      const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
+      vi.mocked(renameSync).mockImplementation((from, to) => {
+        if (to === join(output, 'debt.md')) {
+          throw Object.assign(new Error('EPERM publishing debt.md'), { code: 'EPERM' });
+        }
+        fs.renameSync(from, to);
+      });
+
+      expect(await run(dir, 'extract', source)).toMatchObject({
+        code: 2,
+        err: expect.stringContaining('EPERM publishing debt.md'),
+      });
+      expect(readdirSync(output).sort()).toEqual(Object.keys(before).sort());
+      expect(tree(output)).toEqual(before);
+      if (existing) expect(lstatSync(inventory).mode & 0o777).toBe(0o640);
+    },
+  );
+
+  test('restores a symbolic link at a replaced target without following it', () => {
+    const dir = product();
+    const target = join(dir, 'inventory.json');
+    const blocked = join(dir, 'debt.md');
+    symlinkSync('missing.json', target);
+    mkdirSync(blocked);
+    writeFileSync(join(blocked, 'keep'), 'previous');
+
+    expect(() =>
+      writeFilesReplacing([
+        [target, 'new'],
+        [blocked, 'new'],
+      ]),
+    ).toThrow();
+    expect(readlinkSync(target)).toBe('missing.json');
+    expect(existsSync(join(dir, 'missing.json'))).toBe(false);
+    expect(readdirSync(dir).sort()).toEqual(['.git', 'app', 'debt.md', 'inventory.json']);
+    expect(readFileSync(join(blocked, 'keep'), 'utf8')).toBe('previous');
+  });
+
+  test('reports a failed restore and keeps its backup while rolling back other files', async () => {
+    const dir = product();
+    const added = join(dir, 'added');
+    const target = join(dir, 'inventory.json');
+    const blocked = join(dir, 'debt.md');
+    const backup = `${target}.${process.pid}.tmp.previous`;
+    const writeError = new Error('EPERM publishing debt.md');
+    const restoreError = new Error('EPERM restoring inventory.json');
+    writeFileSync(target, 'previous');
+    const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      if (to === blocked) throw writeError;
+      if (from === backup) throw restoreError;
+      fs.renameSync(from, to);
+    });
+
+    expect(() =>
+      writeFilesReplacing([
+        [added, 'new'],
+        [target, 'new'],
+        [blocked, 'new'],
+      ]),
+    ).toThrow(
+      expect.objectContaining({
+        message: expect.stringContaining(backup),
+        errors: [writeError, expect.objectContaining({ cause: restoreError })],
+      }),
+    );
+    expect(readFileSync(backup, 'utf8')).toBe('previous');
+    expect(existsSync(added)).toBe(false);
+    expect(existsSync(`${blocked}.${process.pid}.tmp`)).toBe(false);
   });
 
   test('keeps the write error when lock cleanup also fails', async () => {

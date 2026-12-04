@@ -4,16 +4,19 @@ import {
   constants,
   fchmodSync,
   fstatSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   readSync,
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -102,28 +105,66 @@ export function writeFileReplacing(
 
 /**
  * Writes several files like `writeFileReplacing`, all staged before the first is put in place: a
- * name that cannot be staged fails the whole write before any file is replaced. An optional parent
- * check guards path-based writes and cleanup.
+ * name that cannot be staged fails the whole write before any file is replaced. If publishing fails,
+ * restore the entries already replaced. An optional parent check guards writes and cleanup.
  */
 export function writeFilesReplacing(
   files: [path: string, content: string | Uint8Array, mode?: number | undefined][],
   checkParent?: () => void,
 ): void {
-  const staged: { temp: string; path: string }[] = [];
+  const staged: { temp: string; path: string; backup?: string }[] = [];
+  const errors: unknown[] = [];
+  let published = 0;
   try {
     for (const [path, content, mode] of files) {
       staged.push({ temp: stageFile(path, content, mode, checkParent), path });
     }
+    // The last target needs no backup: after its rename there is nothing left to publish.
+    for (const entry of staged.slice(0, -1)) {
+      checkParent?.();
+      const stat = lstatSync(entry.path, { throwIfNoEntry: false });
+      if (!stat) continue;
+      const backup = `${entry.temp}.previous`;
+      const link = stat.isSymbolicLink() ? readlinkSync(entry.path) : undefined;
+      checkParent?.();
+      if (link === undefined) backUpFile(entry.path, backup, checkParent);
+      else symlinkSync(link, backup);
+      entry.backup = backup;
+    }
     for (const { temp, path } of staged) {
       checkParent?.();
       renameSync(temp, path);
+      published++;
     }
   } catch (error) {
-    for (const { temp } of staged) {
-      if (canCleanUp(checkParent)) rmSync(temp, { force: true });
+    errors.push(error);
+    for (const entry of staged.slice(0, published).reverse()) {
+      const { path, backup } = entry;
+      // If the restore fails, leave the backup available for recovery.
+      delete entry.backup;
+      try {
+        checkParent?.();
+        if (backup === undefined) rmSync(path, { force: true });
+        else renameSync(backup, path);
+      } catch (cause) {
+        const from = backup === undefined ? '' : ` from ${backup}`;
+        errors.push(new Error(`could not restore ${path}${from}: ${String(cause)}`, { cause }));
+      }
     }
-    throw error;
   }
+
+  for (const [index, { temp, backup }] of staged.entries()) {
+    for (const leftover of [index < published ? undefined : temp, backup]) {
+      if (leftover === undefined || !canCleanUp(checkParent)) continue;
+      try {
+        rmSync(leftover, { force: true });
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+  }
+  if (errors.length > 1) throw new AggregateError(errors, errors.map(String).join('\n'));
+  if (errors.length === 1) throw errors[0];
 }
 
 function canCleanUp(checkParent: (() => void) | undefined): boolean {
@@ -136,14 +177,38 @@ function canCleanUp(checkParent: (() => void) | undefined): boolean {
   }
 }
 
+function backUpFile(path: string, backup: string, checkParent: (() => void) | undefined): void {
+  try {
+    linkSync(path, backup);
+    return;
+  } catch (error) {
+    // Some filesystems or permissions allow replacement but rule out hard links.
+    const { code } = error as NodeJS.ErrnoException;
+    if (!['EACCES', 'EMLINK', 'ENOTSUP', 'EPERM', 'EXDEV'].includes(code ?? '')) throw error;
+  }
+  checkParent?.();
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let content: Buffer;
+  let mode: number;
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error(`${path} is not a regular file`);
+    content = readFileSync(fd);
+    mode = stat.mode & 0o7777;
+  } finally {
+    closeSync(fd);
+  }
+  stageFile(path, content, mode, checkParent, backup);
+}
+
 /** Writes the content to a new temporary file next to `path`, and returns its name. */
 function stageFile(
   path: string,
   content: string | Uint8Array,
   mode?: number,
   checkParent?: () => void,
+  temp = `${path}.${process.pid}.tmp`,
 ): string {
-  const temp = `${path}.${process.pid}.tmp`;
   if (mode === undefined) {
     try {
       const stat = lstatSync(path);
