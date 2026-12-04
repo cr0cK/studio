@@ -576,10 +576,32 @@ export class DartScanner {
         const token = (t[i] as Token).text;
         if (token === '<') {
           const close = endOfTypeArguments(f, i, end);
-          // Dart uses the token after `>` to distinguish type arguments from `a < b, c > d`.
+          const next = close === undefined ? '' : (t[close]?.text ?? '');
+          let collection = false;
+          if (next === '[' || next === '{') {
+            // A collection's type arguments begin an operand. Look past operators that can
+            // also end one, so `a! < b, c > [d]` splits at the comma.
+            let before = i - 1;
+            while (t[before]?.text === '!') before--;
+            const sign = t[before];
+            const firstSign = t[before - 1];
+            if (
+              (sign?.text === '+' || sign?.text === '-') &&
+              firstSign?.text === sign.text &&
+              firstSign.end === sign.start
+            ) {
+              before -= 2;
+            }
+            const prev = t[before];
+            collection =
+              before < from ||
+              prev?.text === 'const' ||
+              prev?.text === 'throw' ||
+              (prev?.type === 'punct' && ![')', ']', '}'].includes(prev.text));
+          }
           if (
             close !== undefined &&
-            ['(', '.', '==', '!=', ')', ']', '}', ';', ':', ','].includes(t[close]?.text ?? '')
+            (collection || ['(', '.', '==', '!=', ')', ']', '}', ';', ':', ','].includes(next))
           ) {
             i = close;
             continue;
