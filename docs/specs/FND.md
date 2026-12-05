@@ -706,6 +706,10 @@ without one, every command but `init` exits 2 with "no design/ found; run studio
   pattern file), the icon set, a theme pair (both color files), one other token file (with
   `design/fonts/` owned by the tokens worker for `type.json`), the entities (`entities.json`
   with every fixture file), the layout, or a page.
+- The art director runs at most 3 subagents at once, workers and visual critic counted together,
+  wherever a step or a brief asks for calls in parallel: a larger batch runs in waves of 3, each
+  sent once the previous one has returned. The workers sent back with their errors run once every
+  item of the batch has had its first run, in waves of 3 as well.
 - **A worker** edits only its item, then runs `studio check` on what it touched (a kit or token
   change: on every page `studio impact` lists), fixes its findings, and returns once none is an
   error, or after 5 rounds with the findings left. The art director sends a worker that returns
