@@ -147,9 +147,26 @@ describe('the studio plugin (FND §8)', () => {
       'Dispatch the worker who owns the file that needs the fix. In its brief, name the change needed in its own file and include the cross-file finding as context. Verify the fix in the next shared check.',
     );
     expect(dispatch).toContain(
-      'Treat retries as a new batch and run the shared check after they all return.',
+      'Run the retries only once every item of the batch has had its first run, in waves of 3 as well; treat them as a new batch and run the shared check after they all return.',
     );
     expect(dispatch).toContain('If the shared check exits 2, stop and report what it printed.');
+  });
+
+  test('the art director runs at most 3 subagents at once, in waves, whatever their kind', () => {
+    const dispatch = (skill.split(/^## Dispatching workers$/m)[1]?.split(/^## /m)[0] ?? '').replace(
+      /\s+/g,
+      ' ',
+    );
+    expect(dispatch).toContain(
+      'Independent items run in parallel, in waves: at most 3 agents at once, workers and `visual-critic` calls counted together.',
+    );
+    expect(dispatch).toContain(
+      "Send each wave's `Agent` calls (up to 3) in one message, and the next wave once the previous one has returned.",
+    );
+    expect(dispatch).toContain(
+      'This cap holds wherever a step below says "in parallel" or "one per", and wherever a brief asks for calls in parallel.',
+    );
+    expect(dispatch).not.toContain('at most 3 page workers');
   });
 
   test('the visual critic receives screenshot paths it can read from outside the product', () => {
