@@ -44,12 +44,12 @@ under `design/`; not a page id) tells you which pages it reaches. Then dispatch 
 
 - One worker per item, never two on one item. An item is a component (contract, implementation,
   stylesheet, and pattern file), a theme pair (both color files), one other token file, the entities (`entities.json`
-  and every fixture file, one worker), the layout, or a page. Independent items run in parallel, in waves: at most 3 agents at once,
-  workers and `visual-critic` calls counted together. Send each wave's `Agent` calls (up to 3) in one
-  message, and the next wave once the previous one has returned. Each worker runs builds and
-  headless Chromium checks, and more at once can exhaust an 8 GB machine. This cap holds
-  wherever a step below says "in parallel" or "one per", and wherever a brief asks for calls in
-  parallel.
+  and every fixture file, one worker), the layout, or a page. Independent items run in parallel,
+  in waves: at most 3 agents at once, workers and `visual-critic` calls counted together. Send each
+  wave's `Agent` calls (up to 3) in one message, and the next wave once the previous one has
+  returned. Each worker runs builds and headless Chromium checks, and more at once can exhaust an 8
+  GB machine. This cap holds wherever a step below says "in parallel" or "one per", and wherever a
+  brief asks for calls in parallel.
 - The prompt is self-contained: the item, the reason, the stage (`design/studio.json`), the relevant
   decisions of `design/DESIGN.md`, and for a brownfield product the extract (`design/extract/`).
   Name the files or directories the worker may touch, including any it will create.
