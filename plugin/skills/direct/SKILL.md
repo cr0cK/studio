@@ -44,12 +44,12 @@ under `design/`; not a page id) tells you which pages it reaches. Then dispatch 
 
 - One worker per item, never two on one item. An item is a component (contract, implementation,
   stylesheet, and pattern file), a theme pair (both color files), one other token file, the entities (`entities.json`
-  and every fixture file, one worker), the layout, or a page. Independent items run in parallel (all
-  `Agent` calls in one message); at most 3 agents at once, all kinds counted together
-  (`tokens`, `entities`, `kit`, `layout`, `page`, `visual-critic`). Each worker runs builds and
-  headless Chromium checks, and more at once can exhaust an 8 GB machine. Run a larger batch in
-  waves of 3: send the next wave once the previous one has returned. This cap holds wherever a
-  step below says "in parallel" or "one per".
+  and every fixture file, one worker), the layout, or a page. Independent items run in parallel, in waves: at most 3 agents at once,
+  workers and `visual-critic` calls counted together. Send each wave's `Agent` calls (up to 3) in one
+  message, and the next wave once the previous one has returned. Each worker runs builds and
+  headless Chromium checks, and more at once can exhaust an 8 GB machine. This cap holds
+  wherever a step below says "in parallel" or "one per", and wherever a brief asks for calls in
+  parallel.
 - The prompt is self-contained: the item, the reason, the stage (`design/studio.json`), the relevant
   decisions of `design/DESIGN.md`, and for a brownfield product the extract (`design/extract/`).
   Name the files or directories the worker may touch, including any it will create.
@@ -60,7 +60,8 @@ under `design/`; not a page id) tells you which pages it reaches. Then dispatch 
   finding's `component` or `studio impact <target>` when needed to trace a failure to a dependency.
   Dispatch the worker who owns the file that needs the fix. In its brief, name the change needed
   in its own file and include the cross-file finding as context. Verify the fix in the next shared check.
-- Send a worker that failed or has errors to fix back once with its findings. Treat retries as a
+- Send a worker that failed or has errors to fix back once with its findings. Run the retries
+  only once every item of the batch has had its first run, in waves of 3 as well; treat them as a
   new batch and run the shared check after they all return. After a second failure, stop the step
   and report the findings to the owner. Route errors that first show when you set the step's
   `stage` by the same file ownership. If the shared check exits 2, stop and report what it printed.
