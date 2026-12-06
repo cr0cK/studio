@@ -149,6 +149,12 @@ describe('the studio plugin (FND §8)', () => {
     expect(dispatch).toContain(
       'Run the retries only once every item of the batch has had its first run, in waves of 3 as well; treat them as a new batch and run the shared check after they all return.',
     );
+    expect(dispatch).toContain(
+      'Send a worker that failed or has errors to fix back once with its findings.',
+    );
+    expect(dispatch).toContain(
+      'After a second failure, stop the step and report the findings to the owner.',
+    );
     expect(dispatch).toContain('If the shared check exits 2, stop and report what it printed.');
   });
 
